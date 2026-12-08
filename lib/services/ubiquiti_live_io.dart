@@ -1,0 +1,343 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'device_live.dart';
+
+export 'device_live.dart';
+
+const _timeout = Duration(seconds: 8);
+
+String _host(String raw) {
+  var h = raw.trim().replaceFirst(RegExp(r'^https?://', caseSensitive: false), '');
+  h = h.split('/').first;
+  return h;
+}
+
+/// جسم multipart/form-data — صيغة نموذج دخول airMAX.
+String _multipartBody(String boundary, Map<String, String> fields) {
+  final b = StringBuffer();
+  fields.forEach((k, v) {
+    b.write('--$boundary\r\n');
+    b.write('Content-Disposition: form-data; name="$k"\r\n\r\n');
+    b.write('$v\r\n');
+  });
+  b.write('--$boundary--\r\n');
+  return b.toString();
+}
+
+Future<HttpClientResponse> _get(
+  HttpClient c,
+  String url, [
+  List<Cookie>? cookies,
+]) async {
+  final req = await c.getUrl(Uri.parse(url));
+  if (cookies != null) req.cookies.addAll(cookies);
+  return req.close().timeout(_timeout);
+}
+
+/// يسجّل الدخول لجهاز Ubiquiti/airMAX ويقرأ status.cgi مباشرةً، متجاهلاً شهادة
+/// TLS الموقّعة ذاتياً. يجرّب https ثم http. يعمل على أندرويد/سطح المكتب فقط.
+Future<DeviceLiveResult> fetchUbiquitiLive({
+  required String host,
+  required String username,
+  required String password,
+}) async {
+  final h = _host(host);
+  for (final scheme in const ['https', 'http']) {
+    final client = HttpClient()..connectionTimeout = _timeout;
+    client.badCertificateCallback = (cert, hh, p) => true;
+    try {
+      final base = '$scheme://$h';
+      // 1) كوكي الجلسة.
+      final r1 = await _get(client, '$base/');
+      final cookies = <Cookie>[...r1.cookies];
+      await r1.drain<void>();
+
+      // 2) تسجيل الدخول — بصيغة multipart/form-data (نموذج airMAX).
+      final boundary = '----netagent${DateTime.now().millisecondsSinceEpoch}';
+      final bodyBytes = utf8.encode(
+        _multipartBody(boundary, {
+          'username': username,
+          'password': password,
+          'uri': '/',
+        }),
+      );
+      final loginReq = await client.postUrl(Uri.parse('$base/login.cgi'));
+      loginReq.cookies.addAll(cookies);
+      loginReq.headers.set(
+        HttpHeaders.contentTypeHeader,
+        'multipart/form-data; boundary=$boundary',
+      );
+      loginReq.headers.set(HttpHeaders.refererHeader, '$base/');
+      loginReq.headers.contentLength = bodyBytes.length;
+      loginReq.add(bodyBytes);
+      final r2 = await loginReq.close().timeout(_timeout);
+      cookies.addAll(r2.cookies);
+      await r2.drain<void>();
+
+      // 3) الحالة.
+      final r3 = await _get(client, '$base/status.cgi', cookies);
+      final body = await r3.transform(utf8.decoder).join();
+      dynamic json;
+      try {
+        json = jsonDecode(body);
+      } catch (_) {
+        final snippet = body.trim().replaceAll(RegExp(r'\s+'), ' ');
+        return DeviceLiveResult(
+          online: true,
+          error:
+              'فشل تسجيل الدخول (رمز ${r3.statusCode}). تأكد من اسم المستخدم وكلمة المرور، '
+              'أو أرسل لي محتوى status.cgi. [${snippet.substring(0, snippet.length < 60 ? snippet.length : 60)}]',
+        );
+      }
+      if (json is Map) {
+        return DeviceLiveResult(online: true, metrics: parseAirMaxStatus(json));
+      }
+      return const DeviceLiveResult(online: true, error: 'رد غير متوقع من الجهاز');
+    } catch (_) {
+      // جرّب البروتوكول التالي.
+    } finally {
+      client.close(force: true);
+    }
+  }
+  return const DeviceLiveResult(
+    online: false,
+    error: 'تعذّر الوصول للجهاز. تأكد أنك على شبكة الشركة أو VPN وأن العنوان صحيح.',
+  );
+}
+
+/// يقرأ تفاصيل MikroTik عبر REST (RouterOS v7، HTTPS، مصادقة Basic)، متجاهلاً
+/// الشهادة الموقّعة ذاتياً. يجرّب جدول wireless ثم wifi. يعمل على أندرويد فقط.
+Future<DeviceLiveResult> fetchMikrotikLive({
+  required String host,
+  required String username,
+  required String password,
+}) async {
+  final h = _host(host);
+  final auth = 'Basic ${base64Encode(utf8.encode('$username:$password'))}';
+  var reached = false;
+  for (final path in const [
+    '/rest/interface/wireless/registration-table',
+    '/rest/interface/wifi/registration-table',
+  ]) {
+    final client = HttpClient()..connectionTimeout = _timeout;
+    client.badCertificateCallback = (cert, hh, p) => true;
+    try {
+      final req = await client.getUrl(Uri.parse('https://$h$path'));
+      req.headers.set(HttpHeaders.authorizationHeader, auth);
+      final res = await req.close().timeout(_timeout);
+      reached = true;
+      final body = await res.transform(utf8.decoder).join();
+      if (res.statusCode == 401) {
+        return const DeviceLiveResult(
+          online: true,
+          error: 'فشل تسجيل الدخول — تحقق من اسم المستخدم وكلمة المرور.',
+        );
+      }
+      if (res.statusCode == 200) {
+        dynamic json;
+        try {
+          json = jsonDecode(body);
+        } catch (_) {
+          continue;
+        }
+        final list = json is List ? json : (json is Map ? [json] : const []);
+        if (list.isEmpty) continue; // جرّب المسار الآخر.
+        return DeviceLiveResult(
+          online: true,
+          metrics: parseMikrotikRegistration(json),
+        );
+      }
+      // 404 أو غيره → جرّب المسار التالي.
+    } catch (_) {
+      // جرّب التالي.
+    } finally {
+      client.close(force: true);
+    }
+  }
+  if (reached) {
+    return const DeviceLiveResult(
+      online: true,
+      error:
+          'تعذّر قراءة التفاصيل: فعّل خدمة REST (www-ssl) في RouterOS v7، أو لا يوجد طرف لاسلكي مسجّل.',
+    );
+  }
+  return const DeviceLiveResult(
+    online: false,
+    error: 'تعذّر الوصول للجهاز. تأكد أنك على شبكة الشركة أو VPN وأن العنوان صحيح.',
+  );
+}
+
+/// يقرأ تفاصيل Mimosa (C5x/B5/C5c…) عبر POST /login.php (urlencoded) ثم
+/// GET /cgi/dashboard.php، متجاهلاً الشهادة الموقّعة ذاتياً. جلسة Mimosa مربوطة
+/// بعنوان العميل (بلا كوكي). يجرّب https ثم http. يعمل على أندرويد/سطح المكتب فقط.
+Future<DeviceLiveResult> fetchMimosaLive({
+  required String host,
+  required String username,
+  required String password,
+}) async {
+  final h = _host(host);
+  for (final scheme in const ['https', 'http']) {
+    final client = HttpClient()..connectionTimeout = _timeout;
+    client.badCertificateCallback = (cert, hh, p) => true;
+    try {
+      final base = '$scheme://$h';
+      // 1) تسجيل الدخول — نموذج urlencoded.
+      final bodyBytes = utf8.encode(
+        'username=${Uri.encodeQueryComponent(username)}'
+        '&password=${Uri.encodeQueryComponent(password)}',
+      );
+      final loginReq = await client.postUrl(Uri.parse('$base/login.php'));
+      loginReq.headers.set(
+        HttpHeaders.contentTypeHeader,
+        'application/x-www-form-urlencoded',
+      );
+      loginReq.headers.contentLength = bodyBytes.length;
+      loginReq.add(bodyBytes);
+      final r1 = await loginReq.close().timeout(_timeout);
+      final cookies = <Cookie>[...r1.cookies];
+      final loginBody = await r1.transform(utf8.decoder).join();
+      if (r1.statusCode == 401 ||
+          (r1.statusCode == 200 && loginBody.contains('U_LOGIN'))) {
+        return const DeviceLiveResult(
+          online: true,
+          error: 'فشل تسجيل الدخول — تحقق من اسم المستخدم وكلمة المرور.',
+        );
+      }
+
+      // 2) اللوحة الحيّة.
+      final r2 = await _get(client, '$base/cgi/dashboard.php', cookies);
+      final body = await r2.transform(utf8.decoder).join();
+      dynamic data;
+      try {
+        data = jsonDecode(body);
+      } catch (_) {
+        return DeviceLiveResult(
+          online: true,
+          error: 'تعذّر قراءة لوحة Mimosa (رمز ${r2.statusCode}).',
+        );
+      }
+      if (data is Map) {
+        return DeviceLiveResult(
+          online: true,
+          metrics: parseMimosaDashboard(data),
+        );
+      }
+      return const DeviceLiveResult(online: true, error: 'رد غير متوقع من الجهاز');
+    } catch (_) {
+      // جرّب البروتوكول التالي.
+    } finally {
+      client.close(force: true);
+    }
+  }
+  return const DeviceLiveResult(
+    online: false,
+    error: 'تعذّر الوصول للجهاز. تأكد أنك على شبكة الشركة أو VPN وأن العنوان صحيح.',
+  );
+}
+
+/// يستخرج توكن CSRF (onttoken) من صفحة دخول هواوي.
+String _huaweiToken(String page) {
+  for (final re in [
+    RegExp(
+        r'''id=["']?(?:hwonttoken|onttoken)["']?[^>]*?value=["']([^"']+)["']''',
+        caseSensitive: false),
+    RegExp(r'''name=["']onttoken["'][^>]*?value=["']([^"']+)["']''',
+        caseSensitive: false),
+    RegExp(r'''onttoken["']?\s*[:=]\s*["']([^"']+)["']''',
+        caseSensitive: false),
+  ]) {
+    final m = re.firstMatch(page);
+    if (m != null) return m.group(1)!.trim();
+  }
+  return '';
+}
+
+/// يقرأ القدرة الضوئية من راوتر هواوي فايبر (ONT، HG8xxx/EchoLife):
+/// GET صفحة الدخول لسحب التوكن → POST /login.cgi (الباسورد base64 + التوكن) →
+/// GET opticinfo.asp وتحليله. جلسة هواوي مربوطة بالعنوان (بلا كوكي). يجرّب http
+/// ثم https. يعمل على أندرويد/سطح المكتب فقط.
+Future<DeviceLiveResult> fetchHuaweiLive({
+  required String host,
+  required String username,
+  required String password,
+}) async {
+  final h = _host(host);
+  for (final scheme in const ['http', 'https']) {
+    final client = HttpClient()..connectionTimeout = _timeout;
+    client.badCertificateCallback = (cert, hh, p) => true;
+    try {
+      final base = '$scheme://$h';
+      // 1) صفحة الدخول → توكن.
+      final r0 = await _get(client, '$base/');
+      final page = await r0.transform(utf8.decoder).join();
+      final token = _huaweiToken(page);
+
+      // 2) تسجيل الدخول (الباسورد base64، نموذج urlencoded).
+      final loginBody = 'UserName=${Uri.encodeQueryComponent(username)}'
+          '&PassWord=${Uri.encodeQueryComponent(base64Encode(utf8.encode(password)))}'
+          '&x.X_HW_Token=${Uri.encodeQueryComponent(token)}';
+      final bb = utf8.encode(loginBody);
+      final lreq = await client.postUrl(Uri.parse('$base/login.cgi'));
+      lreq.headers.set(
+        HttpHeaders.contentTypeHeader,
+        'application/x-www-form-urlencoded',
+      );
+      lreq.headers.set(HttpHeaders.refererHeader, '$base/');
+      lreq.headers.contentLength = bb.length;
+      lreq.add(bb);
+      final r1 = await lreq.close().timeout(_timeout);
+      await r1.drain<void>();
+
+      // 3) صفحة القدرة الضوئية.
+      final r2 = await _get(client, '$base/html/amp/opticinfo/opticinfo.asp');
+      final optic = await r2.transform(utf8.decoder).join();
+      if (optic.contains('stOpticInfo')) {
+        final m = parseHuaweiOptic(optic);
+        if (m.hasAnyValue) {
+          return DeviceLiveResult(online: true, metrics: m);
+        }
+      }
+      return const DeviceLiveResult(
+        online: true,
+        error:
+            'تعذّر قراءة القدرة الضوئية. تأكد من اسم المستخدم وكلمة المرور، وأن '
+            'الجهاز راوتر هواوي فايبر (ONT).',
+      );
+    } catch (_) {
+      // جرّب البروتوكول التالي.
+    } finally {
+      client.close(force: true);
+    }
+  }
+  return const DeviceLiveResult(
+    online: false,
+    error: 'تعذّر الوصول للجهاز. تأكد أنك على شبكة الشركة أو VPN وأن العنوان صحيح.',
+  );
+}
+
+/// فحص اتصال بسيط (TCP) على منافذ الإدارة الشائعة، للأجهزة بلا تفاصيل.
+Future<DeviceLiveResult> checkDeviceOnline({
+  required String host,
+  int? port,
+}) async {
+  final h = _host(host);
+  final ports = <int>[
+    if (port != null && port > 0) port,
+    443,
+    80,
+    8291,
+    22,
+  ];
+  for (final p in ports) {
+    final sw = Stopwatch()..start();
+    try {
+      final s = await Socket.connect(h, p, timeout: const Duration(seconds: 4));
+      s.destroy();
+      return DeviceLiveResult(online: true, latencyMs: sw.elapsedMilliseconds);
+    } catch (_) {
+      // المنفذ التالي.
+    }
+  }
+  return const DeviceLiveResult(online: false);
+}

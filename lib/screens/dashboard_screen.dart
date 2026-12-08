@@ -40,6 +40,7 @@ import 'login_screen.dart';
 import 'subscription_requests_admin_screen.dart';
 import 'chat_screen.dart';
 import 'add_subscriber_screen.dart';
+import 'devices_monitor_screen.dart';
 import 'dashboard_widgets.dart';
 import 'manual_entry_flow.dart';
 import 'partial_payment_flow.dart';
@@ -2322,6 +2323,12 @@ class _DashboardScreenState extends State<DashboardScreen>
 
   String _dashboardIcon(String name) => 'assets/dashboard/$name.png';
 
+  /// تايلات الوصول السريع التي تستعمل أيقونة Material بدل صورة PNG؛
+  /// المفتاح هو حقل الأيقونة في مدخلة التايل.
+  static const Map<String, IconData> _materialTileIcons = {
+    'router_rounded': Icons.router_rounded,
+  };
+
   Widget _todayReportCard(DailyTaskSummary summary) {
     final radius = BorderRadius.circular(22);
     return Material(
@@ -2714,6 +2721,13 @@ class _DashboardScreenState extends State<DashboardScreen>
         const Color(0xFF1261A6),
         () => _pushDashboard(const SpeedTestScreen()),
       ),
+      // أيقونة Material (router_rounded) بدل صورة PNG — انظر _materialTileIcons.
+      (
+        'قائمة الأجهزة',
+        'router_rounded',
+        const Color(0xFF3F51B5),
+        () => _pushDashboard(const DevicesMonitorScreen()),
+      ),
       // طلبات مشترك نت وتذاكره، يفتح على تبويب الدعم.
       (
         'الدعم الفني',
@@ -2786,12 +2800,17 @@ class _DashboardScreenState extends State<DashboardScreen>
               Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Image.asset(
-                    _referenceAssetPath(_dashboardIcon(action.$2)),
-                    width: 42,
-                    height: 42,
-                    fit: BoxFit.contain,
-                  ),
+                  // أيقونات تستعمل عائلة Material (لا صورة PNG لها) تُعرَض
+                  // كأيقونة ملوّنة بلون التايل؛ البقية صور من assets/dashboard.
+                  if (_materialTileIcons[action.$2] case final iconData?)
+                    Icon(iconData, size: 42, color: action.$3)
+                  else
+                    Image.asset(
+                      _referenceAssetPath(_dashboardIcon(action.$2)),
+                      width: 42,
+                      height: 42,
+                      fit: BoxFit.contain,
+                    ),
                   const SizedBox(height: 6),
                   Text(
                     action.$1,

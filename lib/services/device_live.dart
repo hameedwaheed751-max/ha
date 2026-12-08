@@ -1,0 +1,164 @@
+import '../models/network_device.dart';
+
+/// نتيجة قراءة مباشرة لجهاز من داخل التطبيق (أندرويد، على شبكة الشركة/VPN).
+class DeviceLiveResult {
+  const DeviceLiveResult({
+    required this.online,
+    this.latencyMs,
+    this.metrics,
+    this.error,
+  });
+
+  final bool online;
+  final int? latencyMs;
+  final NetworkDeviceMetrics? metrics;
+
+  /// رسالة خطأ للعرض (دخول فاشل، تعذّر وصول…) أو null.
+  final String? error;
+}
+
+double? _d(Object? v) {
+  if (v is num) return v.toDouble();
+  final m = RegExp(r'-?\d+(\.\d+)?').firstMatch('${v ?? ''}');
+  return m == null ? null : double.tryParse(m.group(0)!);
+}
+
+/// يحوّل JSON من status.cgi (Ubiquiti/airMAX) إلى [NetworkDeviceMetrics].
+/// التحليل دفاعي لأن أسماء الحقول تختلف بين الإصدارات.
+NetworkDeviceMetrics parseAirMaxStatus(Map<dynamic, dynamic> json) {
+  final w = json['wireless'] is Map
+      ? json['wireless'] as Map<dynamic, dynamic>
+      : const {};
+  final ccq = _d(w['ccq']); // 0..1000 في airMAX.
+  final dist = _d(w['distance']);
+  final essid = w['essid'] is String ? (w['essid'] as String).trim() : null;
+  return NetworkDeviceMetrics(
+    ccqPercent: ccq == null ? null : ccq / 10,
+    signalDbm: _d(w['signal']),
+    noiseDbm: _d(w['noisef'] ?? w['noise']),
+    rssi: _d(w['rssi']),
+    txRateMbps: _d(w['txrate'] ?? w['tx_rate']),
+    rxRateMbps: _d(w['rxrate'] ?? w['rx_rate']),
+    essid: (essid != null && essid.isNotEmpty) ? essid : null,
+    distanceKm: dist == null ? null : dist / 1000,
+    fetchedAt: DateTime.now().millisecondsSinceEpoch,
+  );
+}
+
+/// يحوّل مدخلة من جدول تسجيل MikroTik (REST: interface/wireless/registration-table)
+/// إلى [NetworkDeviceMetrics]. يأخذ أول مدخلة (الطرف المقابل للنقطة-لنقطة).
+/// CCQ في MikroTik نسبة مئوية جاهزة (0..100)، والنويز = الإشارة − SNR.
+NetworkDeviceMetrics parseMikrotikRegistration(Object? json) {
+  final list = json is List
+      ? json
+      : json is Map
+          ? [json]
+          : const [];
+  final entry = list.isNotEmpty && list.first is Map
+      ? list.first as Map
+      : const {};
+  final signal = _d(entry['signal-strength'] ?? entry['signal']);
+  final snr = _d(entry['signal-to-noise']);
+  final ccq = _d(entry['tx-ccq'] ?? entry['rx-ccq']);
+  return NetworkDeviceMetrics(
+    ccqPercent: ccq, // نسبة جاهزة، بلا قسمة.
+    signalDbm: signal,
+    noiseDbm: (signal != null && snr != null) ? signal - snr : null,
+    txRateMbps: _d(entry['tx-rate']),
+    rxRateMbps: _d(entry['rx-rate']),
+    essid: entry['ssid'] is String && (entry['ssid'] as String).trim().isNotEmpty
+        ? (entry['ssid'] as String).trim()
+        : null,
+    fetchedAt: DateTime.now().millisecondsSinceEpoch,
+  );
+}
+
+/// يفكّك نص querystring (key=value&key=value) إلى خريطة. يُستعمَل لحقل get_phy
+/// في لوحة Mimosa.
+Map<String, String> _parseQuery(Object? v) {
+  final out = <String, String>{};
+  final s = v is String ? v : '';
+  for (final part in s.split('&')) {
+    if (part.isEmpty) continue;
+    final i = part.indexOf('=');
+    if (i <= 0) continue;
+    out[part.substring(0, i)] = part.substring(i + 1);
+  }
+  return out;
+}
+
+/// أكبر قيمة محدودة (تتجاهل nan/-inf) من قائمة — لاختيار أقوى rssi عند غياب
+/// المتوسط.
+double? _maxFinite(List<Object?> values) {
+  double? best;
+  for (final v in values) {
+    final d = _d(v);
+    if (d != null && (best == null || d > best)) best = d;
+  }
+  return best;
+}
+
+/// يحوّل رد لوحة Mimosa (/cgi/dashboard.php) إلى [NetworkDeviceMetrics].
+/// الإشارة والمعدلات داخل نص `realtime.signalmeter.get_phy`، والنويز في
+/// `signalmeter.noise`، والـ SSID/المسافة في `realtime.connection`.
+/// Mimosa لا يوفّر قيمة CCQ.
+NetworkDeviceMetrics parseMimosaDashboard(Map<dynamic, dynamic> json) {
+  final realtime =
+      json['realtime'] is Map ? json['realtime'] as Map<dynamic, dynamic> : const {};
+  final sm = realtime['signalmeter'] is Map
+      ? realtime['signalmeter'] as Map<dynamic, dynamic>
+      : const {};
+  final conn = realtime['connection'] is Map
+      ? realtime['connection'] as Map<dynamic, dynamic>
+      : const {};
+  final phy = _parseQuery(sm['get_phy']);
+
+  final signal = _d(phy['rssi_average']) ??
+      _maxFinite([phy['rssi_0'], phy['rssi_1'], phy['rssi_2'], phy['rssi_3']]);
+  final dist = _d(conn['distance']); // بالمتر.
+  final essid = conn['SSID'] is String ? (conn['SSID'] as String).trim() : null;
+
+  return NetworkDeviceMetrics(
+    ccqPercent: null, // غير متوفّر في Mimosa.
+    signalDbm: signal,
+    noiseDbm: _d(sm['noise'] ?? phy['noise']),
+    txRateMbps: _d(phy['tx_phy_rate']),
+    rxRateMbps: _d(phy['rx_phy_rate']),
+    essid: (essid != null && essid.isNotEmpty) ? essid : null,
+    distanceKm: dist == null ? null : dist / 1000,
+    fetchedAt: DateTime.now().millisecondsSinceEpoch,
+  );
+}
+
+/// يفكّك تهريبات \xNN في نصوص هواوي (مثل "\x202\x2e12" = " 2.12").
+String _decodeHwEscapes(String s) => s.replaceAllMapped(
+      RegExp(r'\\x([0-9A-Fa-f]{2})'),
+      (m) => String.fromCharCode(int.parse(m.group(1)!, radix: 16)),
+    );
+
+/// يحوّل صفحة Huawei (opticinfo.asp — ONT فايبر) إلى [NetworkDeviceMetrics].
+/// البيانات مُضمَّنة كاستدعاء `new stOpticInfo(domain, Tx, Rx, voltage,
+/// temperature, bias, …, LosStatus)` والقيم مُرمّزة بـ \xNN. لا إشارة لاسلكية؛
+/// القياس الفعلي هو القدرة الضوئية.
+NetworkDeviceMetrics parseHuaweiOptic(String html) {
+  final call = RegExp(r'new\s+stOpticInfo\s*\(([^)]*)\)').firstMatch(html);
+  final ts = DateTime.now().millisecondsSinceEpoch;
+  if (call == null) {
+    return NetworkDeviceMetrics(fetchedAt: ts);
+  }
+  // استخرج الوسائط النصية بالترتيب.
+  final args = RegExp('"([^"]*)"|\'([^\']*)\'')
+      .allMatches(call.group(1)!)
+      .map((m) => _decodeHwEscapes(m.group(1) ?? m.group(2) ?? '').trim())
+      .toList();
+  String? at(int i) => i >= 0 && i < args.length ? args[i] : null;
+  // 0=domain 1=Tx 2=Rx 3=voltage(mV) 4=temp 5=bias … 14=LosStatus
+  final los = at(14);
+  return NetworkDeviceMetrics(
+    txPowerDbm: _d(at(1)),
+    rxPowerDbm: _d(at(2)),
+    temperatureC: _d(at(4)),
+    losAlarm: (los == null || los.isEmpty) ? null : los != '0',
+    fetchedAt: ts,
+  );
+}
