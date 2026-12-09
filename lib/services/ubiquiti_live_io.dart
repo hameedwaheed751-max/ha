@@ -289,20 +289,40 @@ Future<DeviceLiveResult> fetchHuaweiLive({
       final r1 = await lreq.close().timeout(_timeout);
       await r1.drain<void>();
 
-      // 3) صفحة القدرة الضوئية.
+      // 3) القدرة الضوئية (الأساسية لراوتر الفايبر).
       final r2 = await _get(client, '$base/html/amp/opticinfo/opticinfo.asp');
       final optic = await r2.transform(utf8.decoder).join();
-      if (optic.contains('stOpticInfo')) {
-        final m = parseHuaweiOptic(optic);
-        if (m.hasAnyValue) {
-          return DeviceLiveResult(online: true, metrics: m);
-        }
+      var m = parseHuaweiOptic(optic);
+
+      // 4) الأجهزة المتصلة (إضافية — لا تُفشل القراءة الأساسية).
+      try {
+        final rc =
+            await _get(client, '$base/html/bbsp/common/GetLanUserDevInfo.asp');
+        final clientsHtml = await rc.transform(utf8.decoder).join();
+        final clients = parseHuaweiClients(clientsHtml);
+        if (clients.isNotEmpty) m = m.copyWith(clients: clients);
+      } catch (_) {
+        // تجاهل — تبقى القياسات الأساسية.
+      }
+
+      // 5) اسم البث (SSID) (إضافي — لا يُفشل القراءة).
+      try {
+        final rw = await _get(client, '$base/html/amp/wlanbasic/WlanBasic.asp');
+        final wlanHtml = await rw.transform(utf8.decoder).join();
+        final ssid = parseHuaweiSsid(wlanHtml);
+        if (ssid != null && ssid.isNotEmpty) m = m.copyWith(essid: ssid);
+      } catch (_) {
+        // تجاهل.
+      }
+
+      if (m.hasAnyValue) {
+        return DeviceLiveResult(online: true, metrics: m);
       }
       return const DeviceLiveResult(
         online: true,
         error:
-            'تعذّر قراءة القدرة الضوئية. تأكد من اسم المستخدم وكلمة المرور، وأن '
-            'الجهاز راوتر هواوي فايبر (ONT).',
+            'تعذّر قراءة التفاصيل. تأكد من اسم المستخدم وكلمة المرور، وأن الجهاز '
+            'راوتر هواوي فايبر (ONT).',
       );
     } catch (_) {
       // جرّب البروتوكول التالي.
