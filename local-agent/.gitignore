@@ -1,0 +1,5 @@
+# ملفات حسّاسة خاصة بكل جهاز — لا تُرفع إلى git أبداً.
+config.json
+device_private_key_base64.txt
+*.pem
+*.key

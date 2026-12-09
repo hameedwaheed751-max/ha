@@ -1,0 +1,8 @@
+{
+  "email": "بريد-حسابك-في-التطبيق@example.com",
+  "password": "كلمة-مرور-حسابك-في-التطبيق",
+  "pollSeconds": 60,
+  "ports": [443, 80, 8291, 22],
+  "failureThreshold": 2,
+  "privateKeyFile": "device_private_key_base64.txt"
+}
