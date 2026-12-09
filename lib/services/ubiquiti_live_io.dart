@@ -286,6 +286,25 @@ String _huaweiToken(String page) {
   return '';
 }
 
+/// ينظّف ردّ طرف التوكن (GetRandCount/GetRandToken) ويتحقق أنه يشبه توكناً
+/// (سلسلة سداسية/أبجدرقمية بطول معقول) وإلا يرجع فارغاً.
+String _cleanHuaweiToken(String body) {
+  final t = body.replaceAll(RegExp(r'[\s﻿"' r"']"), '').trim();
+  if (RegExp(r'^[0-9a-fA-F]{8,64}$').hasMatch(t)) return t;
+  if (RegExp(r'^[A-Za-z0-9+/=_-]{8,64}$').hasMatch(t)) return t;
+  return '';
+}
+
+/// مقتطف تشخيصي: سياق أول إشارة إلى توكن في صفحة / (لمعرفة صيغته الحقيقية).
+String _huaweiTokenContext(String page) {
+  final m = RegExp(r'.{0,16}(onttoken|getrandtoken|getrandcount|rand\w*|csrf|token)'
+          r'.{0,40}', caseSensitive: false)
+      .firstMatch(page);
+  if (m == null) return 'لا-توكن';
+  final s = m.group(0)!.replaceAll(RegExp(r'\s+'), ' ').trim();
+  return s.length > 70 ? s.substring(0, 70) : s;
+}
+
 /// يقرأ القدرة الضوئية من راوتر هواوي فايبر (ONT، HG8xxx/EchoLife):
 /// GET صفحة الدخول لسحب التوكن → POST /login.cgi (الباسورد base64 + التوكن) →
 /// GET opticinfo.asp وتحليله. جلسة هواوي مربوطة بالعنوان (بلا كوكي). يجرّب http
@@ -309,8 +328,29 @@ Future<DeviceLiveResult> fetchHuaweiLive({
       // 1) صفحة الدخول → توكن.
       step = 'صفحة /';
       final home = await _hwFetch(client, '$base/');
-      final token = _huaweiToken(home.body);
       reached = true;
+      var token = _huaweiToken(home.body);
+      var tokSrc = token.isEmpty ? '-' : 'صفحة';
+      // بعض إصدارات هواوي ONT لا تضع التوكن في صفحة / بل تجلبه من طرف منفصل.
+      if (token.isEmpty) {
+        for (final tp in const [
+          '/asp/GetRandCount.asp',
+          '/asp/GetRandToken.asp',
+          '/html/ssmp/common/GetRandToken.asp',
+        ]) {
+          try {
+            final r = await _hwFetch(client, '$base$tp');
+            final cand = _cleanHuaweiToken(r.body);
+            if (cand.isNotEmpty) {
+              token = cand;
+              tokSrc = tp;
+              break;
+            }
+          } catch (_) {
+            // جرّب المصدر التالي.
+          }
+        }
+      }
 
       // 2) تسجيل الدخول (الباسورد base64، نموذج urlencoded، Connection: close).
       step = 'دخول';
@@ -360,10 +400,11 @@ Future<DeviceLiveResult> fetchHuaweiLive({
         return DeviceLiveResult(online: true, metrics: m);
       }
       // فشلت القراءة على هذا الرابط — سجّل السبب وجرّب التالي.
-      trail.add('[$tag] /=${home.status} tok=${token.length} '
+      trail.add('[$tag] /=${home.status} tok=${token.length}/$tokSrc '
           'login=${login.status}→$loginMark '
           'optic=${optic.status} data=${opticHasData ? 'نعم' : 'لا'}'
-          '${opticIsLogin ? '(صفحة دخول)' : ''} dev=$devCount');
+          '${opticIsLogin ? '(صفحة دخول)' : ''} dev=$devCount '
+          'ctx=${_huaweiTokenContext(home.body)}');
     } catch (e) {
       trail.add('[$tag] فشل عند «$step»: ${_short(e)}');
     } finally {
