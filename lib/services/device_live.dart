@@ -206,3 +206,20 @@ List<ConnectedClient> parseHuaweiClients(String html) {
   }
   return out;
 }
+
+/// ترتيب روابط المحاولة لراوتر هواوي فايبر (ONT). كثير من هذه الراوترات يخدم
+/// TLS على المنفذ 80 (يظهر في المتصفّح كـ `https://host:80`)، لذا نجرّب
+/// `https://host:80` أولاً، ثم HTTP العادي على 80، ثم HTTPS على 443.
+/// إذا حدّد المستخدم منفذاً صريحاً نحترمه بالمخطَّطين فقط (https ثم http).
+List<String> huaweiBaseUrls(String host) {
+  final h = host
+      .trim()
+      .replaceFirst(RegExp(r'^https?://', caseSensitive: false), '')
+      .split('/')
+      .first;
+  if (h.isEmpty) return const [];
+  if (h.contains(':')) {
+    return ['https://$h', 'http://$h'];
+  }
+  return ['https://$h:80', 'http://$h', 'https://$h'];
+}

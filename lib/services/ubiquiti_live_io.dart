@@ -262,12 +262,12 @@ Future<DeviceLiveResult> fetchHuaweiLive({
   required String username,
   required String password,
 }) async {
-  final h = _host(host);
-  for (final scheme in const ['http', 'https']) {
+  // راوتر هواوي فايبر (ONT) كثيراً ما يخدم TLS على المنفذ 80، فنجرّب
+  // https://host:80 أولاً ثم http العادي ثم https/443 (انظر huaweiBaseUrls).
+  for (final base in huaweiBaseUrls(host)) {
     final client = HttpClient()..connectionTimeout = _timeout;
     client.badCertificateCallback = (cert, hh, p) => true;
     try {
-      final base = '$scheme://$h';
       // 1) صفحة الدخول → توكن.
       final r0 = await _get(client, '$base/');
       final page = await r0.transform(utf8.decoder).join();

@@ -155,6 +155,27 @@ void main() {
     expect(parseHuaweiClients('<html>none</html>'), isEmpty);
   });
 
+  test('huaweiBaseUrls tries TLS-on-80 first for a bare host', () {
+    // راوتر هواوي فايبر يخدم TLS على المنفذ 80، فيجب تجربته أولاً.
+    expect(huaweiBaseUrls('100.74.16.39'), [
+      'https://100.74.16.39:80',
+      'http://100.74.16.39',
+      'https://100.74.16.39',
+    ]);
+    // يزيل المخطّط والمسار من الإدخال.
+    expect(huaweiBaseUrls('https://100.74.16.39/'), [
+      'https://100.74.16.39:80',
+      'http://100.74.16.39',
+      'https://100.74.16.39',
+    ]);
+    // منفذ صريح يُحترم بالمخطَّطين فقط.
+    expect(huaweiBaseUrls('192.168.1.1:8080'), [
+      'https://192.168.1.1:8080',
+      'http://192.168.1.1:8080',
+    ]);
+    expect(huaweiBaseUrls('  '), isEmpty);
+  });
+
   test('DeviceLiveResult carries online and error', () {
     const r = DeviceLiveResult(online: true, latencyMs: 12);
     expect(r.online, isTrue);
