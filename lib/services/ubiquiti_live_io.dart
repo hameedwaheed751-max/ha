@@ -264,7 +264,10 @@ Future<DeviceLiveResult> fetchHuaweiLive({
 }) async {
   // راوتر هواوي فايبر (ONT) كثيراً ما يخدم TLS على المنفذ 80، فنجرّب
   // https://host:80 أولاً ثم http العادي ثم https/443 (انظر huaweiBaseUrls).
+  final trail = <String>[]; // أثر تشخيصي لكل رابط (يُعرض عند الفشل).
+  var reached = false; // اتّصل برابط واحد على الأقل بلا استثناء.
   for (final base in huaweiBaseUrls(host)) {
+    final tag = base.replaceFirst(RegExp(r'^https?://'), '');
     final client = HttpClient()..connectionTimeout = _timeout;
     client.badCertificateCallback = (cert, hh, p) => true;
     try {
@@ -272,6 +275,7 @@ Future<DeviceLiveResult> fetchHuaweiLive({
       final r0 = await _get(client, '$base/');
       final page = await r0.transform(utf8.decoder).join();
       final token = _huaweiToken(page);
+      reached = true;
 
       // 2) تسجيل الدخول (الباسورد base64، نموذج urlencoded).
       final loginBody = 'UserName=${Uri.encodeQueryComponent(username)}'
@@ -287,19 +291,29 @@ Future<DeviceLiveResult> fetchHuaweiLive({
       lreq.headers.contentLength = bb.length;
       lreq.add(bb);
       final r1 = await lreq.close().timeout(_timeout);
-      await r1.drain<void>();
+      final loginResp = await r1.transform(utf8.decoder).join();
+      // نجاح الدخول في هواوي = ردّ «Waiting» يحوّل إلى index.asp.
+      final loginMark = loginResp.contains('index.asp')
+          ? 'index'
+          : _looksLikeHuaweiLogin(loginResp)
+              ? 'LOGIN'
+              : '?';
 
       // 3) القدرة الضوئية (الأساسية لراوتر الفايبر).
       final r2 = await _get(client, '$base/html/amp/opticinfo/opticinfo.asp');
       final optic = await r2.transform(utf8.decoder).join();
       var m = parseHuaweiOptic(optic);
+      final opticHasData = optic.contains('stOpticInfo');
+      final opticIsLogin = _looksLikeHuaweiLogin(optic);
 
       // 4) الأجهزة المتصلة (إضافية — لا تُفشل القراءة الأساسية).
+      var devCount = 0;
       try {
         final rc =
             await _get(client, '$base/html/bbsp/common/GetLanUserDevInfo.asp');
         final clientsHtml = await rc.transform(utf8.decoder).join();
         final clients = parseHuaweiClients(clientsHtml);
+        devCount = clients.length;
         if (clients.isNotEmpty) m = m.copyWith(clients: clients);
       } catch (_) {
         // تجاهل — تبقى القياسات الأساسية.
@@ -318,22 +332,38 @@ Future<DeviceLiveResult> fetchHuaweiLive({
       if (m.hasAnyValue) {
         return DeviceLiveResult(online: true, metrics: m);
       }
-      return const DeviceLiveResult(
-        online: true,
-        error:
-            'تعذّر قراءة التفاصيل. تأكد من اسم المستخدم وكلمة المرور، وأن الجهاز '
-            'راوتر هواوي فايبر (ONT).',
-      );
-    } catch (_) {
-      // جرّب البروتوكول التالي.
+      // فشلت القراءة على هذا الرابط — سجّل السبب وجرّب التالي.
+      trail.add('[$tag] /=${r0.statusCode} tok=${token.length} '
+          'login=${r1.statusCode}→$loginMark '
+          'optic=${r2.statusCode} data=${opticHasData ? 'نعم' : 'لا'}'
+          '${opticIsLogin ? '(صفحة دخول)' : ''} dev=$devCount');
+    } catch (e) {
+      trail.add('[$tag] تعذّر: ${e.runtimeType}');
     } finally {
       client.close(force: true);
     }
   }
-  return const DeviceLiveResult(
-    online: false,
-    error: 'تعذّر الوصول للجهاز. تأكد أنك على شبكة الشركة أو VPN وأن العنوان صحيح.',
+  if (!reached) {
+    return const DeviceLiveResult(
+      online: false,
+      error:
+          'تعذّر الوصول للجهاز. تأكد أنك على شبكة الشركة أو VPN وأن العنوان صحيح.',
+    );
+  }
+  // وصلنا للجهاز لكن لم نقرأ بيانات — غالباً فشل الدخول. نعرض التشخيص.
+  return DeviceLiveResult(
+    online: true,
+    error: 'تعذّر قراءة التفاصيل (تشخيص):\n${trail.join('\n')}',
   );
+}
+
+/// هل يبدو هذا الـHTML صفحةَ دخول هواوي (نموذج اسم مستخدم/كلمة مرور)؟
+bool _looksLikeHuaweiLogin(String html) {
+  final h = html.toLowerCase();
+  return h.contains('name="username"') ||
+      h.contains('name="password"') ||
+      h.contains("name='username'") ||
+      h.contains('login.cgi') && h.contains('type="password"');
 }
 
 /// فحص اتصال بسيط (TCP) على منافذ الإدارة الشائعة، للأجهزة بلا تفاصيل.
