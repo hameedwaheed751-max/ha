@@ -35,6 +35,39 @@ Future<HttpClientResponse> _get(
   return req.close().timeout(_timeout);
 }
 
+/// GET/POST مع `Connection: close` (persistentConnection=false) — يتفادى
+/// «Connection closed before full header» على خوادم هواوي ONT القديمة التي
+/// لا تتعامل جيداً مع إعادة استخدام الاتصال. يرجع (الحالة، الجسم).
+Future<({int status, String body})> _hwFetch(
+  HttpClient c,
+  String url, {
+  String? referer,
+  String? postBody,
+}) async {
+  final req = postBody == null
+      ? await c.getUrl(Uri.parse(url))
+      : await c.postUrl(Uri.parse(url));
+  req.persistentConnection = false; // Connection: close
+  if (referer != null) req.headers.set(HttpHeaders.refererHeader, referer);
+  if (postBody != null) {
+    req.headers.set(
+      HttpHeaders.contentTypeHeader,
+      'application/x-www-form-urlencoded',
+    );
+    final bb = utf8.encode(postBody);
+    req.headers.contentLength = bb.length;
+    req.add(bb);
+  }
+  final resp = await req.close().timeout(_timeout);
+  return (status: resp.statusCode, body: await resp.transform(utf8.decoder).join());
+}
+
+/// نصّ مختصر لاستثناء، للعرض التشخيصي.
+String _short(Object e) {
+  final s = e.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
+  return s.length > 150 ? '${s.substring(0, 150)}…' : s;
+}
+
 /// يسجّل الدخول لجهاز Ubiquiti/airMAX ويقرأ status.cgi مباشرةً، متجاهلاً شهادة
 /// TLS الموقّعة ذاتياً. يجرّب https ثم http. يعمل على أندرويد/سطح المكتب فقط.
 Future<DeviceLiveResult> fetchUbiquitiLive({
@@ -270,49 +303,43 @@ Future<DeviceLiveResult> fetchHuaweiLive({
     final tag = base.replaceFirst(RegExp(r'^https?://'), '');
     final client = HttpClient()..connectionTimeout = _timeout;
     client.badCertificateCallback = (cert, hh, p) => true;
+    client.userAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)';
+    var step = 'فتح';
     try {
       // 1) صفحة الدخول → توكن.
-      final r0 = await _get(client, '$base/');
-      final page = await r0.transform(utf8.decoder).join();
-      final token = _huaweiToken(page);
+      step = 'صفحة /';
+      final home = await _hwFetch(client, '$base/');
+      final token = _huaweiToken(home.body);
       reached = true;
 
-      // 2) تسجيل الدخول (الباسورد base64، نموذج urlencoded).
+      // 2) تسجيل الدخول (الباسورد base64، نموذج urlencoded، Connection: close).
+      step = 'دخول';
       final loginBody = 'UserName=${Uri.encodeQueryComponent(username)}'
           '&PassWord=${Uri.encodeQueryComponent(base64Encode(utf8.encode(password)))}'
           '&x.X_HW_Token=${Uri.encodeQueryComponent(token)}';
-      final bb = utf8.encode(loginBody);
-      final lreq = await client.postUrl(Uri.parse('$base/login.cgi'));
-      lreq.headers.set(
-        HttpHeaders.contentTypeHeader,
-        'application/x-www-form-urlencoded',
-      );
-      lreq.headers.set(HttpHeaders.refererHeader, '$base/');
-      lreq.headers.contentLength = bb.length;
-      lreq.add(bb);
-      final r1 = await lreq.close().timeout(_timeout);
-      final loginResp = await r1.transform(utf8.decoder).join();
+      final login = await _hwFetch(client, '$base/login.cgi',
+          referer: '$base/', postBody: loginBody);
       // نجاح الدخول في هواوي = ردّ «Waiting» يحوّل إلى index.asp.
-      final loginMark = loginResp.contains('index.asp')
+      final loginMark = login.body.contains('index.asp')
           ? 'index'
-          : _looksLikeHuaweiLogin(loginResp)
+          : _looksLikeHuaweiLogin(login.body)
               ? 'LOGIN'
               : '?';
 
       // 3) القدرة الضوئية (الأساسية لراوتر الفايبر).
-      final r2 = await _get(client, '$base/html/amp/opticinfo/opticinfo.asp');
-      final optic = await r2.transform(utf8.decoder).join();
-      var m = parseHuaweiOptic(optic);
-      final opticHasData = optic.contains('stOpticInfo');
-      final opticIsLogin = _looksLikeHuaweiLogin(optic);
+      step = 'قدرة';
+      final optic =
+          await _hwFetch(client, '$base/html/amp/opticinfo/opticinfo.asp');
+      var m = parseHuaweiOptic(optic.body);
+      final opticHasData = optic.body.contains('stOpticInfo');
+      final opticIsLogin = _looksLikeHuaweiLogin(optic.body);
 
       // 4) الأجهزة المتصلة (إضافية — لا تُفشل القراءة الأساسية).
       var devCount = 0;
       try {
-        final rc =
-            await _get(client, '$base/html/bbsp/common/GetLanUserDevInfo.asp');
-        final clientsHtml = await rc.transform(utf8.decoder).join();
-        final clients = parseHuaweiClients(clientsHtml);
+        final rc = await _hwFetch(
+            client, '$base/html/bbsp/common/GetLanUserDevInfo.asp');
+        final clients = parseHuaweiClients(rc.body);
         devCount = clients.length;
         if (clients.isNotEmpty) m = m.copyWith(clients: clients);
       } catch (_) {
@@ -321,9 +348,9 @@ Future<DeviceLiveResult> fetchHuaweiLive({
 
       // 5) اسم البث (SSID) (إضافي — لا يُفشل القراءة).
       try {
-        final rw = await _get(client, '$base/html/amp/wlanbasic/WlanBasic.asp');
-        final wlanHtml = await rw.transform(utf8.decoder).join();
-        final ssid = parseHuaweiSsid(wlanHtml);
+        final rw =
+            await _hwFetch(client, '$base/html/amp/wlanbasic/WlanBasic.asp');
+        final ssid = parseHuaweiSsid(rw.body);
         if (ssid != null && ssid.isNotEmpty) m = m.copyWith(essid: ssid);
       } catch (_) {
         // تجاهل.
@@ -333,12 +360,12 @@ Future<DeviceLiveResult> fetchHuaweiLive({
         return DeviceLiveResult(online: true, metrics: m);
       }
       // فشلت القراءة على هذا الرابط — سجّل السبب وجرّب التالي.
-      trail.add('[$tag] /=${r0.statusCode} tok=${token.length} '
-          'login=${r1.statusCode}→$loginMark '
-          'optic=${r2.statusCode} data=${opticHasData ? 'نعم' : 'لا'}'
+      trail.add('[$tag] /=${home.status} tok=${token.length} '
+          'login=${login.status}→$loginMark '
+          'optic=${optic.status} data=${opticHasData ? 'نعم' : 'لا'}'
           '${opticIsLogin ? '(صفحة دخول)' : ''} dev=$devCount');
     } catch (e) {
-      trail.add('[$tag] تعذّر: ${e.runtimeType}');
+      trail.add('[$tag] فشل عند «$step»: ${_short(e)}');
     } finally {
       client.close(force: true);
     }
