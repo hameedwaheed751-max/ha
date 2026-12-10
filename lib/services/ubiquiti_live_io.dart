@@ -87,6 +87,14 @@ String _short(Object e) {
   return s.length > 150 ? '${s.substring(0, 150)}…' : s;
 }
 
+/// عميل HTTP مُهيّأ لهواوي ONT (يتجاهل الشهادة، User-Agent متصفّح).
+HttpClient _hwClient() {
+  final c = HttpClient()..connectionTimeout = _timeout;
+  c.badCertificateCallback = (cert, hh, p) => true;
+  c.userAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)';
+  return c;
+}
+
 /// يسجّل الدخول لجهاز Ubiquiti/airMAX ويقرأ status.cgi مباشرةً، متجاهلاً شهادة
 /// TLS الموقّعة ذاتياً. يجرّب https ثم http. يعمل على أندرويد/سطح المكتب فقط.
 Future<DeviceLiveResult> fetchUbiquitiLive({
@@ -347,17 +355,29 @@ Future<DeviceLiveResult> fetchHuaweiLive({
   var reached = false; // اتّصل برابط واحد على الأقل بلا استثناء.
   for (final base in huaweiBaseUrls(host)) {
     final tag = base.replaceFirst(RegExp(r'^https?://'), '');
-    final client = HttpClient()..connectionTimeout = _timeout;
-    client.badCertificateCallback = (cert, hh, p) => true;
-    client.userAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)';
+    final client = _hwClient(); // keep-alive لتسلسل الدخول فقط.
     final jar = <Cookie>[]; // كوكيز الجلسة (تُرسل على الطلبات اللاحقة).
     var step = 'فتح';
+
+    // صفحات البيانات: اتصال **جديد** لكل طلب (keepAlive:false) — خوادم هواوي ONT
+    // القديمة تُعطي Broken pipe عند إعادة استخدام سوكِت keep-alive لطلبات كثيرة.
+    // الجلسة محفوظة بالـIP/الكوكي لا بالاتصال، فاتصال جديد آمن بعد الدخول.
+    Future<({int status, String body, List<Cookie> cookies})> dataFetch(
+        String url) async {
+      final dc = _hwClient();
+      try {
+        final r = await _hwFetch(dc, url, cookies: jar, keepAlive: false);
+        _mergeCookies(jar, r.cookies);
+        return r;
+      } finally {
+        dc.close(force: true);
+      }
+    }
     try {
-      // 1) صفحة الدخول (keep-alive) — تهيئة الجلسة + توكن مضمّن إن وُجد.
+      // 1) صفحة الدخول (اتصال جديد) — توكن مضمّن إن وُجد (إصدارات onttoken).
       step = 'صفحة /';
-      final home = await _hwFetch(client, '$base/', cookies: jar);
+      final home = await dataFetch('$base/');
       reached = true;
-      _mergeCookies(jar, home.cookies);
       var token = _huaweiToken(home.body); // إصدار onttoken المضمّن
       var tokSrc = token.isEmpty ? '-' : 'صفحة';
 
@@ -399,10 +419,10 @@ Future<DeviceLiveResult> fetchHuaweiLive({
               ? 'LOGIN'
               : '?';
 
-      // 4) القدرة الضوئية (الأساسية لراوتر الفايبر) — بكوكيز الجلسة.
+      // 4) القدرة الضوئية (الأساسية لراوتر الفايبر) — اتصال جديد بكوكيز الجلسة.
       step = 'قدرة';
-      final optic = await _hwFetch(
-          client, '$base/html/amp/opticinfo/opticinfo.asp', cookies: jar);
+      final optic =
+          await dataFetch('$base/html/amp/opticinfo/opticinfo.asp');
       var m = parseHuaweiOptic(optic.body);
       final opticHasData = optic.body.contains('stOpticInfo');
       final opticIsLogin = _looksLikeHuaweiLogin(optic.body);
@@ -410,9 +430,8 @@ Future<DeviceLiveResult> fetchHuaweiLive({
       // 5) الأجهزة المتصلة (إضافية — لا تُفشل القراءة الأساسية).
       var devCount = 0;
       try {
-        final rc = await _hwFetch(
-            client, '$base/html/bbsp/common/GetLanUserDevInfo.asp',
-            cookies: jar);
+        final rc =
+            await dataFetch('$base/html/bbsp/common/GetLanUserDevInfo.asp');
         final clients = parseHuaweiClients(rc.body);
         devCount = clients.length;
         if (clients.isNotEmpty) m = m.copyWith(clients: clients);
@@ -422,9 +441,7 @@ Future<DeviceLiveResult> fetchHuaweiLive({
 
       // 6) اسم البث (SSID) (إضافي — لا يُفشل القراءة).
       try {
-        final rw = await _hwFetch(
-            client, '$base/html/amp/wlanbasic/WlanBasic.asp',
-            cookies: jar);
+        final rw = await dataFetch('$base/html/amp/wlanbasic/WlanBasic.asp');
         final ssid = parseHuaweiSsid(rw.body);
         if (ssid != null && ssid.isNotEmpty) m = m.copyWith(essid: ssid);
       } catch (_) {
