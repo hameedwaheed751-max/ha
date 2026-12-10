@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' as crypto;
+
+import '../models/network_device.dart';
 import 'device_live.dart';
 
 export 'device_live.dart';
@@ -852,6 +855,233 @@ Future<({bool ok, String? error})> setHuaweiWifi({
   await Future<void>.delayed(const Duration(seconds: 6));
   _hwSessions.remove(host); // الجلسة المحفوظة للقراءة لم تعد صالحة بعد التغيير.
   return (ok: true, error: null);
+}
+
+// ======================= TP-Link كلاسيكي (TL-WR940N/841N) =======================
+// خادم "Router Webserver"، صفحات /userRpm/*.htm. الوصفة مؤكّدة على جهاز حقيقي:
+// الدخول = كوكي Authorization=Basic base64(user:md5(password)) ثم
+// GET /userRpm/LoginRpm.htm?Save=Save يرجّع في جسمه رمز جلسة 16-حرف بالمسار
+// /<TOKEN>/userRpm/… تُقرأ/تُكتب الصفحات تحته بنفس الكوكي. (ليس Archer الحديث.)
+
+String _md5hex(String s) => crypto.md5.convert(utf8.encode(s)).toString();
+
+/// يحلّل محتوى `new Array( … )` مع احترام السلاسل المقتبسة.
+List<String>? _tplArray(String body, String varName) {
+  final m = RegExp('$varName\\s*=\\s*new Array\\(([\\s\\S]*?)\\)\\s*;')
+      .firstMatch(body);
+  if (m == null) return null;
+  final s = m.group(1)!;
+  final out = <String>[];
+  var i = 0;
+  while (i < s.length) {
+    while (i < s.length && (s[i] == ' ' || s[i] == ',' || s[i] == '\n' || s[i] == '\r' || s[i] == '\t')) {
+      i++;
+    }
+    if (i >= s.length) break;
+    if (s[i] == '"') {
+      final j = s.indexOf('"', i + 1);
+      out.add(s.substring(i + 1, j < 0 ? s.length : j));
+      i = (j < 0 ? s.length : j) + 1;
+    } else {
+      var j = i;
+      while (j < s.length && s[j] != ',') {
+        j++;
+      }
+      out.add(s.substring(i, j).trim());
+      i = j;
+    }
+  }
+  return out;
+}
+
+/// يسجّل الدخول لراوتر TP-Link كلاسيكي؛ يرجع (الكوكي، رمز الجلسة) أو null.
+Future<({String cookie, String token})?> _tplinkLogin(
+    HttpClient client, String host, String user, String password) async {
+  final cookie =
+      'Authorization=Basic ${base64Encode(utf8.encode('$user:${_md5hex(password)}'))}';
+  final req = await client
+      .getUrl(Uri.parse('http://$host/userRpm/LoginRpm.htm?Save=Save'));
+  req.followRedirects = false;
+  req.headers.set('Cookie', cookie);
+  req.headers.set('Referer', 'http://$host/userRpm/LoginRpm.htm');
+  final resp = await req.close().timeout(_timeout);
+  final body = await resp.transform(utf8.decoder).join();
+  final token = RegExp(r'/([A-Z]{16})/userRpm').firstMatch(body)?.group(1);
+  if (token == null) return null;
+  return (cookie: cookie, token: token);
+}
+
+/// GET صفحة userRpm تحت رمز الجلسة.
+Future<String> _tplGet(HttpClient client, String host, String cookie,
+    String token, String pathAndQuery) async {
+  final req = await client
+      .getUrl(Uri.parse('http://$host/$token/userRpm/$pathAndQuery'));
+  req.headers.set('Cookie', cookie);
+  req.headers.set('Referer', 'http://$host/$token/userRpm/Index.htm');
+  final resp = await req.close().timeout(_timeout);
+  return resp.transform(utf8.decoder).join();
+}
+
+/// يحوّل مصفوفة DHCPDynList (اسم، MAC، IP، مدّة…×N) إلى قائمة أجهزة متصلة.
+List<ConnectedClient> _parseTplinkDhcp(String body) {
+  final arr = _tplArray(body, 'DHCPDynList');
+  if (arr == null) return const [];
+  final out = <ConnectedClient>[];
+  for (var i = 0; i + 3 < arr.length; i += 4) {
+    final name = arr[i].trim();
+    final mac = arr[i + 1].trim();
+    final ip = arr[i + 2].trim();
+    if (mac.isEmpty && ip.isEmpty) continue;
+    out.add(ConnectedClient(
+        name: name.isEmpty ? (ip.isEmpty ? mac : ip) : name, ip: ip, mac: mac));
+  }
+  return out;
+}
+
+/// يقرأ اسم الواي‑فاي والأجهزة المتصلة من راوتر TP-Link كلاسيكي.
+Future<DeviceLiveResult> fetchTplinkLive({
+  required String host,
+  required String username,
+  required String password,
+}) async {
+  final h = _host(host);
+  final client = HttpClient()
+    ..connectionTimeout = _timeout
+    ..badCertificateCallback = (_, _, _) => true;
+  try {
+    final s = await _tplinkLogin(client, h, username, password);
+    if (s == null) {
+      return const DeviceLiveResult(
+        online: true,
+        error:
+            'تعذّر تسجيل الدخول للراوتر (تحقّق من كلمة المرور، أو الطراز غير مدعوم).',
+      );
+    }
+    final wlan = await _tplGet(client, h, s.cookie, s.token, 'WlanNetworkRpm.htm');
+    final wlanPara = _tplArray(wlan, 'wlanPara');
+    final ssid =
+        (wlanPara != null && wlanPara.length > 3) ? wlanPara[3] : null;
+
+    var clients = const <ConnectedClient>[];
+    try {
+      final dhcp = await _tplGet(
+          client, h, s.cookie, s.token, 'AssignedIpAddrListRpm.htm');
+      clients = _parseTplinkDhcp(dhcp);
+    } catch (_) {}
+
+    final m = NetworkDeviceMetrics(
+      essid: (ssid != null && ssid.isNotEmpty) ? ssid : null,
+      clients: clients.isEmpty ? null : clients,
+      fetchedAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    if (m.hasAnyValue) return DeviceLiveResult(online: true, metrics: m);
+    return const DeviceLiveResult(
+        online: true, error: 'تعذّر قراءة تفاصيل الراوتر.');
+  } catch (e) {
+    return DeviceLiveResult(
+        online: true, error: 'تعذّر قراءة الراوتر: ${_short(e)}');
+  } finally {
+    client.close(force: true);
+  }
+}
+
+/// يبني رابط حفظ الإعدادات اللاسلكية (read-modify-write) مع تغيير SSID.
+String _tplWlanSaveUrl(String token, List<String> p, String ssid1) {
+  String e(String s) => Uri.encodeQueryComponent(s);
+  String at(int i) => i < p.length ? p[i] : '';
+  final parts = <String>[
+    'ssid1=${e(ssid1)}',
+    'ssid2=${e(at(16))}',
+    'ssid3=${e(at(17))}',
+    'ssid4=${e(at(18))}',
+  ];
+  if (at(19) != '0') parts.add('enssid2=2');
+  if (at(20) != '0') parts.add('enssid3=2');
+  if (at(21) != '0') parts.add('enssid4=2');
+  parts.addAll([
+    'region=${e(at(5))}',
+    'band=0',
+    'mode=${e(at(7))}',
+    'chanWidth=${e(at(11))}',
+    'channel=${e(at(10))}',
+    'rate=${e(at(12))}',
+  ]);
+  if (at(8) != '0') parts.add('ap=1');
+  if (at(9) != '0') parts.add('broadcast=2');
+  if (at(22) != '0') parts.add('wdsbrl=2');
+  parts.addAll([
+    'brlssid=${e(at(23))}',
+    'brlbssid=${e(at(24))}',
+    'addrType=${e(at(56))}',
+    'keytype=${e(at(25))}',
+    'wepindex=${e(at(27))}',
+    'authtype=${e(at(32))}',
+    'keytext=${e(at(26))}',
+    'Save=Save',
+  ]);
+  return 'WlanNetworkRpm.htm?${parts.join('&')}';
+}
+
+/// يبني رابط حفظ الأمان (read-modify-write) مع تغيير كلمة مرور WPA-PSK (pskSecret).
+String _tplSecuritySaveUrl(String token, List<String> p, String psk) {
+  String e(String s) => Uri.encodeQueryComponent(s);
+  String at(int i) => i < p.length ? p[i] : '';
+  final opts = at(3); // سلسلة خيارات: wep/wpa/psk = charAt(0/1/2)
+  String opt(int i) => (opts.length > i) ? opts[i] : '1';
+  final parts = <String>[
+    'vapIdx=${e(at(17))}',
+    'secType=3', // WPA-PSK/WPA2-PSK
+    'pskSecOpt=${e(opt(2))}',
+    'pskCipher=${e(at(14))}',
+    'pskSecret=${e(psk)}',
+    'interval=${e(at(11))}',
+    'Save=Save',
+  ];
+  return 'WlanSecurityRpm.htm?${parts.join('&')}';
+}
+
+/// يغيّر اسم الواي‑فاي (SSID) و/أو كلمة المرور لراوتر TP-Link كلاسيكي.
+/// اترك [wifiPassword] فارغاً للإبقاء على الكلمة الحالية. التغيير يقطع المتصلين
+/// لحظات (إعادة تشغيل الراديو).
+Future<({bool ok, String? error})> setTplinkWifi({
+  required String host,
+  required String username,
+  required String password,
+  required String ssid,
+  String? wifiPassword,
+}) async {
+  final h = _host(host);
+  final client = HttpClient()
+    ..connectionTimeout = _timeout
+    ..badCertificateCallback = (_, _, _) => true;
+  try {
+    var s = await _tplinkLogin(client, h, username, password);
+    if (s == null) {
+      return (ok: false, error: 'تعذّر تسجيل الدخول للراوتر (تحقّق من كلمة المرور).');
+    }
+    // 1) كلمة المرور أولاً (إن طُلبت) — صفحة الأمان.
+    if (wifiPassword != null && wifiPassword.isNotEmpty) {
+      final sec = await _tplGet(client, h, s.cookie, s.token, 'WlanSecurityRpm.htm');
+      final secPara = _tplArray(sec, 'wlanPara');
+      if (secPara == null) return (ok: false, error: 'تعذّر قراءة إعدادات الأمان.');
+      await _tplGet(client, h, s.cookie, s.token,
+          _tplSecuritySaveUrl(s.token, secPara, wifiPassword));
+      await Future<void>.delayed(const Duration(seconds: 4));
+      s = await _tplinkLogin(client, h, username, password) ?? s;
+    }
+    // 2) اسم الشبكة (SSID) — صفحة اللاسلكي.
+    final wlan = await _tplGet(client, h, s.cookie, s.token, 'WlanNetworkRpm.htm');
+    final wlanPara = _tplArray(wlan, 'wlanPara');
+    if (wlanPara == null) return (ok: false, error: 'تعذّر قراءة الإعدادات اللاسلكية.');
+    await _tplGet(client, h, s.cookie, s.token,
+        _tplWlanSaveUrl(s.token, wlanPara, ssid));
+    await Future<void>.delayed(const Duration(seconds: 3));
+    return (ok: true, error: null);
+  } catch (e) {
+    return (ok: false, error: 'تعذّر تطبيق الإعدادات: ${_short(e)}');
+  } finally {
+    client.close(force: true);
+  }
 }
 
 /// فحص اتصال بسيط (TCP) على منافذ الإدارة الشائعة، للأجهزة بلا تفاصيل.

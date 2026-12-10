@@ -55,7 +55,8 @@ enum NetworkDeviceVendor {
       this == NetworkDeviceVendor.ubiquiti ||
       this == NetworkDeviceVendor.mikrotik ||
       this == NetworkDeviceVendor.mimosa ||
-      this == NetworkDeviceVendor.huawei;
+      this == NetworkDeviceVendor.huawei ||
+      this == NetworkDeviceVendor.tplink;
 
   static NetworkDeviceVendor fromKey(Object? value) {
     final key = '${value ?? ''}'.trim();

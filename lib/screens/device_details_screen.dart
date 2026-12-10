@@ -104,6 +104,12 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
         username: _d.username,
         password: password,
       );
+    } else if (_d.vendor == NetworkDeviceVendor.tplink && hasCreds) {
+      result = await fetchTplinkLive(
+        host: _d.host,
+        username: _d.username,
+        password: password,
+      );
     } else {
       result = await checkDeviceOnline(host: _d.host, port: _d.port);
       if (_d.vendor.supportsMetrics && !hasCreds) {
@@ -126,8 +132,8 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
     });
   }
 
-  /// حوار تعديل اسم/كلمة الواي‑فاي لأجهزة هواوي، ثم تطبيقها على النطاقين.
-  Future<void> _editHuaweiWifi() async {
+  /// حوار تعديل اسم/كلمة الواي‑فاي (هواوي: النطاقان؛ TP-Link: الراوتر).
+  Future<void> _editWifi() async {
     final password = await DeviceCredentialsStore.getPassword(_d.id);
     if (!mounted) return;
     if (_d.username.isEmpty || password == null || password.isEmpty) {
@@ -142,7 +148,7 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: const Text('تعديل الواي‑فاي (هواوي)'),
+          title: const Text('تعديل الواي‑فاي'),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -151,9 +157,11 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
                 TextField(
                   controller: ssidCtrl,
                   textDirection: TextDirection.ltr,
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     labelText: 'اسم الشبكة (SSID)',
-                    helperText: 'يُطبَّق على النطاقين 2.4 و5GHz',
+                    helperText: _d.vendor == NetworkDeviceVendor.huawei
+                        ? 'يُطبَّق على النطاقين 2.4 و5GHz'
+                        : 'اسم شبكة الراوتر',
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -167,7 +175,9 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  'تنبيه: سيُعاد تشغيل الواي‑فاي وقد ينقطع المتصلون نحو ٣٠ ثانية.',
+                  _d.vendor == NetworkDeviceVendor.huawei
+                      ? 'تنبيه: سيُعاد تشغيل الواي‑فاي وقد ينقطع المتصلون نحو ٣٠ ثانية.'
+                      : 'تنبيه: سيُعاد تشغيل الواي‑فاي وقد ينقطع المتصلون لحظات.',
                   style: TextStyle(
                       fontSize: 12, color: Theme.of(ctx).colorScheme.error),
                 ),
@@ -200,13 +210,21 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
         return;
       }
       setState(() => _wifiBusy = true);
-      final res = await setHuaweiWifi(
-        host: _d.host,
-        username: _d.username,
-        password: password,
-        ssid: ssid,
-        wifiPassword: newPw.isEmpty ? null : newPw,
-      );
+      final res = _d.vendor == NetworkDeviceVendor.tplink
+          ? await setTplinkWifi(
+              host: _d.host,
+              username: _d.username,
+              password: password,
+              ssid: ssid,
+              wifiPassword: newPw.isEmpty ? null : newPw,
+            )
+          : await setHuaweiWifi(
+              host: _d.host,
+              username: _d.username,
+              password: password,
+              ssid: ssid,
+              wifiPassword: newPw.isEmpty ? null : newPw,
+            );
       if (!mounted) return;
       setState(() => _wifiBusy = false);
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -289,12 +307,14 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
                 ),
               ),
             ],
-            if (!kIsWeb && _d.vendor == NetworkDeviceVendor.huawei) ...[
+            if (!kIsWeb &&
+                (_d.vendor == NetworkDeviceVendor.huawei ||
+                    _d.vendor == NetworkDeviceVendor.tplink)) ...[
               const SizedBox(height: 20),
               SizedBox(
                 width: double.infinity,
                 child: FilledButton.icon(
-                  onPressed: _wifiBusy ? null : _editHuaweiWifi,
+                  onPressed: _wifiBusy ? null : _editWifi,
                   icon: _wifiBusy
                       ? const SizedBox(
                           width: 18,
