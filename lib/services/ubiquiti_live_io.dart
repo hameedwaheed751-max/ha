@@ -519,6 +519,7 @@ Future<DeviceLiveResult> fetchHuaweiLive({
     var loginHead = '';
     var loginFraming = '';
     var loginMark = '?';
+    var idxLen = 0; // طول GET /index.asp بعد الدخول (الكامل=جلسة فعّالة).
     var opticFraming = '';
 
     String head(String s, int n) {
@@ -530,7 +531,8 @@ Future<DeviceLiveResult> fetchHuaweiLive({
 
     // يسجّل الدخول على الاتصال المعطى بنفس تسلسل المتصفّح الحقيقي (من HAR):
     // 1) POST /asp/GetRandCount.asp (التوكن)  2) POST /login.cgi (ثلاثة حقول)
-    // 3) POST /asp/getMenuArray.asp (جسم فارغ) لتفعيل الجلسة.
+    // 3) GET /index.asp (مرجع /login.cgi) — يُفعّل الجلسة؛ هذه بالضبط خطوة
+    //    المتصفّح التالية بعد login.cgi (استجابة ناجحة = صفحة كاملة ~21 كيلوبايت).
     // بلا أيّ ترويسة Cookie — الجلسة مرتبطة بالاتصال (keep-alive) لا بكوكي، لذا
     // لا يُرجِع الخادم sid أصلاً. النجاح الفعلي يُتحقَّق من بيانات صفحة القدرة.
     Future<bool> doLogin(_HwConn c) async {
@@ -556,11 +558,13 @@ Future<DeviceLiveResult> fetchHuaweiLive({
         return false;
       }
       loginMark = login.setCookie.any((s) => s.contains('sid=')) ? 'sid' : 'conn';
-      // تفعيل القائمة/الجلسة (يظهر في كلّ جلسة ناجحة قبل صفحات البيانات).
+      // تفعيل الجلسة: GET /index.asp على نفس الاتصال (خطوة المتصفّح التالية).
       try {
-        await c.send('POST', '/asp/getMenuArray.asp',
-            referer: '$base/index.asp', reqBody: '');
-      } catch (_) {}
+        final idx = await c.send('GET', '/index.asp', referer: '$base/login.cgi');
+        idxLen = idx.body.length;
+      } catch (_) {
+        idxLen = -1;
+      }
       return true;
     }
 
@@ -617,6 +621,7 @@ Future<DeviceLiveResult> fetchHuaweiLive({
       }
       trail.add('[$tag] tok=$tokStatus/$tokLen[$tokFraming]«$tokHead» '
           'login=$loginStatus(ط$loginLen)[$loginFraming]→$loginMark«$loginHead» '
+          'idx=ط$idxLen '
           'optic=(ط$opticLen)[$opticFraming] data=${opticHasData ? 'نعم' : 'لا'} dev=$devCount'
           '\nقدرة«${head(opticBody, 80)}»');
     } catch (e) {
