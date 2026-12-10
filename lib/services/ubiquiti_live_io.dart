@@ -302,22 +302,39 @@ String _huaweiToken(String page) {
   return '';
 }
 
-/// تشخيص صفحة / : هل تحوي نموذج دخول، ومقتطف منطقة التوكن (لمعرفة الصيغة الحقيقية).
+/// تشخيص صفحة / : آلية الدخول الحقيقية — مصدر cnt (GetRandCount؟)، تشفير كلمة
+/// المرور، وجود كوكي/Language — لكتابة منطق الدخول الصحيح لهذا الإصدار.
 String _huaweiHomeDiag(String home) {
+  final low = home.toLowerCase();
   final hasForm = RegExp(
           r'''(name|id)\s*=\s*["']?(UserName|Username|txt_Username|PassWord|Password|txt_Password)''',
           caseSensitive: false)
       .hasMatch(home);
-  final low = home.toLowerCase();
-  var i = low.indexOf('onttoken');
-  if (i < 0) i = low.indexOf('token');
-  final ctx = i < 0
-      ? 'بلا-token'
-      : home
-          .substring((i - 22).clamp(0, home.length), (i + 48).clamp(0, home.length))
-          .replaceAll(RegExp(r'\s+'), ' ')
-          .trim();
-  return 'form=${hasForm ? 'نعم' : 'لا'} «$ctx»';
+  // مقتطف حول أول ظهور لأي من الكلمات المفتاحية (بالترتيب) لفهم مصدر cnt.
+  String ctx(List<String> needles, int span) {
+    for (final n in needles) {
+      final i = low.indexOf(n.toLowerCase());
+      if (i >= 0) {
+        return home
+            .substring(i.clamp(0, home.length), (i + span).clamp(0, home.length))
+            .replaceAll(RegExp(r'\s+'), ' ')
+            .trim();
+      }
+    }
+    return '∅';
+  }
+
+  final rand = low.contains('getrandcount')
+      ? 'RandCount✓'
+      : low.contains('getrandtoken')
+          ? 'RandToken✓'
+          : 'لا-rand';
+  final b64 = RegExp(r'base64|hex_|md5|sha', caseSensitive: false).hasMatch(home)
+      ? 'تشفير✓'
+      : 'تشفير✗';
+  return 'form=${hasForm ? 'نعم' : 'لا'} $rand $b64'
+      '\ncnt:«${ctx(const ['var cnt', 'cnt =', 'getrandcount', 'cnt'], 60)}»'
+      '\npw:«${ctx(const ['addparameter(\'passw', 'base64', 'passw'], 55)}»';
 }
 
 /// يقرأ القدرة الضوئية من راوتر هواوي فايبر (ONT، HG8xxx/EchoLife):
