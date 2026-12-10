@@ -323,25 +323,34 @@ Future<DeviceLiveResult> fetchHuaweiLive({
     String? sessionCookie; // كوكي الجلسة (sid=…) بعد نجاح الدخول.
     var step = 'فتح';
 
-    // صفحات البيانات: اتصال **جديد** لكل طلب (يتفادى Broken pipe من إعادة الاستخدام)
-    // لكن **keep-alive=true** (بلا Connection: close) — هذا الخادم القديم يرسل جسم
-    // الصفحة فقط مع keep-alive؛ مع الإغلاق يرجع ٢٠٠ بجسم فارغ. نغلق العميل بعدها.
-    Future<({int status, String body, List<String> setCookie})> dataFetch(
-        String url) async {
-      final dc = _hwClient();
-      try {
-        return await _hwFetch(dc, url,
-            referer: '$base/', cookieHeader: sessionCookie, keepAlive: true);
-      } finally {
-        dc.close(force: true);
+    // كل الطلبات على **اتصال واحد** (client) keep-alive — تماماً كـ OkHttp في
+    // onu-app (الخادم القديم قد يحدّ الاتصالات المتزامنة فيقطعها = Broken pipe).
+    // مع **إعادة محاولة** عند الانقطاع أو الجسم الفارغ (dart لا يُعيد تلقائياً مثل
+    // OkHttp): بعد الانقطاع يُسقط dart الاتصال المعطوب فتفتح المحاولة التالية اتصالاً
+    // جديداً على نفس العميل (يبقى اتصال واحد نشط).
+    Future<({int status, String body, List<String> setCookie})> hw(String url,
+        {String? postBody, String? cookie, bool retryEmpty = false}) async {
+      ({int status, String body, List<String> setCookie})? last;
+      Object? err;
+      for (var i = 0; i < 2; i++) {
+        try {
+          final r = await _hwFetch(client, url,
+              referer: '$base/', postBody: postBody, cookieHeader: cookie);
+          last = r;
+          if (!(retryEmpty && r.body.isEmpty)) return r;
+        } catch (e) {
+          err = e;
+        }
       }
+      if (last != null) return last;
+      throw err!;
     }
 
     try {
       // 1) التوكن: POST /asp/GetRandCount.asp (الجسم كله = التوكن بعد إزالة BOM).
       step = 'توكن';
-      final tok = await _hwFetch(client, '$base/asp/GetRandCount.asp',
-          referer: '$base/', postBody: '', cookieHeader: initCookie);
+      final tok = await hw('$base/asp/GetRandCount.asp',
+          postBody: '', cookie: initCookie);
       reached = true;
       final token = _stripBom(tok.body);
 
@@ -353,8 +362,8 @@ Future<DeviceLiveResult> fetchHuaweiLive({
           '&PassWord=${Uri.encodeQueryComponent(base64Encode(utf8.encode(password)))}'
           '&Language=english'
           '&x.X_HW_Token=${Uri.encodeQueryComponent(token)}';
-      final login = await _hwFetch(client, '$base/login.cgi',
-          referer: '$base/', postBody: loginBody, cookieHeader: initCookie);
+      final login =
+          await hw('$base/login.cgi', postBody: loginBody, cookie: initCookie);
       for (final sc in login.setCookie) {
         if (sc.contains('sid=')) {
           sessionCookie = sc.split(';').first.trim();
@@ -367,18 +376,18 @@ Future<DeviceLiveResult> fetchHuaweiLive({
               ? 'index'
               : '?';
 
-      // 3) القدرة الضوئية (الأساسية) — اتصال جديد بكوكي الجلسة.
+      // 3) القدرة الضوئية (الأساسية) — على نفس الاتصال بكوكي الجلسة.
       step = 'قدرة';
-      final optic =
-          await dataFetch('$base/html/amp/opticinfo/opticinfo.asp');
+      final optic = await hw('$base/html/amp/opticinfo/opticinfo.asp',
+          cookie: sessionCookie, retryEmpty: true);
       var m = parseHuaweiOptic(optic.body);
       final opticHasData = optic.body.contains('stOpticInfo');
 
       // 4) الأجهزة المتصلة (إضافية — لا تُفشل القراءة الأساسية).
       var devCount = 0;
       try {
-        final rc =
-            await dataFetch('$base/html/bbsp/common/GetLanUserDevInfo.asp');
+        final rc = await hw('$base/html/bbsp/common/GetLanUserDevInfo.asp',
+            cookie: sessionCookie, retryEmpty: true);
         final clients = parseHuaweiClients(rc.body);
         devCount = clients.length;
         if (clients.isNotEmpty) m = m.copyWith(clients: clients);
@@ -388,7 +397,8 @@ Future<DeviceLiveResult> fetchHuaweiLive({
 
       // 5) اسم البث (SSID) (إضافي — لا يُفشل القراءة).
       try {
-        final rw = await dataFetch('$base/html/amp/wlanbasic/WlanBasic.asp');
+        final rw = await hw('$base/html/amp/wlanbasic/WlanBasic.asp',
+            cookie: sessionCookie, retryEmpty: true);
         final ssid = parseHuaweiSsid(rw.body);
         if (ssid != null && ssid.isNotEmpty) m = m.copyWith(essid: ssid);
       } catch (_) {
