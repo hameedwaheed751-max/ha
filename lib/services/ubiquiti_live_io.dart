@@ -59,7 +59,18 @@ Future<({int status, String body})> _hwFetch(
     req.add(bb);
   }
   final resp = await req.close().timeout(_timeout);
-  return (status: resp.statusCode, body: await resp.transform(utf8.decoder).join());
+  // بعض خوادم هواوي ONT تُغلق الاتصال قبل إتمام الجسم ("Connection closed while
+  // receiving data"). نجمع البايتات المستلمة ونتسامح مع الإغلاق المبكر بدل رمي
+  // استثناء يُلغي كل ما وصل — فسطر البيانات (new stOpticInfo) قرب البداية (~8%).
+  final chunks = <int>[];
+  try {
+    await for (final part in resp) {
+      chunks.addAll(part);
+    }
+  } catch (_) {
+    // احتفظ بما وصل قبل الإغلاق المبكر.
+  }
+  return (status: resp.statusCode, body: utf8.decode(chunks, allowMalformed: true));
 }
 
 /// نصّ مختصر لاستثناء، للعرض التشخيصي.
@@ -295,16 +306,6 @@ String _cleanHuaweiToken(String body) {
   return '';
 }
 
-/// مقتطف تشخيصي: سياق أول إشارة إلى توكن في صفحة / (لمعرفة صيغته الحقيقية).
-String _huaweiTokenContext(String page) {
-  final m = RegExp(r'.{0,16}(onttoken|getrandtoken|getrandcount|rand\w*|csrf|token)'
-          r'.{0,40}', caseSensitive: false)
-      .firstMatch(page);
-  if (m == null) return 'لا-توكن';
-  final s = m.group(0)!.replaceAll(RegExp(r'\s+'), ' ').trim();
-  return s.length > 70 ? s.substring(0, 70) : s;
-}
-
 /// يقرأ القدرة الضوئية من راوتر هواوي فايبر (ONT، HG8xxx/EchoLife):
 /// GET صفحة الدخول لسحب التوكن → POST /login.cgi (الباسورد base64 + التوكن) →
 /// GET opticinfo.asp وتحليله. جلسة هواوي مربوطة بالعنوان (بلا كوكي). يجرّب http
@@ -399,12 +400,21 @@ Future<DeviceLiveResult> fetchHuaweiLive({
       if (m.hasAnyValue) {
         return DeviceLiveResult(online: true, metrics: m);
       }
-      // فشلت القراءة على هذا الرابط — سجّل السبب وجرّب التالي.
-      trail.add('[$tag] /=${home.status} tok=${token.length}/$tokSrc '
-          'login=${login.status}→$loginMark '
-          'optic=${optic.status} data=${opticHasData ? 'نعم' : 'لا'}'
-          '${opticIsLogin ? '(صفحة دخول)' : ''} dev=$devCount '
-          'ctx=${_huaweiTokenContext(home.body)}');
+      // فشلت القراءة على هذا الرابط — سجّل السبب (مع الأطوال ومقتطف جسم القدرة)
+      // لتمييز البتر في النقل عن فشل الدخول، وجرّب التالي.
+      String san(String s, int n) {
+        var t = s.replaceAll(RegExp(r'\s+'), ' ').trim();
+        if (password.isNotEmpty) t = t.replaceAll(password, '***');
+        return t.length > n ? '${t.substring(0, n)}…' : t;
+      }
+
+      trail.add('[$tag] /=${home.status}(ط${home.body.length}) '
+          'tok=${token.length}/$tokSrc '
+          'login=${login.status}(ط${login.body.length})→$loginMark '
+          'optic=${optic.status}(ط${optic.body.length}) '
+          'data=${opticHasData ? 'نعم' : 'لا'}'
+          '${opticIsLogin ? '(دخول)' : ''} dev=$devCount'
+          '\nقدرة«${san(optic.body, 90)}»');
     } catch (e) {
       trail.add('[$tag] فشل عند «$step»: ${_short(e)}');
     } finally {
