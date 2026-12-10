@@ -244,7 +244,23 @@ class _HwConn {
       final sizeHex = latin1.decode(_buf.sublist(pos, e)).split(';').first.trim();
       final size = int.tryParse(sizeHex, radix: 16) ?? 0;
       pos = e + 2;
-      if (size == 0) break;
+      if (size == 0) {
+        // المقطع الأخير يُتبع بـ trailers اختياريّة ثمّ سطر فارغ \r\n ينهي
+        // الرسالة. يجب استهلاكها كاملةً وإلّا بقي \r\n في المخزن يُفسد
+        // سطرَ حالة الردّ التالي (keep-alive) فيصبح status=0.
+        while (true) {
+          var te = _indexOf(crlf, pos);
+          while (te < 0 && !_closed) {
+            await _more();
+            te = _indexOf(crlf, pos);
+          }
+          if (te < 0) break;
+          final trailerLen = te - pos;
+          pos = te + 2;
+          if (trailerLen == 0) break; // السطر الفارغ = نهاية الرسالة
+        }
+        break;
+      }
       while (_buf.length < pos + size + 2 && !_closed) {
         await _more();
       }
