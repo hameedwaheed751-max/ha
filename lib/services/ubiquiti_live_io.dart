@@ -486,9 +486,14 @@ Future<DeviceLiveResult> fetchMimosaLive({
 /// هذه الخوادم القديمة. الوصفة مستخرَجة من HAR جلسة ناجحة حقيقية: POST
 /// /asp/GetRandCount.asp (التوكن = كامل الجسم بلا BOM) ثم POST /login.cgi
 /// بثلاثة حقول فقط (UserName، PassWord base64، x.X_HW_Token) **بلا أيّ ترويسة
-/// Cookie وبلا Language**، ثم POST /asp/getMenuArray.asp لتفعيل الجلسة. الجلسة
-/// مرتبطة بالاتصال (keep-alive) لا بكوكي، فلا sid أصلاً؛ تُقرأ الصفحات على نفس
-/// الاتصال بمرجع /index.asp. يجرّب https:80 ثم http ثم https:443.
+/// Cookie وبلا Language**، ثم GET /index.asp لتفعيل الجلسة. الجلسة مرتبطة
+/// بالاتصال (keep-alive) لا بكوكي، فلا sid أصلاً؛ تُقرأ الصفحات على نفس الاتصال
+/// بمرجع /index.asp. يجرّب https:80 ثم http ثم https:443.
+///
+/// مهمّ: الجهاز يَقفل مؤقّتاً عند كثرة محاولات الدخول، لذا نُسجّل الدخول مرّة
+/// واحدة ونحفظ الاتصال في [_hwSessions] لإعادة استخدامه في التحديثات المتكرّرة.
+final Map<String, ({_HwConn conn, String base})> _hwSessions = {};
+
 Future<DeviceLiveResult> fetchHuaweiLive({
   required String host,
   required String username,
@@ -505,129 +510,138 @@ Future<DeviceLiveResult> fetchHuaweiLive({
       '&PassWord=${Uri.encodeQueryComponent(pwB64)}'
       '&x.X_HW_Token=${Uri.encodeQueryComponent(token)}';
 
+  String head(String s, int n) {
+    var t = s.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (password.isNotEmpty) t = t.replaceAll(password, '***');
+    if (pwB64.isNotEmpty) t = t.replaceAll(pwB64, '***');
+    return t.length > n ? '${t.substring(0, n)}…' : t;
+  }
+
+  // تشخيص الدخول (يُملأ في doLogin، للعرض عند الفشل فقط).
+  var tokLen = 0;
+  var tokStatus = 0;
+  var tokHead = '';
+  var tokFraming = '';
+  var loginStatus = 0;
+  var loginLen = 0;
+  var loginHead = '';
+  var loginFraming = '';
+  var loginMark = '?';
+  var idxLen = 0; // طول GET /index.asp بعد الدخول (الكامل=جلسة فعّالة).
+
+  // يسجّل الدخول مرّة واحدة على الاتصال بتسلسل المتصفّح الحقيقي (من HAR):
+  // GetRandCount(التوكن) → login.cgi(ثلاثة حقول، بلا كوكي/Language) →
+  // GET /index.asp(مرجع /login.cgi) لتفعيل الجلسة المرتبطة بالاتصال.
+  Future<void> doLogin(_HwConn c, String base) async {
+    final tok = await c.send('POST', '/asp/GetRandCount.asp',
+        referer: '$base/', reqBody: '');
+    final token = _stripBom(tok.body);
+    tokLen = token.length;
+    tokStatus = tok.status;
+    tokHead = head(tok.body, 42);
+    tokFraming = tok.framing;
+    final login = await c.send('POST', '/login.cgi',
+        referer: '$base/', reqBody: loginBodyWith(token));
+    loginStatus = login.status;
+    loginLen = login.body.length;
+    loginHead = head(login.body, 48);
+    loginFraming = login.framing;
+    loginMark = login.setCookie.any((s) => s.contains('sid=')) ? 'sid' : 'conn';
+    try {
+      final idx = await c.send('GET', '/index.asp', referer: '$base/login.cgi');
+      idxLen = idx.body.length;
+    } catch (_) {
+      idxLen = -1;
+    }
+  }
+
+  // يقرأ صفحات البيانات (قدرة/أجهزة/SSID) على اتصال مُسجَّل دخوله مسبقاً — بلا
+  // أيّ إعادة دخول. يرجع النتيجة (أو null إن لم توجد بيانات) مع حقول التشخيص.
+  Future<
+      ({
+        DeviceLiveResult? result,
+        int opticLen,
+        String opticFraming,
+        bool hasData,
+        int devCount,
+        String opticHead,
+      })> fetchPages(_HwConn c, String base) async {
+    Future<({String body, String framing})> get(String path) async {
+      final r = await c.send('GET', path, referer: '$base/index.asp');
+      return (body: r.body, framing: r.framing);
+    }
+
+    final opticR = await get('/html/amp/opticinfo/opticinfo.asp');
+    var m = parseHuaweiOptic(opticR.body);
+    final hasData = opticR.body.contains('stOpticInfo');
+
+    var devCount = 0;
+    try {
+      final clients = parseHuaweiClients(
+          (await get('/html/bbsp/common/GetLanUserDevInfo.asp')).body);
+      devCount = clients.length;
+      if (clients.isNotEmpty) m = m.copyWith(clients: clients);
+    } catch (_) {}
+
+    try {
+      final ssid =
+          parseHuaweiSsid((await get('/html/amp/wlanbasic/WlanBasic.asp')).body);
+      if (ssid != null && ssid.isNotEmpty) m = m.copyWith(essid: ssid);
+    } catch (_) {}
+
+    return (
+      result: m.hasAnyValue ? DeviceLiveResult(online: true, metrics: m) : null,
+      opticLen: opticR.body.length,
+      opticFraming: opticR.framing,
+      hasData: hasData,
+      devCount: devCount,
+      opticHead: head(opticR.body, 80),
+    );
+  }
+
+  // 1) جرّب الجلسة المحفوظة أولاً بلا تسجيل دخول — صفر محاولات في الوضع المستقرّ،
+  //    تفادياً لقفل مكافحة التخمين في الجهاز عند كثرة المحاولات.
+  final cached = _hwSessions[host];
+  if (cached != null) {
+    try {
+      final r = await fetchPages(cached.conn, cached.base);
+      if (r.result != null) return r.result!;
+    } catch (_) {
+      // الاتصال المحفوظ مات — نُسقطه ونُسجّل دخولاً جديداً أدناه.
+    }
+    cached.conn.close();
+    _hwSessions.remove(host);
+  }
+
+  // 2) دخول جديد مرّة واحدة لكل عنوان حتى ينجح، ثم احفظ الاتصال لإعادة استخدامه.
   for (final base in huaweiBaseUrls(host)) {
     final uri = Uri.parse(base);
     final tag = base.replaceFirst(RegExp(r'^https?://'), '');
     var step = 'فتح';
-    var conn = <_HwConn?>[null]; // قابل لإعادة التعيين داخل الإغلاقات.
-    var tokLen = 0;
-    var tokStatus = 0;
-    var tokHead = '';
-    var tokFraming = '';
-    var loginStatus = 0;
-    var loginLen = 0;
-    var loginHead = '';
-    var loginFraming = '';
-    var loginMark = '?';
-    var idxLen = 0; // طول GET /index.asp بعد الدخول (الكامل=جلسة فعّالة).
-    var opticFraming = '';
-
-    String head(String s, int n) {
-      var t = s.replaceAll(RegExp(r'\s+'), ' ').trim();
-      if (password.isNotEmpty) t = t.replaceAll(password, '***');
-      if (pwB64.isNotEmpty) t = t.replaceAll(pwB64, '***');
-      return t.length > n ? '${t.substring(0, n)}…' : t;
-    }
-
-    // يسجّل الدخول على الاتصال المعطى بنفس تسلسل المتصفّح الحقيقي (من HAR):
-    // 1) POST /asp/GetRandCount.asp (التوكن)  2) POST /login.cgi (ثلاثة حقول)
-    // 3) GET /index.asp (مرجع /login.cgi) — يُفعّل الجلسة؛ هذه بالضبط خطوة
-    //    المتصفّح التالية بعد login.cgi (استجابة ناجحة = صفحة كاملة ~21 كيلوبايت).
-    // بلا أيّ ترويسة Cookie — الجلسة مرتبطة بالاتصال (keep-alive) لا بكوكي، لذا
-    // لا يُرجِع الخادم sid أصلاً. النجاح الفعلي يُتحقَّق من بيانات صفحة القدرة.
-    Future<bool> doLogin(_HwConn c) async {
-      final tok = await c.send('POST', '/asp/GetRandCount.asp',
-          referer: '$base/', reqBody: '');
-      final token = _stripBom(tok.body);
-      tokLen = token.length;
-      tokStatus = tok.status;
-      tokHead = head(tok.body, 42);
-      tokFraming = tok.framing;
-      final login = await c.send('POST', '/login.cgi',
-          referer: '$base/', reqBody: loginBodyWith(token));
-      loginStatus = login.status;
-      loginLen = login.body.length;
-      loginHead = head(login.body, 48);
-      loginFraming = login.framing;
-      // الجلسة مرتبطة بالاتصال: لا كوكي على الطلبات التالية.
-      // فشل صريح: إعادة عرض نموذج الدخول.
-      if (login.body.contains('U_LOGIN') ||
-          login.body.contains('errLoginFail') ||
-          login.body.contains('errPassword')) {
-        loginMark = 'fail';
-        return false;
-      }
-      loginMark = login.setCookie.any((s) => s.contains('sid=')) ? 'sid' : 'conn';
-      // تفعيل الجلسة: GET /index.asp على نفس الاتصال (خطوة المتصفّح التالية).
-      try {
-        final idx = await c.send('GET', '/index.asp', referer: '$base/login.cgi');
-        idxLen = idx.body.length;
-      } catch (_) {
-        idxLen = -1;
-      }
-      return true;
-    }
-
-    // يقرأ صفحة بيانات على نفس الاتصال (الجلسة مرتبطة به)؛ عند انقطاع/فراغ يعيد
-    // فتح الاتصال + الدخول الكامل مرة واحدة ثم يعيد المحاولة.
-    Future<({String body, String framing})> getPage(String path) async {
-      try {
-        final r = await conn[0]!.send('GET', path, referer: '$base/index.asp');
-        if (r.body.isNotEmpty) return (body: r.body, framing: r.framing);
-      } catch (_) {
-        // أعِد الاتصال أدناه.
-      }
-      conn[0]?.close();
-      conn[0] = await _HwConn.open(uri);
-      await doLogin(conn[0]!);
-      final r2 = await conn[0]!.send('GET', path, referer: '$base/index.asp');
-      return (body: r2.body, framing: r2.framing);
-    }
-
+    _HwConn? conn;
     try {
       step = 'اتصال';
-      conn[0] = await _HwConn.open(uri);
+      conn = await _HwConn.open(uri);
       reached = true;
 
       step = 'دخول';
-      await doLogin(conn[0]!);
+      await doLogin(conn, base);
 
       step = 'قدرة';
-      final opticR = await getPage('/html/amp/opticinfo/opticinfo.asp');
-      final opticBody = opticR.body;
-      opticFraming = opticR.framing;
-      var m = parseHuaweiOptic(opticBody);
-      final opticHasData = opticBody.contains('stOpticInfo');
-      final opticLen = opticBody.length;
-
-      // الأجهزة المتصلة (إضافية).
-      var devCount = 0;
-      try {
-        final clients = parseHuaweiClients(
-            (await getPage('/html/bbsp/common/GetLanUserDevInfo.asp')).body);
-        devCount = clients.length;
-        if (clients.isNotEmpty) m = m.copyWith(clients: clients);
-      } catch (_) {}
-
-      // اسم البث SSID (إضافي).
-      try {
-        final ssid = parseHuaweiSsid(
-            (await getPage('/html/amp/wlanbasic/WlanBasic.asp')).body);
-        if (ssid != null && ssid.isNotEmpty) m = m.copyWith(essid: ssid);
-      } catch (_) {}
-
-      if (m.hasAnyValue) {
-        return DeviceLiveResult(online: true, metrics: m);
+      final r = await fetchPages(conn, base);
+      if (r.result != null) {
+        _hwSessions[host] = (conn: conn, base: base); // احفظ — لا تُغلق الاتصال.
+        return r.result!;
       }
       trail.add('[$tag] tok=$tokStatus/$tokLen[$tokFraming]«$tokHead» '
           'login=$loginStatus(ط$loginLen)[$loginFraming]→$loginMark«$loginHead» '
           'idx=ط$idxLen '
-          'optic=(ط$opticLen)[$opticFraming] data=${opticHasData ? 'نعم' : 'لا'} dev=$devCount'
-          '\nقدرة«${head(opticBody, 80)}»');
+          'optic=(ط${r.opticLen})[${r.opticFraming}] data=${r.hasData ? 'نعم' : 'لا'} dev=${r.devCount}'
+          '\nقدرة«${r.opticHead}»');
+      conn.close();
     } catch (e) {
       trail.add('[$tag] فشل عند «$step»: ${_short(e)}');
-    } finally {
-      conn[0]?.close();
+      conn?.close();
     }
   }
   if (!reached) {
