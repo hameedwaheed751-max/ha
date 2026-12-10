@@ -50,6 +50,7 @@ class _HwConn {
   final int port;
   final bool tls;
   Socket? _s;
+  StreamSubscription<List<int>>? _sub;
   List<int> _buf = [];
   bool _closed = true;
   Completer<void>? _wait;
@@ -67,6 +68,14 @@ class _HwConn {
   }
 
   Future<void> _connect() async {
+    // ألغِ اشتراك السوكِت القديم وأغلقه حتى لا تُضاف بايتاته للمخزن الجديد
+    // (كان يُفسد سطر حالة الردّ التالي → حالة 0).
+    try {
+      await _sub?.cancel();
+    } catch (_) {}
+    try {
+      _s?.destroy();
+    } catch (_) {}
     _buf = [];
     _wait = null;
     final Socket s = tls
@@ -75,7 +84,7 @@ class _HwConn {
         : await Socket.connect(uri.host, port, timeout: _timeout);
     _s = s;
     _closed = false;
-    s.listen(
+    _sub = s.listen(
       (d) {
         _buf.addAll(d);
         _wake();
@@ -92,14 +101,15 @@ class _HwConn {
     );
   }
 
-  /// يعيد فتح الاتصال إن أغلقه الخادم (ردّ close-delimited) — الجلسة مربوطة
-  /// بالـIP/الكوكي لا بالسوكِت، فإعادة الاتصال آمنة (أثبته نجاح الدخول عبر
-  /// اتصالات dart المجمّعة سابقاً).
+  /// يعيد فتح الاتصال إن أغلقه الخادم (ردّ close-delimited).
   Future<void> _ensureAlive() async {
     if (_closed || _s == null) await _connect();
   }
 
   void close() {
+    try {
+      _sub?.cancel();
+    } catch (_) {}
     try {
       _s?.destroy();
     } catch (_) {}
@@ -130,7 +140,8 @@ class _HwConn {
   }
 
   /// يرسل طلباً ويقرأ ردّه كاملاً على نفس السوكِت.
-  Future<({int status, String body, List<String> setCookie})> send(
+  Future<({int status, String body, List<String> setCookie, String framing})>
+      send(
     String method,
     String path, {
     String? referer,
@@ -170,6 +181,7 @@ class _HwConn {
     final status = sp.length > 1 ? (int.tryParse(sp[1]) ?? 0) : 0;
     int? contentLength;
     var chunked = false;
+    var connHdr = '';
     final setCookie = <String>[];
     for (var i = 1; i < lines.length; i++) {
       final c = lines[i].indexOf(':');
@@ -181,10 +193,14 @@ class _HwConn {
       } else if (k == 'transfer-encoding' &&
           v.toLowerCase().contains('chunked')) {
         chunked = true;
+      } else if (k == 'connection') {
+        connHdr = v.toLowerCase();
       } else if (k == 'set-cookie') {
         setCookie.add(v);
       }
     }
+    final framing =
+        'cl=${contentLength ?? '-'}${chunked ? '/chunk' : ''}/$connHdr';
 
     final bodyStart = he + 4;
     List<int> body;
@@ -210,6 +226,7 @@ class _HwConn {
       status: status,
       body: utf8.decode(body, allowMalformed: true),
       setCookie: setCookie,
+      framing: framing,
     );
   }
 
@@ -480,10 +497,13 @@ Future<DeviceLiveResult> fetchHuaweiLive({
     var tokLen = 0;
     var tokStatus = 0;
     var tokHead = '';
+    var tokFraming = '';
     var loginStatus = 0;
     var loginLen = 0;
     var loginHead = '';
+    var loginFraming = '';
     var loginMark = '?';
+    var opticFraming = '';
 
     String head(String s, int n) {
       var t = s.replaceAll(RegExp(r'\s+'), ' ').trim();
@@ -500,11 +520,13 @@ Future<DeviceLiveResult> fetchHuaweiLive({
       tokLen = token.length;
       tokStatus = tok.status;
       tokHead = head(tok.body, 42);
+      tokFraming = tok.framing;
       final login = await c.send('POST', '/login.cgi',
           referer: '$base/', reqBody: loginBodyWith(token), cookie: initCookie);
       loginStatus = login.status;
       loginLen = login.body.length;
       loginHead = head(login.body, 48);
+      loginFraming = login.framing;
       sessionCookie = null;
       for (final sc in login.setCookie) {
         if (sc.contains('sid=')) {
@@ -526,11 +548,11 @@ Future<DeviceLiveResult> fetchHuaweiLive({
     }
 
     // يقرأ صفحة بيانات؛ عند الانقطاع يعيد فتح الاتصال + الدخول مرة واحدة ثم يعيد.
-    Future<String> getPage(String path) async {
+    Future<({String body, String framing})> getPage(String path) async {
       try {
         final r = await conn[0]!.send('GET', path,
             referer: '$base/', cookie: sessionCookie);
-        if (r.body.isNotEmpty) return r.body;
+        if (r.body.isNotEmpty) return (body: r.body, framing: r.framing);
       } catch (_) {
         // أعِد الاتصال أدناه.
       }
@@ -539,7 +561,7 @@ Future<DeviceLiveResult> fetchHuaweiLive({
       await doLogin(conn[0]!);
       final r2 = await conn[0]!.send('GET', path,
           referer: '$base/', cookie: sessionCookie);
-      return r2.body;
+      return (body: r2.body, framing: r2.framing);
     }
 
     try {
@@ -551,7 +573,9 @@ Future<DeviceLiveResult> fetchHuaweiLive({
       await doLogin(conn[0]!);
 
       step = 'قدرة';
-      final opticBody = await getPage('/html/amp/opticinfo/opticinfo.asp');
+      final opticR = await getPage('/html/amp/opticinfo/opticinfo.asp');
+      final opticBody = opticR.body;
+      opticFraming = opticR.framing;
       var m = parseHuaweiOptic(opticBody);
       final opticHasData = opticBody.contains('stOpticInfo');
       final opticLen = opticBody.length;
@@ -560,25 +584,25 @@ Future<DeviceLiveResult> fetchHuaweiLive({
       var devCount = 0;
       try {
         final clients = parseHuaweiClients(
-            await getPage('/html/bbsp/common/GetLanUserDevInfo.asp'));
+            (await getPage('/html/bbsp/common/GetLanUserDevInfo.asp')).body);
         devCount = clients.length;
         if (clients.isNotEmpty) m = m.copyWith(clients: clients);
       } catch (_) {}
 
       // اسم البث SSID (إضافي).
       try {
-        final ssid =
-            parseHuaweiSsid(await getPage('/html/amp/wlanbasic/WlanBasic.asp'));
+        final ssid = parseHuaweiSsid(
+            (await getPage('/html/amp/wlanbasic/WlanBasic.asp')).body);
         if (ssid != null && ssid.isNotEmpty) m = m.copyWith(essid: ssid);
       } catch (_) {}
 
       if (m.hasAnyValue) {
         return DeviceLiveResult(online: true, metrics: m);
       }
-      trail.add('[$tag] tok=$tokStatus/$tokLen«$tokHead» '
-          'login=$loginStatus(ط$loginLen)→$loginMark«$loginHead» '
+      trail.add('[$tag] tok=$tokStatus/$tokLen[$tokFraming]«$tokHead» '
+          'login=$loginStatus(ط$loginLen)[$loginFraming]→$loginMark«$loginHead» '
           'sid=${sessionCookie != null && sessionCookie!.isNotEmpty ? 'نعم' : 'لا'} '
-          'optic=(ط$opticLen) data=${opticHasData ? 'نعم' : 'لا'} dev=$devCount'
+          'optic=(ط$opticLen)[$opticFraming] data=${opticHasData ? 'نعم' : 'لا'} dev=$devCount'
           '\nقدرة«${head(opticBody, 80)}»');
     } catch (e) {
       trail.add('[$tag] فشل عند «$step»: ${_short(e)}');
