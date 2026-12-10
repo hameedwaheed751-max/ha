@@ -280,30 +280,44 @@ Future<DeviceLiveResult> fetchMimosaLive({
   );
 }
 
-/// يستخرج توكن CSRF (onttoken) من صفحة دخول هواوي.
+/// يستخرج توكن CSRF (onttoken) من صفحة دخول هواوي. متين تجاه ترتيب الخصائص:
+/// يلتقط أي وسم <input ...onttoken...> ثم value منه بأي ترتيب، ثم صيغة JS
+/// (var onttoken='...' / onttoken:"..."). التوكن سلسلة سداسية ٣٢ حرفاً عادةً.
 String _huaweiToken(String page) {
-  for (final re in [
-    RegExp(
-        r'''id=["']?(?:hwonttoken|onttoken)["']?[^>]*?value=["']([^"']+)["']''',
-        caseSensitive: false),
-    RegExp(r'''name=["']onttoken["'][^>]*?value=["']([^"']+)["']''',
-        caseSensitive: false),
-    RegExp(r'''onttoken["']?\s*[:=]\s*["']([^"']+)["']''',
-        caseSensitive: false),
-  ]) {
-    final m = re.firstMatch(page);
-    if (m != null) return m.group(1)!.trim();
+  // 1) أي وسم إدخال يحوي onttoken (name أو id) → استخرج value منه مهما كان ترتيبها.
+  for (final tag
+      in RegExp(r'<input[^>]*onttoken[^>]*>', caseSensitive: false)
+          .allMatches(page)) {
+    final v = RegExp(r'''value\s*=\s*["']([^"']*)["']''', caseSensitive: false)
+        .firstMatch(tag.group(0)!);
+    final t = v?.group(1)?.trim() ?? '';
+    if (t.isNotEmpty) return t;
   }
+  // 2) صيغة JavaScript: onttoken = '...' أو onttoken:"..." (قيمة سداسية/أبجدرقمية).
+  final js =
+      RegExp(r'''onttoken["']?\s*[:=]\s*["']([0-9A-Za-z+/=_-]{8,64})["']''',
+              caseSensitive: false)
+          .firstMatch(page);
+  if (js != null) return js.group(1)!.trim();
   return '';
 }
 
-/// ينظّف ردّ طرف التوكن (GetRandCount/GetRandToken) ويتحقق أنه يشبه توكناً
-/// (سلسلة سداسية/أبجدرقمية بطول معقول) وإلا يرجع فارغاً.
-String _cleanHuaweiToken(String body) {
-  final t = body.replaceAll(RegExp(r'[\s﻿"' r"']"), '').trim();
-  if (RegExp(r'^[0-9a-fA-F]{8,64}$').hasMatch(t)) return t;
-  if (RegExp(r'^[A-Za-z0-9+/=_-]{8,64}$').hasMatch(t)) return t;
-  return '';
+/// تشخيص صفحة / : هل تحوي نموذج دخول، ومقتطف منطقة التوكن (لمعرفة الصيغة الحقيقية).
+String _huaweiHomeDiag(String home) {
+  final hasForm = RegExp(
+          r'''(name|id)\s*=\s*["']?(UserName|Username|txt_Username|PassWord|Password|txt_Password)''',
+          caseSensitive: false)
+      .hasMatch(home);
+  final low = home.toLowerCase();
+  var i = low.indexOf('onttoken');
+  if (i < 0) i = low.indexOf('token');
+  final ctx = i < 0
+      ? 'بلا-token'
+      : home
+          .substring((i - 22).clamp(0, home.length), (i + 48).clamp(0, home.length))
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .trim();
+  return 'form=${hasForm ? 'نعم' : 'لا'} «$ctx»';
 }
 
 /// يقرأ القدرة الضوئية من راوتر هواوي فايبر (ONT، HG8xxx/EchoLife):
@@ -332,17 +346,18 @@ Future<DeviceLiveResult> fetchHuaweiLive({
       reached = true;
       var token = _huaweiToken(home.body);
       var tokSrc = token.isEmpty ? '-' : 'صفحة';
-      // بعض إصدارات هواوي ONT لا تضع التوكن في صفحة / بل تجلبه من طرف منفصل.
+      // احتياط فقط: بعض الإصدارات (النادرة) تجلب التوكن عبر GetRandToken. لا نستخدم
+      // GetRandCount فهو عدّاد لا توكن (ثبت أنه يُفشل الدخول).
       if (token.isEmpty) {
         for (final tp in const [
-          '/asp/GetRandCount.asp',
           '/asp/GetRandToken.asp',
           '/html/ssmp/common/GetRandToken.asp',
         ]) {
           try {
             final r = await _hwFetch(client, '$base$tp');
-            final cand = _cleanHuaweiToken(r.body);
-            if (cand.isNotEmpty) {
+            final cand =
+                r.body.replaceAll(RegExp(r'''[\s﻿"']'''), '').trim();
+            if (RegExp(r'^[0-9a-fA-F]{16,64}$').hasMatch(cand)) {
               token = cand;
               tokSrc = tp;
               break;
@@ -400,21 +415,15 @@ Future<DeviceLiveResult> fetchHuaweiLive({
       if (m.hasAnyValue) {
         return DeviceLiveResult(online: true, metrics: m);
       }
-      // فشلت القراءة على هذا الرابط — سجّل السبب (مع الأطوال ومقتطف جسم القدرة)
-      // لتمييز البتر في النقل عن فشل الدخول، وجرّب التالي.
-      String san(String s, int n) {
-        var t = s.replaceAll(RegExp(r'\s+'), ' ').trim();
-        if (password.isNotEmpty) t = t.replaceAll(password, '***');
-        return t.length > n ? '${t.substring(0, n)}…' : t;
-      }
-
+      // فشلت القراءة على هذا الرابط — سجّل السبب (الأطوال + تشخيص صفحة الدخول:
+      // هل فيها نموذج دخول ومنطقة التوكن) لحسم صيغة التوكن، وجرّب التالي.
       trail.add('[$tag] /=${home.status}(ط${home.body.length}) '
           'tok=${token.length}/$tokSrc '
           'login=${login.status}(ط${login.body.length})→$loginMark '
           'optic=${optic.status}(ط${optic.body.length}) '
           'data=${opticHasData ? 'نعم' : 'لا'}'
           '${opticIsLogin ? '(دخول)' : ''} dev=$devCount'
-          '\nقدرة«${san(optic.body, 90)}»');
+          '\nصفحة:${_huaweiHomeDiag(home.body)}');
     } catch (e) {
       trail.add('[$tag] فشل عند «$step»: ${_short(e)}');
     } finally {
