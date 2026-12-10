@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -35,70 +36,194 @@ Future<HttpClientResponse> _get(
   return req.close().timeout(_timeout);
 }
 
-/// GET/POST لخادم هواوي ONT. يرسل ترويسة Cookie **خام** (نظام كوكي هواوي غير
-/// قياسي: القيمة نفسها تبدأ بـ Cookie=…)، ويرجع ترويسات Set-Cookie الخام. يتسامح
-/// مع الإغلاق المبكر للجسم. يرجع (الحالة، الجسم، ترويسات Set-Cookie).
-Future<({int status, String body, List<String> setCookie})> _hwFetch(
-  HttpClient c,
-  String url, {
-  String? referer,
-  String? postBody,
-  String? cookieHeader,
-  bool keepAlive = true,
-}) async {
-  final req = postBody == null
-      ? await c.getUrl(Uri.parse(url))
-      : await c.postUrl(Uri.parse(url));
-  req.persistentConnection = keepAlive;
-  if (referer != null) req.headers.set(HttpHeaders.refererHeader, referer);
-  if (cookieHeader != null && cookieHeader.isNotEmpty) {
-    req.headers.set(HttpHeaders.cookieHeader, cookieHeader);
-  }
-  if (postBody != null) {
-    req.headers.set(
-      HttpHeaders.contentTypeHeader,
-      'application/x-www-form-urlencoded',
-    );
-    final bb = utf8.encode(postBody);
-    req.headers.contentLength = bb.length;
-    req.add(bb);
-  }
-  final resp = await req.close().timeout(_timeout);
-  // بعض خوادم هواوي ONT تُغلق الاتصال قبل إتمام الجسم ("Connection closed while
-  // receiving data"). نجمع البايتات المستلمة ونتسامح مع الإغلاق المبكر بدل رمي
-  // استثناء يُلغي كل ما وصل — فسطر البيانات (new stOpticInfo) قرب البداية (~8%).
-  final chunks = <int>[];
-  try {
-    await for (final part in resp) {
-      chunks.addAll(part);
-    }
-  } catch (_) {
-    // احتفظ بما وصل قبل الإغلاق المبكر.
-  }
-  final setCookie = resp.headers[HttpHeaders.setCookieHeader] ?? const <String>[];
-  return (
-    status: resp.statusCode,
-    body: utf8.decode(chunks, allowMalformed: true),
-    setCookie: setCookie,
-  );
-}
-
 /// يزيل علامة ترتيب البايت (BOM) بصيغتيها الحقيقية والمشوّهة من بداية نصّ.
 String _stripBom(String s) =>
     s.replaceAll('﻿', '').replaceAll('ï»¿', '').trim();
+
+/// اتصال HTTP خام على سوكِت واحد لخوادم هواوي ONT القديمة — يتجاوز تعقيدات
+/// HttpClient في dart (Broken pipe / Connection closed / جسم فارغ) بالتحكّم الكامل
+/// في السوكِت: keep-alive حقيقي (كل الطلبات على نفس السوكِت)، وقراءة الجسم بـ
+/// Content-Length أو ترميز chunked أو حتى إغلاق الخادم.
+class _HwConn {
+  final Socket _s;
+  final String hostHeader;
+  final List<int> _buf = [];
+  bool _closed = false;
+  Completer<void>? _wait;
+
+  _HwConn._(this._s, this.hostHeader) {
+    _s.listen(
+      (d) {
+        _buf.addAll(d);
+        _wake();
+      },
+      onError: (_) {
+        _closed = true;
+        _wake();
+      },
+      onDone: () {
+        _closed = true;
+        _wake();
+      },
+      cancelOnError: true,
+    );
+  }
+
+  /// يفتح اتصالاً (TLS لـ https) متجاهلاً الشهادة الموقّعة ذاتياً.
+  static Future<_HwConn> open(Uri u) async {
+    final tls = u.scheme == 'https';
+    final port = u.hasPort ? u.port : (tls ? 443 : 80);
+    final hostHeader = u.hasPort ? '${u.host}:$port' : u.host;
+    final Socket s = tls
+        ? await SecureSocket.connect(u.host, port,
+            onBadCertificate: (_) => true, timeout: _timeout)
+        : await Socket.connect(u.host, port, timeout: _timeout);
+    return _HwConn._(s, hostHeader);
+  }
+
+  void close() {
+    try {
+      _s.destroy();
+    } catch (_) {}
+  }
+
+  void _wake() {
+    final w = _wait;
+    _wait = null;
+    w?.complete();
+  }
+
+  Future<void> _more() {
+    if (_closed) return Future<void>.value();
+    final c = _wait = Completer<void>();
+    return c.future.timeout(_timeout, onTimeout: () => _closed = true);
+  }
+
+  int _indexOf(List<int> needle, int from) {
+    outer:
+    for (var i = from; i + needle.length <= _buf.length; i++) {
+      for (var j = 0; j < needle.length; j++) {
+        if (_buf[i + j] != needle[j]) continue outer;
+      }
+      return i;
+    }
+    return -1;
+  }
+
+  /// يرسل طلباً ويقرأ ردّه كاملاً على نفس السوكِت.
+  Future<({int status, String body, List<String> setCookie})> send(
+    String method,
+    String path, {
+    String? referer,
+    String? reqBody,
+    String? cookie,
+  }) async {
+    final out = StringBuffer()
+      ..write('$method $path HTTP/1.1\r\n')
+      ..write('Host: $hostHeader\r\n')
+      ..write('User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64)\r\n')
+      ..write('Accept: */*\r\n');
+    if (referer != null) out.write('Referer: $referer\r\n');
+    if (cookie != null && cookie.isNotEmpty) out.write('Cookie: $cookie\r\n');
+    final bodyBytes = reqBody == null ? null : utf8.encode(reqBody);
+    if (bodyBytes != null) {
+      out.write('Content-Type: application/x-www-form-urlencoded\r\n');
+      out.write('Content-Length: ${bodyBytes.length}\r\n');
+    }
+    out.write('Connection: keep-alive\r\n\r\n');
+    _s.add(latin1.encode(out.toString()));
+    if (bodyBytes != null) _s.add(bodyBytes);
+    await _s.flush();
+
+    const crlf2 = [13, 10, 13, 10];
+    var he = _indexOf(crlf2, 0);
+    while (he < 0 && !_closed) {
+      await _more();
+      he = _indexOf(crlf2, 0);
+    }
+    if (he < 0) throw const HttpException('أُغلق الاتصال قبل الترويسة');
+
+    final header = latin1.decode(_buf.sublist(0, he));
+    final lines = header.split('\r\n');
+    final sp = lines.first.split(' ');
+    final status = sp.length > 1 ? (int.tryParse(sp[1]) ?? 0) : 0;
+    int? contentLength;
+    var chunked = false;
+    final setCookie = <String>[];
+    for (var i = 1; i < lines.length; i++) {
+      final c = lines[i].indexOf(':');
+      if (c < 0) continue;
+      final k = lines[i].substring(0, c).trim().toLowerCase();
+      final v = lines[i].substring(c + 1).trim();
+      if (k == 'content-length') {
+        contentLength = int.tryParse(v);
+      } else if (k == 'transfer-encoding' &&
+          v.toLowerCase().contains('chunked')) {
+        chunked = true;
+      } else if (k == 'set-cookie') {
+        setCookie.add(v);
+      }
+    }
+
+    final bodyStart = he + 4;
+    List<int> body;
+    if (chunked) {
+      body = await _readChunked(bodyStart);
+    } else if (contentLength != null) {
+      final need = bodyStart + contentLength;
+      while (_buf.length < need && !_closed) {
+        await _more();
+      }
+      final end = need < _buf.length ? need : _buf.length;
+      body = _buf.sublist(bodyStart, end);
+      _buf.removeRange(0, end); // أبقِ البقية للطلب التالي (keep-alive)
+    } else {
+      // لا طول معلن — اقرأ حتى إغلاق الخادم.
+      while (!_closed) {
+        await _more();
+      }
+      body = _buf.sublist(bodyStart);
+      _buf.clear();
+    }
+    return (
+      status: status,
+      body: utf8.decode(body, allowMalformed: true),
+      setCookie: setCookie,
+    );
+  }
+
+  Future<List<int>> _readChunked(int start) async {
+    final out = <int>[];
+    var pos = start;
+    const crlf = [13, 10];
+    while (true) {
+      var e = _indexOf(crlf, pos);
+      while (e < 0 && !_closed) {
+        await _more();
+        e = _indexOf(crlf, pos);
+      }
+      if (e < 0) break;
+      final sizeHex = latin1.decode(_buf.sublist(pos, e)).split(';').first.trim();
+      final size = int.tryParse(sizeHex, radix: 16) ?? 0;
+      pos = e + 2;
+      if (size == 0) break;
+      while (_buf.length < pos + size + 2 && !_closed) {
+        await _more();
+      }
+      final end = (pos + size) < _buf.length ? (pos + size) : _buf.length;
+      out.addAll(_buf.sublist(pos, end));
+      pos = end + 2;
+    }
+    final cut = pos < _buf.length ? pos : _buf.length;
+    _buf.removeRange(0, cut);
+    return out;
+  }
+}
 
 /// نصّ مختصر لاستثناء، للعرض التشخيصي.
 String _short(Object e) {
   final s = e.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
   return s.length > 150 ? '${s.substring(0, 150)}…' : s;
-}
-
-/// عميل HTTP مُهيّأ لهواوي ONT (يتجاهل الشهادة، User-Agent متصفّح).
-HttpClient _hwClient() {
-  final c = HttpClient()..connectionTimeout = _timeout;
-  c.badCertificateCallback = (cert, hh, p) => true;
-  c.userAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)';
-  return c;
 }
 
 /// يسجّل الدخول لجهاز Ubiquiti/airMAX ويقرأ status.cgi مباشرةً، متجاهلاً شهادة
@@ -302,122 +427,127 @@ Future<DeviceLiveResult> fetchMimosaLive({
   );
 }
 
-/// يقرأ القدرة الضوئية والأجهزة من راوتر هواوي فايبر (ONT، HG8145V5/HG8245H).
-/// الوصفة مطابقة لتطبيق onu-app العامل (MIT): POST /asp/GetRandCount.asp (التوكن
-/// = كامل الجسم بلا BOM) ثم POST /login.cgi (UserName، PassWord base64، Language،
-/// x.X_HW_Token) مع ترويسة Cookie=body:english:id=-1؛ النجاح = Set-Cookie فيه
-/// sid، ويُرسَل كوكي الجلسة على صفحات البيانات. يجرّب https:80 ثم http ثم https:443.
+/// يقرأ القدرة الضوئية والأجهزة من راوتر هواوي فايبر (ONT، HG8145V5/HG8245H) عبر
+/// **سوكِت خام** (_HwConn) بدل HttpClient — لتفادي Broken pipe / الجسم الفارغ على
+/// هذه الخوادم القديمة. الوصفة مطابقة لتطبيق onu-app العامل (MIT): POST
+/// /asp/GetRandCount.asp (التوكن = كامل الجسم بلا BOM) ثم POST /login.cgi
+/// (UserName، PassWord base64، Language، x.X_HW_Token) مع ترويسة
+/// Cookie=body:english:id=-1؛ النجاح = Set-Cookie فيه sid أو صفحة index.asp، ثم
+/// قراءة الصفحات على نفس الاتصال. يجرّب https:80 ثم http ثم https:443.
 Future<DeviceLiveResult> fetchHuaweiLive({
   required String host,
   required String username,
   required String password,
 }) async {
-  // راوتر هواوي فايبر (ONT) كثيراً ما يخدم TLS على المنفذ 80، فنجرّب
-  // https://host:80 أولاً ثم http العادي ثم https/443 (انظر huaweiBaseUrls).
   final trail = <String>[]; // أثر تشخيصي لكل رابط (يُعرض عند الفشل).
   var reached = false; // اتّصل برابط واحد على الأقل بلا استثناء.
-  const initCookie = 'Cookie=body:english:id=-1'; // كوكي هواوي الابتدائي (قبل الدخول).
+  const initCookie = 'Cookie=body:english:id=-1'; // كوكي هواوي الابتدائي.
+
+  final pwB64 = base64Encode(utf8.encode(password));
+  String loginBodyWith(String token) =>
+      'UserName=${Uri.encodeQueryComponent(username)}'
+      '&PassWord=${Uri.encodeQueryComponent(pwB64)}'
+      '&Language=english'
+      '&x.X_HW_Token=${Uri.encodeQueryComponent(token)}';
+
   for (final base in huaweiBaseUrls(host)) {
+    final uri = Uri.parse(base);
     final tag = base.replaceFirst(RegExp(r'^https?://'), '');
-    final client = _hwClient(); // keep-alive لزوج التوكن→الدخول.
-    String? sessionCookie; // كوكي الجلسة (sid=…) بعد نجاح الدخول.
     var step = 'فتح';
+    var conn = <_HwConn?>[null]; // قابل لإعادة التعيين داخل الإغلاقات.
+    String? sessionCookie; // كوكي الجلسة (sid=…) أو '' لنجاح IP-bound.
+    var tokLen = 0;
+    var loginStatus = 0;
+    var loginLen = 0;
+    var loginMark = '?';
 
-    // كل الطلبات على **اتصال واحد** (client) keep-alive — تماماً كـ OkHttp في
-    // onu-app (الخادم القديم قد يحدّ الاتصالات المتزامنة فيقطعها = Broken pipe).
-    // مع **إعادة محاولة** عند الانقطاع أو الجسم الفارغ (dart لا يُعيد تلقائياً مثل
-    // OkHttp): بعد الانقطاع يُسقط dart الاتصال المعطوب فتفتح المحاولة التالية اتصالاً
-    // جديداً على نفس العميل (يبقى اتصال واحد نشط).
-    Future<({int status, String body, List<String> setCookie})> hw(String url,
-        {String? postBody, String? cookie, bool retryEmpty = false}) async {
-      ({int status, String body, List<String> setCookie})? last;
-      Object? err;
-      for (var i = 0; i < 2; i++) {
-        try {
-          final r = await _hwFetch(client, url,
-              referer: '$base/', postBody: postBody, cookieHeader: cookie);
-          last = r;
-          if (!(retryEmpty && r.body.isEmpty)) return r;
-        } catch (e) {
-          err = e;
-        }
-      }
-      if (last != null) return last;
-      throw err!;
-    }
-
-    try {
-      // 1) التوكن: POST /asp/GetRandCount.asp (الجسم كله = التوكن بعد إزالة BOM).
-      step = 'توكن';
-      final tok = await hw('$base/asp/GetRandCount.asp',
-          postBody: '', cookie: initCookie);
-      reached = true;
+    // يسجّل الدخول على الاتصال المعطى: توكن ثم login.cgi. يرجع نجاح/فشل.
+    Future<bool> doLogin(_HwConn c) async {
+      final tok = await c.send('POST', '/asp/GetRandCount.asp',
+          referer: '$base/', reqBody: '', cookie: initCookie);
       final token = _stripBom(tok.body);
-
-      // 2) الدخول: POST /login.cgi — UserName، PassWord(base64)، Language، التوكن،
-      //    مع ترويسة الكوكي الابتدائية. النجاح = كوكي sid (إصدارات بكوكي) **أو**
-      //    صفحة «Waiting» المحوّلة إلى index.asp (إصدارات IP-bound بلا كوكي).
-      step = 'دخول';
-      final loginBody = 'UserName=${Uri.encodeQueryComponent(username)}'
-          '&PassWord=${Uri.encodeQueryComponent(base64Encode(utf8.encode(password)))}'
-          '&Language=english'
-          '&x.X_HW_Token=${Uri.encodeQueryComponent(token)}';
-      final login =
-          await hw('$base/login.cgi', postBody: loginBody, cookie: initCookie);
+      tokLen = token.length;
+      final login = await c.send('POST', '/login.cgi',
+          referer: '$base/', reqBody: loginBodyWith(token), cookie: initCookie);
+      loginStatus = login.status;
+      loginLen = login.body.length;
+      sessionCookie = null;
       for (final sc in login.setCookie) {
         if (sc.contains('sid=')) {
           sessionCookie = sc.split(';').first.trim();
           break;
         }
       }
-      final loginMark = sessionCookie != null
-          ? 'sid'
-          : login.body.contains('index.asp')
-              ? 'index'
-              : '?';
+      if (sessionCookie != null) {
+        loginMark = 'sid';
+        return true;
+      }
+      if (login.body.contains('index.asp')) {
+        loginMark = 'index';
+        sessionCookie = ''; // نجاح IP-bound (بلا كوكي).
+        return true;
+      }
+      loginMark = '?';
+      return false;
+    }
 
-      // 3) القدرة الضوئية (الأساسية) — على نفس الاتصال بكوكي الجلسة.
+    // يقرأ صفحة بيانات؛ عند الانقطاع يعيد فتح الاتصال + الدخول مرة واحدة ثم يعيد.
+    Future<String> getPage(String path) async {
+      try {
+        final r = await conn[0]!.send('GET', path,
+            referer: '$base/', cookie: sessionCookie);
+        if (r.body.isNotEmpty) return r.body;
+      } catch (_) {
+        // أعِد الاتصال أدناه.
+      }
+      conn[0]?.close();
+      conn[0] = await _HwConn.open(uri);
+      await doLogin(conn[0]!);
+      final r2 = await conn[0]!.send('GET', path,
+          referer: '$base/', cookie: sessionCookie);
+      return r2.body;
+    }
+
+    try {
+      step = 'اتصال';
+      conn[0] = await _HwConn.open(uri);
+      reached = true;
+
+      step = 'دخول';
+      await doLogin(conn[0]!);
+
       step = 'قدرة';
-      final optic = await hw('$base/html/amp/opticinfo/opticinfo.asp',
-          cookie: sessionCookie, retryEmpty: true);
-      var m = parseHuaweiOptic(optic.body);
-      final opticHasData = optic.body.contains('stOpticInfo');
+      final opticBody = await getPage('/html/amp/opticinfo/opticinfo.asp');
+      var m = parseHuaweiOptic(opticBody);
+      final opticHasData = opticBody.contains('stOpticInfo');
+      final opticLen = opticBody.length;
 
-      // 4) الأجهزة المتصلة (إضافية — لا تُفشل القراءة الأساسية).
+      // الأجهزة المتصلة (إضافية).
       var devCount = 0;
       try {
-        final rc = await hw('$base/html/bbsp/common/GetLanUserDevInfo.asp',
-            cookie: sessionCookie, retryEmpty: true);
-        final clients = parseHuaweiClients(rc.body);
+        final clients = parseHuaweiClients(
+            await getPage('/html/bbsp/common/GetLanUserDevInfo.asp'));
         devCount = clients.length;
         if (clients.isNotEmpty) m = m.copyWith(clients: clients);
-      } catch (_) {
-        // تجاهل — تبقى القياسات الأساسية.
-      }
+      } catch (_) {}
 
-      // 5) اسم البث (SSID) (إضافي — لا يُفشل القراءة).
+      // اسم البث SSID (إضافي).
       try {
-        final rw = await hw('$base/html/amp/wlanbasic/WlanBasic.asp',
-            cookie: sessionCookie, retryEmpty: true);
-        final ssid = parseHuaweiSsid(rw.body);
+        final ssid =
+            parseHuaweiSsid(await getPage('/html/amp/wlanbasic/WlanBasic.asp'));
         if (ssid != null && ssid.isNotEmpty) m = m.copyWith(essid: ssid);
-      } catch (_) {
-        // تجاهل.
-      }
+      } catch (_) {}
 
       if (m.hasAnyValue) {
         return DeviceLiveResult(online: true, metrics: m);
       }
-      // فشلت القراءة — سجّل التشخيص.
-      trail.add('[$tag] tok=${token.length} '
-          'login=${login.status}(ط${login.body.length})→$loginMark '
-          'sid=${sessionCookie != null ? 'نعم' : 'لا'} '
-          'optic=${optic.status}(ط${optic.body.length}) '
-          'data=${opticHasData ? 'نعم' : 'لا'} dev=$devCount');
+      trail.add('[$tag] tok=$tokLen login=$loginStatus(ط$loginLen)→$loginMark '
+          'sid=${sessionCookie != null && sessionCookie!.isNotEmpty ? 'نعم' : 'لا'} '
+          'optic=(ط$opticLen) data=${opticHasData ? 'نعم' : 'لا'} dev=$devCount');
     } catch (e) {
       trail.add('[$tag] فشل عند «$step»: ${_short(e)}');
     } finally {
-      client.close(force: true);
+      conn[0]?.close();
     }
   }
   if (!reached) {
@@ -427,7 +557,6 @@ Future<DeviceLiveResult> fetchHuaweiLive({
           'تعذّر الوصول للجهاز. تأكد أنك على شبكة الشركة أو VPN وأن العنوان صحيح.',
     );
   }
-  // وصلنا للجهاز لكن لم نقرأ بيانات — غالباً فشل الدخول. نعرض التشخيص.
   return DeviceLiveResult(
     online: true,
     error: 'تعذّر قراءة التفاصيل (تشخيص):\n${trail.join('\n')}',
