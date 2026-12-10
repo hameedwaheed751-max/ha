@@ -40,6 +40,43 @@ Future<HttpClientResponse> _get(
 String _stripBom(String s) =>
     s.replaceAll('﻿', '').replaceAll('ï»¿', '').trim();
 
+/// يستخرج رمز CSRF (onttoken / x.X_HW_Token) المُضمَّن في صفحة دخول هواوي.
+/// بعض الفِرموير (HS8546V) يُضمِّن الرمز في الصفحة لا عبر GetRandCount.asp.
+/// يجرّب meta/حقل مخفي باسم onttoken، ثم أيّ متغيّر JS باسم فيه token، ثم أيّ
+/// سلسلة سدس-عشرية بطول 32.
+String? _extractOnttoken(String html) {
+  final patterns = <RegExp>[
+    RegExp(
+        r'''onttoken['"]?\s*(?:content|value)\s*=\s*['"]([0-9a-fA-F]{16,})['"]''',
+        caseSensitive: false),
+    RegExp(
+        r'''(?:content|value)\s*=\s*['"]([0-9a-fA-F]{16,})['"][^>]*onttoken''',
+        caseSensitive: false),
+    RegExp(r'''[a-zA-Z_]*[tT]oken[a-zA-Z_]*\s*[:=]\s*['"]([0-9a-fA-F]{16,})['"]'''),
+  ];
+  for (final p in patterns) {
+    final m = p.firstMatch(html);
+    if (m != null) return m.group(1);
+  }
+  // احتياط: أوّل سلسلة سدس-عشرية بطول 32 قرب كلمة token.
+  final ti = html.toLowerCase().indexOf('token');
+  if (ti >= 0) {
+    final window = html.substring(ti, (ti + 400).clamp(0, html.length));
+    final m = RegExp(r'[0-9a-fA-F]{32}').firstMatch(window);
+    if (m != null) return m.group(0);
+  }
+  return null;
+}
+
+/// مقتطف مُقنَّع من منطقة الرمز في صفحة الدخول، للتشخيص.
+String _tokenArea(String html) {
+  final i = html.toLowerCase().indexOf('token');
+  if (i < 0) return '(لا token)';
+  final s = html.substring((i - 20).clamp(0, html.length),
+      (i + 90).clamp(0, html.length));
+  return s.replaceAll(RegExp(r'\s+'), ' ').trim();
+}
+
 /// اتصال HTTP خام على سوكِت واحد لخوادم هواوي ONT القديمة — يتجاوز تعقيدات
 /// HttpClient في dart (Broken pipe / Connection closed / جسم فارغ) بالتحكّم الكامل
 /// في السوكِت: keep-alive حقيقي (كل الطلبات على نفس السوكِت)، وقراءة الجسم بـ
@@ -521,31 +558,38 @@ Future<DeviceLiveResult> fetchHuaweiLive({
   var tokLen = 0;
   var tokStatus = 0;
   var tokHead = '';
-  var tokFraming = '';
   var loginStatus = 0;
   var loginLen = 0;
-  var loginHead = '';
-  var loginFraming = '';
   var loginMark = '?';
   var idxLen = 0; // طول GET /index.asp بعد الدخول (الكامل=جلسة فعّالة).
+  var tokSrc = '?'; // مصدر الرمز: ott (من الصفحة) أو rand (GetRandCount).
+  var pgLen = 0; // طول صفحة الدخول.
+  var pgTok = ''; // مقتطف منطقة الرمز في صفحة الدخول (تشخيص).
 
-  // يسجّل الدخول مرّة واحدة على الاتصال بتسلسل المتصفّح الحقيقي (من HAR):
-  // GetRandCount(التوكن) → login.cgi(ثلاثة حقول، بلا كوكي/Language) →
-  // GET /index.asp(مرجع /login.cgi) لتفعيل الجلسة المرتبطة بالاتصال.
+  // يسجّل الدخول مرّة واحدة على الاتصال. الرمز (x.X_HW_Token): يُفضَّل المُضمَّن
+  // في صفحة الدخول (onttoken) — وهو الأصحّ لفِرموير HS8546V — وإلّا GetRandCount.
   Future<void> doLogin(_HwConn c, String base) async {
+    // 0) صفحة الدخول: استخرج onttoken المُضمَّن.
+    String? ottTok;
+    try {
+      final pg = await c.send('GET', '/', referer: '$base/');
+      pgLen = pg.body.length;
+      pgTok = _tokenArea(pg.body);
+      ottTok = _extractOnttoken(pg.body);
+    } catch (_) {}
+    // 1) GetRandCount كبديل/للفِرموير الآخر.
     final tok = await c.send('POST', '/asp/GetRandCount.asp',
         referer: '$base/', reqBody: '');
-    final token = _stripBom(tok.body);
+    final randTok = _stripBom(tok.body);
+    final token = (ottTok != null && ottTok.length >= 16) ? ottTok : randTok;
+    tokSrc = (ottTok != null && ottTok.length >= 16) ? 'ott' : 'rand';
     tokLen = token.length;
     tokStatus = tok.status;
-    tokHead = head(tok.body, 42);
-    tokFraming = tok.framing;
+    tokHead = head(token, 42);
     final login = await c.send('POST', '/login.cgi',
         referer: '$base/', reqBody: loginBodyWith(token));
     loginStatus = login.status;
     loginLen = login.body.length;
-    loginHead = head(login.body, 48);
-    loginFraming = login.framing;
     loginMark = login.setCookie.any((s) => s.contains('sid=')) ? 'sid' : 'conn';
     try {
       final idx = await c.send('GET', '/index.asp', referer: '$base/login.cgi');
@@ -633,11 +677,10 @@ Future<DeviceLiveResult> fetchHuaweiLive({
         _hwSessions[host] = (conn: conn, base: base); // احفظ — لا تُغلق الاتصال.
         return r.result!;
       }
-      trail.add('[$tag] tok=$tokStatus/$tokLen[$tokFraming]«$tokHead» '
-          'login=$loginStatus(ط$loginLen)[$loginFraming]→$loginMark«$loginHead» '
-          'idx=ط$idxLen '
-          'optic=(ط${r.opticLen})[${r.opticFraming}] data=${r.hasData ? 'نعم' : 'لا'} dev=${r.devCount}'
-          '\nقدرة«${r.opticHead}»');
+      trail.add('[$tag] pg=ط$pgLen src=$tokSrc tok=$tokStatus/$tokLen«$tokHead» '
+          'login=$loginStatus(ط$loginLen)→$loginMark idx=ط$idxLen '
+          'optic=(ط${r.opticLen}) data=${r.hasData ? 'نعم' : 'لا'} dev=${r.devCount}'
+          '\nرمز«$pgTok»\nقدرة«${r.opticHead}»');
       conn.close();
     } catch (e) {
       trail.add('[$tag] فشل عند «$step»: ${_short(e)}');
