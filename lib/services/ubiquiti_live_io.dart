@@ -35,20 +35,24 @@ Future<HttpClientResponse> _get(
   return req.close().timeout(_timeout);
 }
 
-/// GET/POST مع `Connection: close` (persistentConnection=false) — يتفادى
-/// «Connection closed before full header» على خوادم هواوي ONT القديمة التي
-/// لا تتعامل جيداً مع إعادة استخدام الاتصال. يرجع (الحالة، الجسم).
-Future<({int status, String body})> _hwFetch(
+/// GET/POST لخادم هواوي ONT. الافتراضي keep-alive (persistentConnection=true)
+/// لأن توكن RandCount مربوط بالاتصال TCP الذي صدر عليه — فطلب التوكن والدخول
+/// يجب أن يتشاركا السوكِت. يرسل/يستقبل الكوكيز (جلسة بعض الإصدارات)، ويتسامح
+/// مع الإغلاق المبكر للجسم. يرجع (الحالة، الجسم، الكوكيز).
+Future<({int status, String body, List<Cookie> cookies})> _hwFetch(
   HttpClient c,
   String url, {
   String? referer,
   String? postBody,
+  List<Cookie>? cookies,
+  bool keepAlive = true,
 }) async {
   final req = postBody == null
       ? await c.getUrl(Uri.parse(url))
       : await c.postUrl(Uri.parse(url));
-  req.persistentConnection = false; // Connection: close
+  req.persistentConnection = keepAlive;
   if (referer != null) req.headers.set(HttpHeaders.refererHeader, referer);
+  if (cookies != null && cookies.isNotEmpty) req.cookies.addAll(cookies);
   if (postBody != null) {
     req.headers.set(
       HttpHeaders.contentTypeHeader,
@@ -70,7 +74,11 @@ Future<({int status, String body})> _hwFetch(
   } catch (_) {
     // احتفظ بما وصل قبل الإغلاق المبكر.
   }
-  return (status: resp.statusCode, body: utf8.decode(chunks, allowMalformed: true));
+  return (
+    status: resp.statusCode,
+    body: utf8.decode(chunks, allowMalformed: true),
+    cookies: resp.cookies,
+  );
 }
 
 /// نصّ مختصر لاستثناء، للعرض التشخيصي.
@@ -280,11 +288,10 @@ Future<DeviceLiveResult> fetchMimosaLive({
   );
 }
 
-/// يستخرج توكن CSRF (onttoken) من صفحة دخول هواوي. متين تجاه ترتيب الخصائص:
-/// يلتقط أي وسم <input ...onttoken...> ثم value منه بأي ترتيب، ثم صيغة JS
-/// (var onttoken='...' / onttoken:"..."). التوكن سلسلة سداسية ٣٢ حرفاً عادةً.
+/// يستخرج توكن onttoken المضمّن في صفحة دخول هواوي (إصدارات HG8245/HG8145 التي
+/// تضع <input ...onttoken...value=...>). إصدارات RandCount لا تضمّنه هنا بل عبر
+/// POST /asp/GetRandCount.asp (انظر fetchHuaweiLive).
 String _huaweiToken(String page) {
-  // 1) أي وسم إدخال يحوي onttoken (name أو id) → استخرج value منه مهما كان ترتيبها.
   for (final tag
       in RegExp(r'<input[^>]*onttoken[^>]*>', caseSensitive: false)
           .allMatches(page)) {
@@ -293,56 +300,36 @@ String _huaweiToken(String page) {
     final t = v?.group(1)?.trim() ?? '';
     if (t.isNotEmpty) return t;
   }
-  // 2) إصدار GetRandCnt: function GetRandCnt(){ return "HEX"; } — نلتقط أول سلسلة
-  //    hex بعد تعريف الدالة (التوكن مضمّن ثابتاً في JS، لا طلب خادم).
-  final grDef = RegExp(
-          r'''function\s+GetRandCnt[\s\S]{0,200}?["']([0-9a-fA-F]{16,64})["']''',
-          caseSensitive: false)
-      .firstMatch(page);
-  if (grDef != null) return grDef.group(1)!.trim();
-  // 3) صيغة JavaScript: onttoken = '...' / g_cnt = '...' (قيمة سداسية/أبجدرقمية).
   final js = RegExp(
-          r'''(?:onttoken|g_?rand\w*|g_?cnt|randcnt)["']?\s*[:=]\s*["']([0-9A-Za-z+/=_-]{16,64})["']''',
+          r'''onttoken["']?\s*[:=]\s*["']([0-9A-Za-z+/=_-]{16,64})["']''',
           caseSensitive: false)
       .firstMatch(page);
-  if (js != null) return js.group(1)!.trim();
-  return '';
+  return js?.group(1)?.trim() ?? '';
 }
 
-/// تشخيص صفحة / : آلية الدخول الحقيقية — مصدر cnt (GetRandCount؟)، تشفير كلمة
-/// المرور، وجود كوكي/Language — لكتابة منطق الدخول الصحيح لهذا الإصدار.
-String _huaweiHomeDiag(String home) {
-  final low = home.toLowerCase();
-  final hasForm = RegExp(
-          r'''(name|id)\s*=\s*["']?(UserName|Username|txt_Username|PassWord|Password|txt_Password)''',
-          caseSensitive: false)
-      .hasMatch(home);
-  // مقتطف حول أول ظهور لأي من الكلمات المفتاحية (بالترتيب) لفهم مصدر cnt.
-  String ctx(List<String> needles, int span) {
-    for (final n in needles) {
-      final i = low.indexOf(n.toLowerCase());
-      if (i >= 0) {
-        return home
-            .substring(i.clamp(0, home.length), (i + span).clamp(0, home.length))
-            .replaceAll(RegExp(r'\s+'), ' ')
-            .trim();
-      }
-    }
-    return '∅';
-  }
+/// ينظّف ردّ /asp/GetRandCount.asp: يزيل BOM والمسافات والاقتباسات الخارجية فقط،
+/// ويبقي القيمة **الكاملة** (قد تحمل بادئة). لا يقتطعها لآخر ٣٢ hex — الاقتطاع
+/// يُفشل الدخول (ثبت في acess_manager PR #89 لعائلة EG8041).
+String _cleanRandToken(String body) {
+  var t = body.replaceAll('﻿', '').trim();
+  t = t.replaceAll(RegExp(r'''^["']+|["']+$'''), '').trim();
+  return t;
+}
 
-  // تعريف دالة GetRandCnt (حيث يُضمَّن التوكن الثابت) — الأهم لضبط الاستخراج.
-  final defI = low.indexOf('function getrandcnt');
-  final grDef = defI < 0
-      ? '∅'
-      : home
-          .substring(defI.clamp(0, home.length), (defI + 95).clamp(0, home.length))
-          .replaceAll(RegExp(r'\s+'), ' ')
-          .trim();
-  final extracted = _huaweiToken(home);
-  return 'form=${hasForm ? 'نعم' : 'لا'} tokextract=${extracted.length}'
-      '\ngrDef:«$grDef»'
-      '\ncnt:«${ctx(const ['var cnt', 'getrandcnt'], 55)}»';
+/// هل يبدو ردّ RandCount توكناً معقولاً (ليس HTML ولا فارغاً)؟
+bool _plausibleRandToken(String t) =>
+    t.length >= 8 &&
+    t.length <= 256 &&
+    !t.contains('<') &&
+    !t.contains(' ') &&
+    !t.contains('\n');
+
+/// يدمج كوكيز جديدة في الجرّة مع استبدال المكرَّر بالاسم.
+void _mergeCookies(List<Cookie> jar, List<Cookie> add) {
+  for (final c in add) {
+    jar.removeWhere((x) => x.name == c.name);
+    jar.add(c);
+  }
 }
 
 /// يقرأ القدرة الضوئية من راوتر هواوي فايبر (ONT، HG8xxx/EchoLife):
@@ -363,43 +350,48 @@ Future<DeviceLiveResult> fetchHuaweiLive({
     final client = HttpClient()..connectionTimeout = _timeout;
     client.badCertificateCallback = (cert, hh, p) => true;
     client.userAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)';
+    final jar = <Cookie>[]; // كوكيز الجلسة (تُرسل على الطلبات اللاحقة).
     var step = 'فتح';
     try {
-      // 1) صفحة الدخول → توكن.
+      // 1) صفحة الدخول (keep-alive) — تهيئة الجلسة + توكن مضمّن إن وُجد.
       step = 'صفحة /';
-      final home = await _hwFetch(client, '$base/');
+      final home = await _hwFetch(client, '$base/', cookies: jar);
       reached = true;
-      var token = _huaweiToken(home.body);
+      _mergeCookies(jar, home.cookies);
+      var token = _huaweiToken(home.body); // إصدار onttoken المضمّن
       var tokSrc = token.isEmpty ? '-' : 'صفحة';
-      // احتياط فقط: بعض الإصدارات (النادرة) تجلب التوكن عبر GetRandToken. لا نستخدم
-      // GetRandCount فهو عدّاد لا توكن (ثبت أنه يُفشل الدخول).
+
+      // 2) إصدار RandCount: التوكن من POST /asp/GetRandCount.asp على **نفس الاتصال**
+      //    (التوكن مربوط بالسوكِت)، ويُستخدم كاملاً بعد التنظيف (بلا اقتطاع).
       if (token.isEmpty) {
-        for (final tp in const [
-          '/asp/GetRandToken.asp',
-          '/html/ssmp/common/GetRandToken.asp',
-        ]) {
+        step = 'توكن';
+        for (final method in const ['POST', 'GET']) {
           try {
-            final r = await _hwFetch(client, '$base$tp');
-            final cand =
-                r.body.replaceAll(RegExp(r'''[\s﻿"']'''), '').trim();
-            if (RegExp(r'^[0-9a-fA-F]{16,64}$').hasMatch(cand)) {
+            final r = await _hwFetch(client, '$base/asp/GetRandCount.asp',
+                referer: '$base/',
+                postBody: method == 'POST' ? '' : null,
+                cookies: jar);
+            _mergeCookies(jar, r.cookies);
+            final cand = _cleanRandToken(r.body);
+            if (_plausibleRandToken(cand)) {
               token = cand;
-              tokSrc = tp;
+              tokSrc = 'RandCount/$method';
               break;
             }
           } catch (_) {
-            // جرّب المصدر التالي.
+            // جرّب الطريقة التالية.
           }
         }
       }
 
-      // 2) تسجيل الدخول (الباسورد base64، نموذج urlencoded، Connection: close).
+      // 3) تسجيل الدخول على **نفس الاتصال** (keep-alive) حتى يبقى التوكن صالحاً.
       step = 'دخول';
       final loginBody = 'UserName=${Uri.encodeQueryComponent(username)}'
           '&PassWord=${Uri.encodeQueryComponent(base64Encode(utf8.encode(password)))}'
           '&x.X_HW_Token=${Uri.encodeQueryComponent(token)}';
       final login = await _hwFetch(client, '$base/login.cgi',
-          referer: '$base/', postBody: loginBody);
+          referer: '$base/', postBody: loginBody, cookies: jar);
+      _mergeCookies(jar, login.cookies);
       // نجاح الدخول في هواوي = ردّ «Waiting» يحوّل إلى index.asp.
       final loginMark = login.body.contains('index.asp')
           ? 'index'
@@ -407,19 +399,20 @@ Future<DeviceLiveResult> fetchHuaweiLive({
               ? 'LOGIN'
               : '?';
 
-      // 3) القدرة الضوئية (الأساسية لراوتر الفايبر).
+      // 4) القدرة الضوئية (الأساسية لراوتر الفايبر) — بكوكيز الجلسة.
       step = 'قدرة';
-      final optic =
-          await _hwFetch(client, '$base/html/amp/opticinfo/opticinfo.asp');
+      final optic = await _hwFetch(
+          client, '$base/html/amp/opticinfo/opticinfo.asp', cookies: jar);
       var m = parseHuaweiOptic(optic.body);
       final opticHasData = optic.body.contains('stOpticInfo');
       final opticIsLogin = _looksLikeHuaweiLogin(optic.body);
 
-      // 4) الأجهزة المتصلة (إضافية — لا تُفشل القراءة الأساسية).
+      // 5) الأجهزة المتصلة (إضافية — لا تُفشل القراءة الأساسية).
       var devCount = 0;
       try {
         final rc = await _hwFetch(
-            client, '$base/html/bbsp/common/GetLanUserDevInfo.asp');
+            client, '$base/html/bbsp/common/GetLanUserDevInfo.asp',
+            cookies: jar);
         final clients = parseHuaweiClients(rc.body);
         devCount = clients.length;
         if (clients.isNotEmpty) m = m.copyWith(clients: clients);
@@ -427,10 +420,11 @@ Future<DeviceLiveResult> fetchHuaweiLive({
         // تجاهل — تبقى القياسات الأساسية.
       }
 
-      // 5) اسم البث (SSID) (إضافي — لا يُفشل القراءة).
+      // 6) اسم البث (SSID) (إضافي — لا يُفشل القراءة).
       try {
-        final rw =
-            await _hwFetch(client, '$base/html/amp/wlanbasic/WlanBasic.asp');
+        final rw = await _hwFetch(
+            client, '$base/html/amp/wlanbasic/WlanBasic.asp',
+            cookies: jar);
         final ssid = parseHuaweiSsid(rw.body);
         if (ssid != null && ssid.isNotEmpty) m = m.copyWith(essid: ssid);
       } catch (_) {
@@ -440,15 +434,14 @@ Future<DeviceLiveResult> fetchHuaweiLive({
       if (m.hasAnyValue) {
         return DeviceLiveResult(online: true, metrics: m);
       }
-      // فشلت القراءة على هذا الرابط — سجّل السبب (الأطوال + تشخيص صفحة الدخول:
-      // هل فيها نموذج دخول ومنطقة التوكن) لحسم صيغة التوكن، وجرّب التالي.
+      // فشلت القراءة — سجّل التشخيص (الأطوال + مصدر التوكن + علامة الدخول).
       trail.add('[$tag] /=${home.status}(ط${home.body.length}) '
           'tok=${token.length}/$tokSrc '
           'login=${login.status}(ط${login.body.length})→$loginMark '
           'optic=${optic.status}(ط${optic.body.length}) '
           'data=${opticHasData ? 'نعم' : 'لا'}'
-          '${opticIsLogin ? '(دخول)' : ''} dev=$devCount'
-          '\nصفحة:${_huaweiHomeDiag(home.body)}');
+          '${opticIsLogin ? '(دخول)' : ''} dev=$devCount '
+          'كوكي=${jar.length}');
     } catch (e) {
       trail.add('[$tag] فشل عند «$step»: ${_short(e)}');
     } finally {
