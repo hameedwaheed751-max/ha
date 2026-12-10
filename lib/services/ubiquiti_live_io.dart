@@ -45,14 +45,37 @@ String _stripBom(String s) =>
 /// في السوكِت: keep-alive حقيقي (كل الطلبات على نفس السوكِت)، وقراءة الجسم بـ
 /// Content-Length أو ترميز chunked أو حتى إغلاق الخادم.
 class _HwConn {
-  final Socket _s;
+  final Uri uri;
   final String hostHeader;
-  final List<int> _buf = [];
-  bool _closed = false;
+  final int port;
+  final bool tls;
+  Socket? _s;
+  List<int> _buf = [];
+  bool _closed = true;
   Completer<void>? _wait;
 
-  _HwConn._(this._s, this.hostHeader) {
-    _s.listen(
+  _HwConn._(this.uri, this.hostHeader, this.port, this.tls);
+
+  /// يفتح اتصالاً (TLS لـ https) متجاهلاً الشهادة الموقّعة ذاتياً.
+  static Future<_HwConn> open(Uri u) async {
+    final tls = u.scheme == 'https';
+    final port = u.hasPort ? u.port : (tls ? 443 : 80);
+    final hostHeader = u.hasPort ? '${u.host}:$port' : u.host;
+    final c = _HwConn._(u, hostHeader, port, tls);
+    await c._connect();
+    return c;
+  }
+
+  Future<void> _connect() async {
+    _buf = [];
+    _wait = null;
+    final Socket s = tls
+        ? await SecureSocket.connect(uri.host, port,
+            onBadCertificate: (_) => true, timeout: _timeout)
+        : await Socket.connect(uri.host, port, timeout: _timeout);
+    _s = s;
+    _closed = false;
+    s.listen(
       (d) {
         _buf.addAll(d);
         _wake();
@@ -69,22 +92,18 @@ class _HwConn {
     );
   }
 
-  /// يفتح اتصالاً (TLS لـ https) متجاهلاً الشهادة الموقّعة ذاتياً.
-  static Future<_HwConn> open(Uri u) async {
-    final tls = u.scheme == 'https';
-    final port = u.hasPort ? u.port : (tls ? 443 : 80);
-    final hostHeader = u.hasPort ? '${u.host}:$port' : u.host;
-    final Socket s = tls
-        ? await SecureSocket.connect(u.host, port,
-            onBadCertificate: (_) => true, timeout: _timeout)
-        : await Socket.connect(u.host, port, timeout: _timeout);
-    return _HwConn._(s, hostHeader);
+  /// يعيد فتح الاتصال إن أغلقه الخادم (ردّ close-delimited) — الجلسة مربوطة
+  /// بالـIP/الكوكي لا بالسوكِت، فإعادة الاتصال آمنة (أثبته نجاح الدخول عبر
+  /// اتصالات dart المجمّعة سابقاً).
+  Future<void> _ensureAlive() async {
+    if (_closed || _s == null) await _connect();
   }
 
   void close() {
     try {
-      _s.destroy();
+      _s?.destroy();
     } catch (_) {}
+    _closed = true;
   }
 
   void _wake() {
@@ -118,6 +137,8 @@ class _HwConn {
     String? reqBody,
     String? cookie,
   }) async {
+    await _ensureAlive(); // أعد الاتصال إن أغلقه الخادم بعد الردّ السابق.
+    final s = _s!;
     final out = StringBuffer()
       ..write('$method $path HTTP/1.1\r\n')
       ..write('Host: $hostHeader\r\n')
@@ -131,9 +152,9 @@ class _HwConn {
       out.write('Content-Length: ${bodyBytes.length}\r\n');
     }
     out.write('Connection: keep-alive\r\n\r\n');
-    _s.add(latin1.encode(out.toString()));
-    if (bodyBytes != null) _s.add(bodyBytes);
-    await _s.flush();
+    s.add(latin1.encode(out.toString()));
+    if (bodyBytes != null) s.add(bodyBytes);
+    await s.flush();
 
     const crlf2 = [13, 10, 13, 10];
     var he = _indexOf(crlf2, 0);
