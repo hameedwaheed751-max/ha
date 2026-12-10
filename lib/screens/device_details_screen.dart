@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 
 import '../models/network_device.dart';
 import '../services/device_credentials_store.dart';
@@ -444,11 +445,29 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
         border: Border.all(color: color.withValues(alpha: 0.30)),
       ),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Icon(isError ? Icons.error_rounded : Icons.info_rounded,
               color: color, size: 20),
           const SizedBox(width: 10),
-          Expanded(child: Text(text)),
+          Expanded(child: SelectableText(text)),
+          if (isError) ...[
+            const SizedBox(width: 6),
+            IconButton(
+              icon: const Icon(Icons.copy_rounded, size: 20),
+              tooltip: 'نسخ التشخيص',
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(),
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: text));
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('تم نسخ التشخيص')),
+                  );
+                }
+              },
+            ),
+          ],
         ],
       ),
     );

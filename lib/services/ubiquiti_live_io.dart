@@ -478,9 +478,19 @@ Future<DeviceLiveResult> fetchHuaweiLive({
     var conn = <_HwConn?>[null]; // قابل لإعادة التعيين داخل الإغلاقات.
     String? sessionCookie; // كوكي الجلسة (sid=…) أو '' لنجاح IP-bound.
     var tokLen = 0;
+    var tokStatus = 0;
+    var tokHead = '';
     var loginStatus = 0;
     var loginLen = 0;
+    var loginHead = '';
     var loginMark = '?';
+
+    String head(String s, int n) {
+      var t = s.replaceAll(RegExp(r'\s+'), ' ').trim();
+      if (password.isNotEmpty) t = t.replaceAll(password, '***');
+      if (pwB64.isNotEmpty) t = t.replaceAll(pwB64, '***');
+      return t.length > n ? '${t.substring(0, n)}…' : t;
+    }
 
     // يسجّل الدخول على الاتصال المعطى: توكن ثم login.cgi. يرجع نجاح/فشل.
     Future<bool> doLogin(_HwConn c) async {
@@ -488,10 +498,13 @@ Future<DeviceLiveResult> fetchHuaweiLive({
           referer: '$base/', reqBody: '', cookie: initCookie);
       final token = _stripBom(tok.body);
       tokLen = token.length;
+      tokStatus = tok.status;
+      tokHead = head(tok.body, 42);
       final login = await c.send('POST', '/login.cgi',
           referer: '$base/', reqBody: loginBodyWith(token), cookie: initCookie);
       loginStatus = login.status;
       loginLen = login.body.length;
+      loginHead = head(login.body, 48);
       sessionCookie = null;
       for (final sc in login.setCookie) {
         if (sc.contains('sid=')) {
@@ -562,9 +575,11 @@ Future<DeviceLiveResult> fetchHuaweiLive({
       if (m.hasAnyValue) {
         return DeviceLiveResult(online: true, metrics: m);
       }
-      trail.add('[$tag] tok=$tokLen login=$loginStatus(ط$loginLen)→$loginMark '
+      trail.add('[$tag] tok=$tokStatus/$tokLen«$tokHead» '
+          'login=$loginStatus(ط$loginLen)→$loginMark«$loginHead» '
           'sid=${sessionCookie != null && sessionCookie!.isNotEmpty ? 'نعم' : 'لا'} '
-          'optic=(ط$opticLen) data=${opticHasData ? 'نعم' : 'لا'} dev=$devCount');
+          'optic=(ط$opticLen) data=${opticHasData ? 'نعم' : 'لا'} dev=$devCount'
+          '\nقدرة«${head(opticBody, 80)}»');
     } catch (e) {
       trail.add('[$tag] فشل عند «$step»: ${_short(e)}');
     } finally {
