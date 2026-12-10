@@ -293,11 +293,18 @@ String _huaweiToken(String page) {
     final t = v?.group(1)?.trim() ?? '';
     if (t.isNotEmpty) return t;
   }
-  // 2) صيغة JavaScript: onttoken = '...' أو onttoken:"..." (قيمة سداسية/أبجدرقمية).
-  final js =
-      RegExp(r'''onttoken["']?\s*[:=]\s*["']([0-9A-Za-z+/=_-]{8,64})["']''',
-              caseSensitive: false)
-          .firstMatch(page);
+  // 2) إصدار GetRandCnt: function GetRandCnt(){ return "HEX"; } — نلتقط أول سلسلة
+  //    hex بعد تعريف الدالة (التوكن مضمّن ثابتاً في JS، لا طلب خادم).
+  final grDef = RegExp(
+          r'''function\s+GetRandCnt[\s\S]{0,200}?["']([0-9a-fA-F]{16,64})["']''',
+          caseSensitive: false)
+      .firstMatch(page);
+  if (grDef != null) return grDef.group(1)!.trim();
+  // 3) صيغة JavaScript: onttoken = '...' / g_cnt = '...' (قيمة سداسية/أبجدرقمية).
+  final js = RegExp(
+          r'''(?:onttoken|g_?rand\w*|g_?cnt|randcnt)["']?\s*[:=]\s*["']([0-9A-Za-z+/=_-]{16,64})["']''',
+          caseSensitive: false)
+      .firstMatch(page);
   if (js != null) return js.group(1)!.trim();
   return '';
 }
@@ -324,17 +331,18 @@ String _huaweiHomeDiag(String home) {
     return '∅';
   }
 
-  final rand = low.contains('getrandcount')
-      ? 'RandCount✓'
-      : low.contains('getrandtoken')
-          ? 'RandToken✓'
-          : 'لا-rand';
-  final b64 = RegExp(r'base64|hex_|md5|sha', caseSensitive: false).hasMatch(home)
-      ? 'تشفير✓'
-      : 'تشفير✗';
-  return 'form=${hasForm ? 'نعم' : 'لا'} $rand $b64'
-      '\ncnt:«${ctx(const ['var cnt', 'cnt =', 'getrandcount', 'cnt'], 60)}»'
-      '\npw:«${ctx(const ['addparameter(\'passw', 'base64', 'passw'], 55)}»';
+  // تعريف دالة GetRandCnt (حيث يُضمَّن التوكن الثابت) — الأهم لضبط الاستخراج.
+  final defI = low.indexOf('function getrandcnt');
+  final grDef = defI < 0
+      ? '∅'
+      : home
+          .substring(defI.clamp(0, home.length), (defI + 95).clamp(0, home.length))
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .trim();
+  final extracted = _huaweiToken(home);
+  return 'form=${hasForm ? 'نعم' : 'لا'} tokextract=${extracted.length}'
+      '\ngrDef:«$grDef»'
+      '\ncnt:«${ctx(const ['var cnt', 'getrandcnt'], 55)}»';
 }
 
 /// يقرأ القدرة الضوئية من راوتر هواوي فايبر (ONT، HG8xxx/EchoLife):
