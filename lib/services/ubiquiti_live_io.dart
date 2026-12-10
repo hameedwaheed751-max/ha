@@ -674,6 +674,186 @@ Future<DeviceLiveResult> fetchHuaweiLive({
   );
 }
 
+/// يفكّ ترميز \xNN في نصوص صفحات هواوي (مثل 15\x2d5G → 15-5G).
+String _hwUnescape(String? s) => (s ?? '').replaceAllMapped(
+    RegExp(r'\\x([0-9a-fA-F]{2})'),
+    (m) => String.fromCharCode(int.parse(m.group(1)!, radix: 16)));
+
+/// يسجّل الدخول لراوتر هواوي ويرجع (كوكي الجلسة sid، الرابط الأساس) أو null.
+/// الوصفة نفسها المؤكّدة في [fetchHuaweiLive].
+Future<({String sid, String base})?> _huaweiLogin(
+    String host, String username, String password) async {
+  final pwB64 = base64Encode(utf8.encode(password));
+  for (final base in huaweiBaseUrls(host)) {
+    final uri = Uri.parse(base);
+    _HwConn? c;
+    try {
+      c = await _HwConn.open(uri);
+      final pg = await c.send('GET', '/', referer: '$base/');
+      final cnt = RegExp(r"GetRandCnt\(\)\s*\{\s*return\s*'([0-9a-fA-F]+)'")
+              .firstMatch(pg.body)
+              ?.group(1) ??
+          '';
+      final login = await c.send('POST', '/login.cgi',
+          referer: '$base/',
+          reqBody: 'UserName=${Uri.encodeQueryComponent(username)}'
+              '&PassWord=${Uri.encodeQueryComponent(pwB64)}'
+              '&x.X_HW_Token=${Uri.encodeQueryComponent(cnt)}',
+          cookie: 'Cookie=body:Language:english:id=-1');
+      c.close();
+      for (final sc in login.setCookie) {
+        if (sc.contains('sid=')) {
+          return (sid: sc.split(';').first.trim(), base: base);
+        }
+      }
+    } catch (_) {
+      c?.close();
+    }
+  }
+  return null;
+}
+
+/// يقرأ من صفحة WlanBasic: رمز onttoken (لـ set.cgi) وSSID النطاقين الحاليين.
+Future<({String token, String ssid24, String ssid5})?> _huaweiReadWlan(
+    String base, String sid) async {
+  final uri = Uri.parse(base);
+  _HwConn? c;
+  try {
+    c = await _HwConn.open(uri);
+    final r = await c.send('GET', '/html/amp/wlanbasic/WlanBasic.asp',
+        referer: '$base/index.asp', cookie: sid);
+    c.close();
+    final tok = RegExp(r'name="onttoken"[^>]*value="([0-9a-fA-F]+)"')
+        .firstMatch(r.body)
+        ?.group(1);
+    if (tok == null) return null;
+    final s24 = _hwUnescape(
+        RegExp(r'WLANConfiguration\\x2e1","ath0","1","([^"]*)"')
+            .firstMatch(r.body)
+            ?.group(1));
+    final s5 = _hwUnescape(
+        RegExp(r'WLANConfiguration\\x2e5","ath4","1","([^"]*)"')
+            .firstMatch(r.body)
+            ?.group(1));
+    return (token: tok, ssid24: s24, ssid5: s5);
+  } catch (_) {
+    c?.close();
+    return null;
+  }
+}
+
+/// يطبّق SSID (وكلمة مرور اختيارية) على نطاق واحد عبر set.cgi (غلاف WifiCover).
+/// [domain] مسار WLANConfiguration، [standard] 11bgn لـ2.4G أو 11ac لـ5G.
+Future<bool> _huaweiSetBand({
+  required String base,
+  required String sid,
+  required String domain,
+  required String standard,
+  required String ssid,
+  String? wifiPassword,
+  required String token,
+}) async {
+  final uri = Uri.parse(base);
+  String e(String s) => Uri.encodeQueryComponent(s);
+  var body = 'y.Enable=1&y.SSIDAdvertisementEnabled=1&y.SSID=${e(ssid)}'
+      '&y.X_HW_AssociateNum=32&y.BeaconType=WPAand11i'
+      '&y.X_HW_WPAand11iAuthenticationMode=PSKAuthentication'
+      '&y.X_HW_WPAand11iEncryptionModes=TKIPandAESEncryption'
+      '&y.X_HW_GroupRekey=3600&z.Enable=0&z.X_HW_ConfigMethod=PushButton'
+      '&w.SsidInst=1&w.SSID=${e(ssid)}&w.Enable=1&w.Standard=$standard'
+      '&w.BasicAuthenticationMode=None&w.BasicEncryptionModes=TKIPandAESEncryption'
+      '&w.WPAAuthenticationMode=EAPAuthentication'
+      '&w.WPAEncryptionModes=TKIPandAESEncryption'
+      '&w.IEEE11iAuthenticationMode=EAPAuthentication'
+      '&w.IEEE11iEncryptionModes=TKIPandAESEncryption'
+      '&w.MixAuthenticationMode=PSKAuthentication'
+      '&w.MixEncryptionModes=TKIPandAESEncryption'
+      '&w.BeaconType=WPAand11i&w.WEPEncryptionLevel=104-bit&w.WEPKeyIndex=1';
+  if (wifiPassword != null && wifiPassword.isNotEmpty) {
+    body += '&k.PreSharedKey=${e(wifiPassword)}';
+  }
+  body += '&x.X_HW_Token=${e(token)}';
+  final url =
+      '/html/amp/wlanbasic/set.cgi?w=InternetGatewayDevice.X_HW_DEBUG.AMP.WifiCoverSetWlanBasic'
+      '&y=$domain&z=$domain.WPS&k=$domain.PreSharedKey.1'
+      '&RequestFile=html/amp/wlanbasic/WlanBasic.asp';
+  _HwConn? c;
+  try {
+    c = await _HwConn.open(uri);
+    final r = await c.send('POST', url,
+        referer: '$base/html/amp/wlanbasic/WlanBasic.asp',
+        reqBody: body,
+        cookie: sid);
+    c.close();
+    return r.status == 200;
+  } catch (_) {
+    c?.close();
+    return false;
+  }
+}
+
+/// يغيّر اسم (SSID) وكلمة مرور الواي‑فاي لراوتر هواوي على **النطاقين** 2.4 و5G
+/// بنفس القيم. اترك [wifiPassword] فارغاً للإبقاء على كلمة المرور الحالية.
+///
+/// كل نطاق يُطبَّق بنداء set.cgi مستقل؛ وبعد كل تطبيق يُعاد تشغيل الواي‑فاي
+/// (~10ث) وتسقط الجلسة، لذا ننتظر ونُعيد الدخول بين النطاقين. المجموع ~25-30ث.
+Future<({bool ok, String? error})> setHuaweiWifi({
+  required String host,
+  required String username,
+  required String password,
+  required String ssid,
+  String? wifiPassword,
+}) async {
+  const c1 = 'InternetGatewayDevice.LANDevice.1.WLANConfiguration.1'; // 2.4G
+  const c5 = 'InternetGatewayDevice.LANDevice.1.WLANConfiguration.5'; // 5G
+
+  var session = await _huaweiLogin(host, username, password);
+  if (session == null) {
+    return (ok: false, error: 'تعذّر تسجيل الدخول للراوتر (تحقّق من كلمة المرور).');
+  }
+  var wlan = await _huaweiReadWlan(session.base, session.sid);
+  if (wlan == null) return (ok: false, error: 'تعذّر قراءة إعدادات الواي‑فاي.');
+
+  // 1) النطاق 2.4GHz
+  final ok24 = await _huaweiSetBand(
+      base: session.base,
+      sid: session.sid,
+      domain: c1,
+      standard: '11bgn',
+      ssid: ssid,
+      wifiPassword: wifiPassword,
+      token: wlan.token);
+  if (!ok24) return (ok: false, error: 'تعذّر تطبيق إعدادات 2.4GHz.');
+
+  // انتظر إعادة تشغيل الواي‑فاي ثم أعد الدخول (الجلسة تسقط).
+  await Future<void>.delayed(const Duration(seconds: 11));
+  session = await _huaweiLogin(host, username, password) ?? session;
+  wlan = await _huaweiReadWlan(session.base, session.sid);
+  if (wlan == null) {
+    return (
+      ok: false,
+      error: 'طُبّق 2.4GHz لكن تعذّر إكمال 5GHz — أعد المحاولة بعد لحظات.'
+    );
+  }
+
+  // 2) النطاق 5GHz
+  final ok5 = await _huaweiSetBand(
+      base: session.base,
+      sid: session.sid,
+      domain: c5,
+      standard: '11ac',
+      ssid: ssid,
+      wifiPassword: wifiPassword,
+      token: wlan.token);
+  if (!ok5) {
+    return (ok: false, error: 'طُبّق 2.4GHz لكن تعذّر تطبيق 5GHz.');
+  }
+
+  await Future<void>.delayed(const Duration(seconds: 6));
+  _hwSessions.remove(host); // الجلسة المحفوظة للقراءة لم تعد صالحة بعد التغيير.
+  return (ok: true, error: null);
+}
+
 /// فحص اتصال بسيط (TCP) على منافذ الإدارة الشائعة، للأجهزة بلا تفاصيل.
 Future<DeviceLiveResult> checkDeviceOnline({
   required String host,

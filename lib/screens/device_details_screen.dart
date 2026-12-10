@@ -36,6 +36,7 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
 
   bool _loading = false;
   bool _busy = false; // منع تداخل عمليات الفحص.
+  bool _wifiBusy = false; // أثناء تطبيق تعديل الواي‑فاي.
   Timer? _timer;
   DeviceLiveResult? _result;
   String? _hint; // ملاحظة إرشادية (ويب / بلا كلمة مرور…).
@@ -69,7 +70,7 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
       });
       return;
     }
-    if (_busy) return;
+    if (_busy || _wifiBusy) return; // لا تَقرأ أثناء تعديل الواي‑فاي.
     _busy = true;
     if (!silent) setState(() => _loading = true);
 
@@ -123,6 +124,102 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
       _needsCreds = needsCreds;
       _loading = false;
     });
+  }
+
+  /// حوار تعديل اسم/كلمة الواي‑فاي لأجهزة هواوي، ثم تطبيقها على النطاقين.
+  Future<void> _editHuaweiWifi() async {
+    final password = await DeviceCredentialsStore.getPassword(_d.id);
+    if (!mounted) return;
+    if (_d.username.isEmpty || password == null || password.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('أضف اسم المستخدم وكلمة مرور الجهاز أولاً (زر «تعديل»).'),
+      ));
+      return;
+    }
+    final ssidCtrl = TextEditingController();
+    final pwCtrl = TextEditingController();
+    try {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('تعديل الواي‑فاي (هواوي)'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  controller: ssidCtrl,
+                  textDirection: TextDirection.ltr,
+                  decoration: const InputDecoration(
+                    labelText: 'اسم الشبكة (SSID)',
+                    helperText: 'يُطبَّق على النطاقين 2.4 و5GHz',
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: pwCtrl,
+                  textDirection: TextDirection.ltr,
+                  decoration: const InputDecoration(
+                    labelText: 'كلمة المرور الجديدة',
+                    helperText: 'اتركها فارغة للإبقاء على الحالية (8 أحرف فأكثر)',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  'تنبيه: سيُعاد تشغيل الواي‑فاي وقد ينقطع المتصلون نحو ٣٠ ثانية.',
+                  style: TextStyle(
+                      fontSize: 12, color: Theme.of(ctx).colorScheme.error),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('تطبيق'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+      final ssid = ssidCtrl.text.trim();
+      final newPw = pwCtrl.text;
+      if (ssid.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('اكتب اسم الشبكة (SSID).')));
+        return;
+      }
+      if (newPw.isNotEmpty && newPw.length < 8) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('كلمة المرور يجب أن تكون 8 أحرف فأكثر.')));
+        return;
+      }
+      setState(() => _wifiBusy = true);
+      final res = await setHuaweiWifi(
+        host: _d.host,
+        username: _d.username,
+        password: password,
+        ssid: ssid,
+        wifiPassword: newPw.isEmpty ? null : newPw,
+      );
+      if (!mounted) return;
+      setState(() => _wifiBusy = false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(res.ok
+            ? 'تمّ تطبيق إعدادات الواي‑فاي على النطاقين ✅'
+            : (res.error ?? 'تعذّر تطبيق الإعدادات.')),
+        backgroundColor: res.ok ? null : Theme.of(context).colorScheme.error,
+        duration: const Duration(seconds: 4),
+      ));
+    } finally {
+      ssidCtrl.dispose();
+      pwCtrl.dispose();
+    }
   }
 
   @override
@@ -189,6 +286,25 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
                   onPressed: widget.onEdit,
                   icon: const Icon(Icons.vpn_key_rounded),
                   label: const Text('أضف كلمة المرور'),
+                ),
+              ),
+            ],
+            if (!kIsWeb && _d.vendor == NetworkDeviceVendor.huawei) ...[
+              const SizedBox(height: 20),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: _wifiBusy ? null : _editHuaweiWifi,
+                  icon: _wifiBusy
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.wifi_rounded),
+                  label: Text(_wifiBusy
+                      ? 'جارٍ التطبيق… لا تُغلق الشاشة'
+                      : 'تعديل اسم/كلمة الواي‑فاي'),
                 ),
               ),
             ],
