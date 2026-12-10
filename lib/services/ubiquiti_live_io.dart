@@ -483,11 +483,12 @@ Future<DeviceLiveResult> fetchMimosaLive({
 
 /// يقرأ القدرة الضوئية والأجهزة من راوتر هواوي فايبر (ONT، HG8145V5/HG8245H) عبر
 /// **سوكِت خام** (_HwConn) بدل HttpClient — لتفادي Broken pipe / الجسم الفارغ على
-/// هذه الخوادم القديمة. الوصفة مطابقة لتطبيق onu-app العامل (MIT): POST
+/// هذه الخوادم القديمة. الوصفة مستخرَجة من HAR جلسة ناجحة حقيقية: POST
 /// /asp/GetRandCount.asp (التوكن = كامل الجسم بلا BOM) ثم POST /login.cgi
-/// (UserName، PassWord base64، Language، x.X_HW_Token) مع ترويسة
-/// Cookie=body:english:id=-1؛ النجاح = Set-Cookie فيه sid أو صفحة index.asp، ثم
-/// قراءة الصفحات على نفس الاتصال. يجرّب https:80 ثم http ثم https:443.
+/// بثلاثة حقول فقط (UserName، PassWord base64، x.X_HW_Token) **بلا أيّ ترويسة
+/// Cookie وبلا Language**، ثم POST /asp/getMenuArray.asp لتفعيل الجلسة. الجلسة
+/// مرتبطة بالاتصال (keep-alive) لا بكوكي، فلا sid أصلاً؛ تُقرأ الصفحات على نفس
+/// الاتصال بمرجع /index.asp. يجرّب https:80 ثم http ثم https:443.
 Future<DeviceLiveResult> fetchHuaweiLive({
   required String host,
   required String username,
@@ -495,13 +496,13 @@ Future<DeviceLiveResult> fetchHuaweiLive({
 }) async {
   final trail = <String>[]; // أثر تشخيصي لكل رابط (يُعرض عند الفشل).
   var reached = false; // اتّصل برابط واحد على الأقل بلا استثناء.
-  const initCookie = 'Cookie=body:english:id=-1'; // كوكي هواوي الابتدائي.
 
   final pwB64 = base64Encode(utf8.encode(password));
+  // المتصفّح الحقيقي يرسل ثلاثة حقول فقط بلا Language (من HAR جلسة ناجحة):
+  // UserName & PassWord(base64) & x.X_HW_Token — وبلا أيّ ترويسة Cookie.
   String loginBodyWith(String token) =>
       'UserName=${Uri.encodeQueryComponent(username)}'
       '&PassWord=${Uri.encodeQueryComponent(pwB64)}'
-      '&Language=english'
       '&x.X_HW_Token=${Uri.encodeQueryComponent(token)}';
 
   for (final base in huaweiBaseUrls(host)) {
@@ -509,7 +510,6 @@ Future<DeviceLiveResult> fetchHuaweiLive({
     final tag = base.replaceFirst(RegExp(r'^https?://'), '');
     var step = 'فتح';
     var conn = <_HwConn?>[null]; // قابل لإعادة التعيين داخل الإغلاقات.
-    String? sessionCookie; // كوكي الجلسة (sid=…) أو '' لنجاح IP-bound.
     var tokLen = 0;
     var tokStatus = 0;
     var tokHead = '';
@@ -528,46 +528,47 @@ Future<DeviceLiveResult> fetchHuaweiLive({
       return t.length > n ? '${t.substring(0, n)}…' : t;
     }
 
-    // يسجّل الدخول على الاتصال المعطى: توكن ثم login.cgi. يرجع نجاح/فشل.
+    // يسجّل الدخول على الاتصال المعطى بنفس تسلسل المتصفّح الحقيقي (من HAR):
+    // 1) POST /asp/GetRandCount.asp (التوكن)  2) POST /login.cgi (ثلاثة حقول)
+    // 3) POST /asp/getMenuArray.asp (جسم فارغ) لتفعيل الجلسة.
+    // بلا أيّ ترويسة Cookie — الجلسة مرتبطة بالاتصال (keep-alive) لا بكوكي، لذا
+    // لا يُرجِع الخادم sid أصلاً. النجاح الفعلي يُتحقَّق من بيانات صفحة القدرة.
     Future<bool> doLogin(_HwConn c) async {
       final tok = await c.send('POST', '/asp/GetRandCount.asp',
-          referer: '$base/', reqBody: '', cookie: initCookie);
+          referer: '$base/', reqBody: '');
       final token = _stripBom(tok.body);
       tokLen = token.length;
       tokStatus = tok.status;
       tokHead = head(tok.body, 42);
       tokFraming = tok.framing;
       final login = await c.send('POST', '/login.cgi',
-          referer: '$base/', reqBody: loginBodyWith(token), cookie: initCookie);
+          referer: '$base/', reqBody: loginBodyWith(token));
       loginStatus = login.status;
       loginLen = login.body.length;
       loginHead = head(login.body, 48);
       loginFraming = login.framing;
-      sessionCookie = null;
-      for (final sc in login.setCookie) {
-        if (sc.contains('sid=')) {
-          sessionCookie = sc.split(';').first.trim();
-          break;
-        }
+      // الجلسة مرتبطة بالاتصال: لا كوكي على الطلبات التالية.
+      // فشل صريح: إعادة عرض نموذج الدخول.
+      if (login.body.contains('U_LOGIN') ||
+          login.body.contains('errLoginFail') ||
+          login.body.contains('errPassword')) {
+        loginMark = 'fail';
+        return false;
       }
-      if (sessionCookie != null) {
-        loginMark = 'sid';
-        return true;
-      }
-      if (login.body.contains('index.asp')) {
-        loginMark = 'index';
-        sessionCookie = ''; // نجاح IP-bound (بلا كوكي).
-        return true;
-      }
-      loginMark = '?';
-      return false;
+      loginMark = login.setCookie.any((s) => s.contains('sid=')) ? 'sid' : 'conn';
+      // تفعيل القائمة/الجلسة (يظهر في كلّ جلسة ناجحة قبل صفحات البيانات).
+      try {
+        await c.send('POST', '/asp/getMenuArray.asp',
+            referer: '$base/index.asp', reqBody: '');
+      } catch (_) {}
+      return true;
     }
 
-    // يقرأ صفحة بيانات؛ عند الانقطاع يعيد فتح الاتصال + الدخول مرة واحدة ثم يعيد.
+    // يقرأ صفحة بيانات على نفس الاتصال (الجلسة مرتبطة به)؛ عند انقطاع/فراغ يعيد
+    // فتح الاتصال + الدخول الكامل مرة واحدة ثم يعيد المحاولة.
     Future<({String body, String framing})> getPage(String path) async {
       try {
-        final r = await conn[0]!.send('GET', path,
-            referer: '$base/', cookie: sessionCookie);
+        final r = await conn[0]!.send('GET', path, referer: '$base/index.asp');
         if (r.body.isNotEmpty) return (body: r.body, framing: r.framing);
       } catch (_) {
         // أعِد الاتصال أدناه.
@@ -575,8 +576,7 @@ Future<DeviceLiveResult> fetchHuaweiLive({
       conn[0]?.close();
       conn[0] = await _HwConn.open(uri);
       await doLogin(conn[0]!);
-      final r2 = await conn[0]!.send('GET', path,
-          referer: '$base/', cookie: sessionCookie);
+      final r2 = await conn[0]!.send('GET', path, referer: '$base/index.asp');
       return (body: r2.body, framing: r2.framing);
     }
 
@@ -617,7 +617,6 @@ Future<DeviceLiveResult> fetchHuaweiLive({
       }
       trail.add('[$tag] tok=$tokStatus/$tokLen[$tokFraming]«$tokHead» '
           'login=$loginStatus(ط$loginLen)[$loginFraming]→$loginMark«$loginHead» '
-          'sid=${sessionCookie != null && sessionCookie!.isNotEmpty ? 'نعم' : 'لا'} '
           'optic=(ط$opticLen)[$opticFraming] data=${opticHasData ? 'نعم' : 'لا'} dev=$devCount'
           '\nقدرة«${head(opticBody, 80)}»');
     } catch (e) {
