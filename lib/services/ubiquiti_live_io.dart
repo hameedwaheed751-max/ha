@@ -323,14 +323,15 @@ Future<DeviceLiveResult> fetchHuaweiLive({
     String? sessionCookie; // كوكي الجلسة (sid=…) بعد نجاح الدخول.
     var step = 'فتح';
 
-    // صفحات البيانات: اتصال **جديد** لكل طلب (keepAlive:false) — خوادم هواوي ONT
-    // القديمة تُعطي Broken pipe عند إعادة استخدام سوكِت keep-alive لطلبات كثيرة.
+    // صفحات البيانات: اتصال **جديد** لكل طلب (يتفادى Broken pipe من إعادة الاستخدام)
+    // لكن **keep-alive=true** (بلا Connection: close) — هذا الخادم القديم يرسل جسم
+    // الصفحة فقط مع keep-alive؛ مع الإغلاق يرجع ٢٠٠ بجسم فارغ. نغلق العميل بعدها.
     Future<({int status, String body, List<String> setCookie})> dataFetch(
         String url) async {
       final dc = _hwClient();
       try {
         return await _hwFetch(dc, url,
-            referer: '$base/', cookieHeader: sessionCookie, keepAlive: false);
+            referer: '$base/', cookieHeader: sessionCookie, keepAlive: true);
       } finally {
         dc.close(force: true);
       }
@@ -345,7 +346,8 @@ Future<DeviceLiveResult> fetchHuaweiLive({
       final token = _stripBom(tok.body);
 
       // 2) الدخول: POST /login.cgi — UserName، PassWord(base64)، Language، التوكن،
-      //    مع ترويسة الكوكي الابتدائية. النجاح = Set-Cookie فيه sid.
+      //    مع ترويسة الكوكي الابتدائية. النجاح = كوكي sid (إصدارات بكوكي) **أو**
+      //    صفحة «Waiting» المحوّلة إلى index.asp (إصدارات IP-bound بلا كوكي).
       step = 'دخول';
       final loginBody = 'UserName=${Uri.encodeQueryComponent(username)}'
           '&PassWord=${Uri.encodeQueryComponent(base64Encode(utf8.encode(password)))}'
@@ -359,7 +361,11 @@ Future<DeviceLiveResult> fetchHuaweiLive({
           break;
         }
       }
-      final loginMark = sessionCookie != null ? 'sid' : '?';
+      final loginMark = sessionCookie != null
+          ? 'sid'
+          : login.body.contains('index.asp')
+              ? 'index'
+              : '?';
 
       // 3) القدرة الضوئية (الأساسية) — اتصال جديد بكوكي الجلسة.
       step = 'قدرة';
