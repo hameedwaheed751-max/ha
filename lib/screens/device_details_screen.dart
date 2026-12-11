@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 
 import '../models/network_device.dart';
 import '../services/device_credentials_store.dart';
@@ -35,9 +36,11 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
 
   bool _loading = false;
   bool _busy = false; // منع تداخل عمليات الفحص.
+  bool _wifiBusy = false; // أثناء تطبيق تعديل الواي‑فاي.
   Timer? _timer;
   DeviceLiveResult? _result;
   String? _hint; // ملاحظة إرشادية (ويب / بلا كلمة مرور…).
+  bool _needsCreds = false; // الماركة تدعم التفاصيل لكن لا كلمة مرور محفوظة.
 
   NetworkDevice get _d => widget.device;
 
@@ -67,11 +70,12 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
       });
       return;
     }
-    if (_busy) return;
+    if (_busy || _wifiBusy) return; // لا تَقرأ أثناء تعديل الواي‑فاي.
     _busy = true;
     if (!silent) setState(() => _loading = true);
 
     String? hint;
+    var needsCreds = false;
     final password = await DeviceCredentialsStore.getPassword(_d.id);
     final hasCreds =
         _d.username.isNotEmpty && password != null && password.isNotEmpty;
@@ -100,11 +104,19 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
         username: _d.username,
         password: password,
       );
+    } else if (_d.vendor == NetworkDeviceVendor.tplink && hasCreds) {
+      result = await fetchTplinkLive(
+        host: _d.host,
+        username: _d.username,
+        password: password,
+      );
     } else {
       result = await checkDeviceOnline(host: _d.host, port: _d.port);
       if (_d.vendor.supportsMetrics && !hasCreds) {
+        needsCreds = true;
         hint =
-            'أضف اسم المستخدم وكلمة المرور (من «تعديل») لقراءة CCQ والنويز والتفاصيل.';
+            'لقراءة التفاصيل (CCQ والنويز…) أضف اسم المستخدم وكلمة مرور الجهاز. '
+            'تُحفظ على هذا الجهاز فقط ولا تُرفع للسحابة.';
       } else if (!_d.vendor.supportsMetrics) {
         hint =
             'قراءة التفاصيل مدعومة حالياً لماركات Ubiquiti و MikroTik و Mimosa و Huawei.';
@@ -115,8 +127,117 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
     setState(() {
       _result = result;
       _hint = hint;
+      _needsCreds = needsCreds;
       _loading = false;
     });
+  }
+
+  /// حوار تعديل اسم/كلمة الواي‑فاي (هواوي: النطاقان؛ TP-Link: الراوتر).
+  Future<void> _editWifi() async {
+    final password = await DeviceCredentialsStore.getPassword(_d.id);
+    if (!mounted) return;
+    if (_d.username.isEmpty || password == null || password.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('أضف اسم المستخدم وكلمة مرور الجهاز أولاً (زر «تعديل»).'),
+      ));
+      return;
+    }
+    final ssidCtrl = TextEditingController();
+    final pwCtrl = TextEditingController();
+    try {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('تعديل الواي‑فاي'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  controller: ssidCtrl,
+                  textDirection: TextDirection.ltr,
+                  decoration: InputDecoration(
+                    labelText: 'اسم الشبكة (SSID)',
+                    helperText: _d.vendor == NetworkDeviceVendor.huawei
+                        ? 'يُطبَّق على النطاقين 2.4 و5GHz'
+                        : 'اسم شبكة الراوتر',
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: pwCtrl,
+                  textDirection: TextDirection.ltr,
+                  decoration: const InputDecoration(
+                    labelText: 'كلمة المرور الجديدة',
+                    helperText: 'اتركها فارغة للإبقاء على الحالية (8 أحرف فأكثر)',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  _d.vendor == NetworkDeviceVendor.huawei
+                      ? 'تنبيه: سيُعاد تشغيل الواي‑فاي وقد ينقطع المتصلون نحو ٣٠ ثانية.'
+                      : 'تنبيه: سيُعاد تشغيل الواي‑فاي وقد ينقطع المتصلون لحظات.',
+                  style: TextStyle(
+                      fontSize: 12, color: Theme.of(ctx).colorScheme.error),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('تطبيق'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+      final ssid = ssidCtrl.text.trim();
+      final newPw = pwCtrl.text;
+      if (ssid.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('اكتب اسم الشبكة (SSID).')));
+        return;
+      }
+      if (newPw.isNotEmpty && newPw.length < 8) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('كلمة المرور يجب أن تكون 8 أحرف فأكثر.')));
+        return;
+      }
+      setState(() => _wifiBusy = true);
+      final res = _d.vendor == NetworkDeviceVendor.tplink
+          ? await setTplinkWifi(
+              host: _d.host,
+              username: _d.username,
+              password: password,
+              ssid: ssid,
+              wifiPassword: newPw.isEmpty ? null : newPw,
+            )
+          : await setHuaweiWifi(
+              host: _d.host,
+              username: _d.username,
+              password: password,
+              ssid: ssid,
+              wifiPassword: newPw.isEmpty ? null : newPw,
+            );
+      if (!mounted) return;
+      setState(() => _wifiBusy = false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(res.ok
+            ? 'تمّ تطبيق إعدادات الواي‑فاي على النطاقين ✅'
+            : (res.error ?? 'تعذّر تطبيق الإعدادات.')),
+        backgroundColor: res.ok ? null : Theme.of(context).colorScheme.error,
+        duration: const Duration(seconds: 4),
+      ));
+    } finally {
+      ssidCtrl.dispose();
+      pwCtrl.dispose();
+    }
   }
 
   @override
@@ -174,6 +295,38 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
             if (_hint != null) ...[
               const SizedBox(height: 12),
               _note(context, _hint!),
+            ],
+            if (_needsCreds && widget.onEdit != null) ...[
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: widget.onEdit,
+                  icon: const Icon(Icons.vpn_key_rounded),
+                  label: const Text('أضف كلمة المرور'),
+                ),
+              ),
+            ],
+            if (!kIsWeb &&
+                (_d.vendor == NetworkDeviceVendor.huawei ||
+                    _d.vendor == NetworkDeviceVendor.tplink)) ...[
+              const SizedBox(height: 20),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: _wifiBusy ? null : _editWifi,
+                  icon: _wifiBusy
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.wifi_rounded),
+                  label: Text(_wifiBusy
+                      ? 'جارٍ التطبيق… لا تُغلق الشاشة'
+                      : 'تعديل اسم/كلمة الواي‑فاي'),
+                ),
+              ),
             ],
             const SizedBox(height: 20),
             if (widget.onOpenInterface != null)
@@ -306,14 +459,74 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
             m.losAlarm! ? Icons.link_off_rounded : Icons.link_rounded,
             m.losAlarm! ? const Color(0xFFE53935) : const Color(0xFF22A447)),
     ];
+    final clients = m.clients;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (m.essid != null && m.essid!.isNotEmpty) ...[
-          _kv('الشبكة (ESSID)', m.essid!),
+          _kv('اسم البث (SSID)', m.essid!),
           const SizedBox(height: 8),
         ],
-        Wrap(spacing: 8, runSpacing: 8, children: tiles),
+        if (tiles.isNotEmpty) Wrap(spacing: 8, runSpacing: 8, children: tiles),
+        if (clients != null && clients.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          _clientsSection(context, clients),
+        ],
+      ],
+    );
+  }
+
+  Widget _clientsSection(BuildContext context, List<ConnectedClient> clients) {
+    final online = clients.where((c) => c.online).length;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const Icon(Icons.devices_rounded, size: 18),
+            const SizedBox(width: 6),
+            Text(
+              'الأجهزة المتصلة ($online/${clients.length})',
+              style:
+                  const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        ...clients.map(
+          (c) => Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(
+              children: [
+                Container(
+                  width: 9,
+                  height: 9,
+                  decoration: BoxDecoration(
+                    color: c.online ? _online : Theme.of(context).disabledColor,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Icon(c.wifi ? Icons.wifi_rounded : Icons.lan_rounded,
+                    size: 15, color: Theme.of(context).hintColor),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    c.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontSize: 13, fontWeight: FontWeight.w600),
+                  ),
+                ),
+                if (c.ip.isNotEmpty)
+                  Text(c.ip,
+                      style: TextStyle(
+                          fontSize: 12, color: Theme.of(context).hintColor)),
+              ],
+            ),
+          ),
+        ),
       ],
     );
   }
@@ -368,11 +581,29 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
         border: Border.all(color: color.withValues(alpha: 0.30)),
       ),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Icon(isError ? Icons.error_rounded : Icons.info_rounded,
               color: color, size: 20),
           const SizedBox(width: 10),
-          Expanded(child: Text(text)),
+          Expanded(child: SelectableText(text)),
+          if (isError) ...[
+            const SizedBox(width: 6),
+            IconButton(
+              icon: const Icon(Icons.copy_rounded, size: 20),
+              tooltip: 'نسخ التشخيص',
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(),
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: text));
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('تم نسخ التشخيص')),
+                  );
+                }
+              },
+            ),
+          ],
         ],
       ),
     );

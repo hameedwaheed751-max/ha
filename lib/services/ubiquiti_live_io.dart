@@ -1,6 +1,13 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart' as crypto;
+import 'package:encrypt/encrypt.dart' as aeslib;
+
+import '../models/network_device.dart';
 import 'device_live.dart';
 
 export 'device_live.dart';
@@ -33,6 +40,246 @@ Future<HttpClientResponse> _get(
   final req = await c.getUrl(Uri.parse(url));
   if (cookies != null) req.cookies.addAll(cookies);
   return req.close().timeout(_timeout);
+}
+
+/// اتصال HTTP خام على سوكِت واحد لخوادم هواوي ONT القديمة — يتجاوز تعقيدات
+/// HttpClient في dart (Broken pipe / Connection closed / جسم فارغ) بالتحكّم الكامل
+/// في السوكِت: keep-alive حقيقي (كل الطلبات على نفس السوكِت)، وقراءة الجسم بـ
+/// Content-Length أو ترميز chunked أو حتى إغلاق الخادم.
+class _HwConn {
+  final Uri uri;
+  final String hostHeader;
+  final int port;
+  final bool tls;
+  Socket? _s;
+  StreamSubscription<List<int>>? _sub;
+  List<int> _buf = [];
+  bool _closed = true;
+  Completer<void>? _wait;
+
+  _HwConn._(this.uri, this.hostHeader, this.port, this.tls);
+
+  /// يفتح اتصالاً (TLS لـ https) متجاهلاً الشهادة الموقّعة ذاتياً.
+  static Future<_HwConn> open(Uri u) async {
+    final tls = u.scheme == 'https';
+    final port = u.hasPort ? u.port : (tls ? 443 : 80);
+    final hostHeader = u.hasPort ? '${u.host}:$port' : u.host;
+    final c = _HwConn._(u, hostHeader, port, tls);
+    await c._connect();
+    return c;
+  }
+
+  Future<void> _connect() async {
+    // ألغِ اشتراك السوكِت القديم وأغلقه حتى لا تُضاف بايتاته للمخزن الجديد
+    // (كان يُفسد سطر حالة الردّ التالي → حالة 0).
+    try {
+      await _sub?.cancel();
+    } catch (_) {}
+    try {
+      _s?.destroy();
+    } catch (_) {}
+    _buf = [];
+    _wait = null;
+    final Socket s = tls
+        ? await SecureSocket.connect(uri.host, port,
+            onBadCertificate: (_) => true, timeout: _timeout)
+        : await Socket.connect(uri.host, port, timeout: _timeout);
+    _s = s;
+    _closed = false;
+    _sub = s.listen(
+      (d) {
+        _buf.addAll(d);
+        _wake();
+      },
+      onError: (_) {
+        _closed = true;
+        _wake();
+      },
+      onDone: () {
+        _closed = true;
+        _wake();
+      },
+      cancelOnError: true,
+    );
+  }
+
+  /// يعيد فتح الاتصال إن أغلقه الخادم (ردّ close-delimited).
+  Future<void> _ensureAlive() async {
+    if (_closed || _s == null) await _connect();
+  }
+
+  void close() {
+    try {
+      _sub?.cancel();
+    } catch (_) {}
+    try {
+      _s?.destroy();
+    } catch (_) {}
+    _closed = true;
+  }
+
+  void _wake() {
+    final w = _wait;
+    _wait = null;
+    w?.complete();
+  }
+
+  Future<void> _more() {
+    if (_closed) return Future<void>.value();
+    final c = _wait = Completer<void>();
+    return c.future.timeout(_timeout, onTimeout: () => _closed = true);
+  }
+
+  int _indexOf(List<int> needle, int from) {
+    outer:
+    for (var i = from; i + needle.length <= _buf.length; i++) {
+      for (var j = 0; j < needle.length; j++) {
+        if (_buf[i + j] != needle[j]) continue outer;
+      }
+      return i;
+    }
+    return -1;
+  }
+
+  /// يرسل طلباً ويقرأ ردّه كاملاً على نفس السوكِت.
+  Future<({int status, String body, List<String> setCookie, String framing})>
+      send(
+    String method,
+    String path, {
+    String? referer,
+    String? reqBody,
+    String? cookie,
+  }) async {
+    await _ensureAlive(); // أعد الاتصال إن أغلقه الخادم بعد الردّ السابق.
+    final s = _s!;
+    final out = StringBuffer()
+      ..write('$method $path HTTP/1.1\r\n')
+      ..write('Host: $hostHeader\r\n')
+      ..write('User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64)\r\n')
+      ..write('Accept: */*\r\n');
+    if (referer != null) out.write('Referer: $referer\r\n');
+    if (cookie != null && cookie.isNotEmpty) out.write('Cookie: $cookie\r\n');
+    final bodyBytes = reqBody == null ? null : utf8.encode(reqBody);
+    if (bodyBytes != null) {
+      out.write('Content-Type: application/x-www-form-urlencoded\r\n');
+      out.write('Content-Length: ${bodyBytes.length}\r\n');
+    }
+    out.write('Connection: keep-alive\r\n\r\n');
+    s.add(latin1.encode(out.toString()));
+    if (bodyBytes != null) s.add(bodyBytes);
+    await s.flush();
+
+    const crlf2 = [13, 10, 13, 10];
+    var he = _indexOf(crlf2, 0);
+    while (he < 0 && !_closed) {
+      await _more();
+      he = _indexOf(crlf2, 0);
+    }
+    if (he < 0) throw const HttpException('أُغلق الاتصال قبل الترويسة');
+
+    final header = latin1.decode(_buf.sublist(0, he));
+    final lines = header.split('\r\n');
+    final sp = lines.first.split(' ');
+    final status = sp.length > 1 ? (int.tryParse(sp[1]) ?? 0) : 0;
+    int? contentLength;
+    var chunked = false;
+    var connHdr = '';
+    final setCookie = <String>[];
+    for (var i = 1; i < lines.length; i++) {
+      final c = lines[i].indexOf(':');
+      if (c < 0) continue;
+      final k = lines[i].substring(0, c).trim().toLowerCase();
+      final v = lines[i].substring(c + 1).trim();
+      if (k == 'content-length') {
+        contentLength = int.tryParse(v);
+      } else if (k == 'transfer-encoding' &&
+          v.toLowerCase().contains('chunked')) {
+        chunked = true;
+      } else if (k == 'connection') {
+        connHdr = v.toLowerCase();
+      } else if (k == 'set-cookie') {
+        setCookie.add(v);
+      }
+    }
+    final framing =
+        'cl=${contentLength ?? '-'}${chunked ? '/chunk' : ''}/$connHdr';
+
+    final bodyStart = he + 4;
+    List<int> body;
+    if (chunked) {
+      body = await _readChunked(bodyStart);
+    } else if (contentLength != null) {
+      final need = bodyStart + contentLength;
+      while (_buf.length < need && !_closed) {
+        await _more();
+      }
+      final end = need < _buf.length ? need : _buf.length;
+      body = _buf.sublist(bodyStart, end);
+      _buf.removeRange(0, end); // أبقِ البقية للطلب التالي (keep-alive)
+    } else {
+      // لا طول معلن — اقرأ حتى إغلاق الخادم.
+      while (!_closed) {
+        await _more();
+      }
+      body = _buf.sublist(bodyStart);
+      _buf.clear();
+    }
+    return (
+      status: status,
+      body: utf8.decode(body, allowMalformed: true),
+      setCookie: setCookie,
+      framing: framing,
+    );
+  }
+
+  Future<List<int>> _readChunked(int start) async {
+    final out = <int>[];
+    var pos = start;
+    const crlf = [13, 10];
+    while (true) {
+      var e = _indexOf(crlf, pos);
+      while (e < 0 && !_closed) {
+        await _more();
+        e = _indexOf(crlf, pos);
+      }
+      if (e < 0) break;
+      final sizeHex = latin1.decode(_buf.sublist(pos, e)).split(';').first.trim();
+      final size = int.tryParse(sizeHex, radix: 16) ?? 0;
+      pos = e + 2;
+      if (size == 0) {
+        // المقطع الأخير يُتبع بـ trailers اختياريّة ثمّ سطر فارغ \r\n ينهي
+        // الرسالة. يجب استهلاكها كاملةً وإلّا بقي \r\n في المخزن يُفسد
+        // سطرَ حالة الردّ التالي (keep-alive) فيصبح status=0.
+        while (true) {
+          var te = _indexOf(crlf, pos);
+          while (te < 0 && !_closed) {
+            await _more();
+            te = _indexOf(crlf, pos);
+          }
+          if (te < 0) break;
+          final trailerLen = te - pos;
+          pos = te + 2;
+          if (trailerLen == 0) break; // السطر الفارغ = نهاية الرسالة
+        }
+        break;
+      }
+      while (_buf.length < pos + size + 2 && !_closed) {
+        await _more();
+      }
+      final end = (pos + size) < _buf.length ? (pos + size) : _buf.length;
+      out.addAll(_buf.sublist(pos, end));
+      pos = end + 2;
+    }
+    final cut = pos < _buf.length ? pos : _buf.length;
+    _buf.removeRange(0, cut);
+    return out;
+  }
+}
+
+/// نصّ مختصر لاستثناء، للعرض التشخيصي.
+String _short(Object e) {
+  final s = e.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
+  return s.length > 150 ? '${s.substring(0, 150)}…' : s;
 }
 
 /// يسجّل الدخول لجهاز Ubiquiti/airMAX ويقرأ status.cgi مباشرةً، متجاهلاً شهادة
@@ -236,84 +483,978 @@ Future<DeviceLiveResult> fetchMimosaLive({
   );
 }
 
-/// يستخرج توكن CSRF (onttoken) من صفحة دخول هواوي.
-String _huaweiToken(String page) {
-  for (final re in [
-    RegExp(
-        r'''id=["']?(?:hwonttoken|onttoken)["']?[^>]*?value=["']([^"']+)["']''',
-        caseSensitive: false),
-    RegExp(r'''name=["']onttoken["'][^>]*?value=["']([^"']+)["']''',
-        caseSensitive: false),
-    RegExp(r'''onttoken["']?\s*[:=]\s*["']([^"']+)["']''',
-        caseSensitive: false),
-  ]) {
-    final m = re.firstMatch(page);
-    if (m != null) return m.group(1)!.trim();
-  }
-  return '';
-}
+/// يقرأ القدرة الضوئية والأجهزة من راوتر هواوي فايبر (ONT، HS8546V/HG8145V5) عبر
+/// **سوكِت خام** (_HwConn) بدل HttpClient — لتفادي Broken pipe / الجسم الفارغ على
+/// هذه الخوادم القديمة. الوصفة مستخرَجة من JS صفحة الدخول ومؤكّدة ضدّ الجهاز:
+///   GET / → الرمز المُضمَّن cnt من  GetRandCnt(){ return '…'; }
+///   POST /login.cgi  بكوكي  Cookie=body:Language:english:id=-1  وحقول
+///     UserName & PassWord(base64) & x.X_HW_Token=cnt
+///   النجاح يُرجِع  Set-Cookie: Cookie=sid=…:id=1  — يُستعمل كوكي sid لكلّ طلب
+///   تالٍ (الجلسة مرتبطة بالكوكي، تعمل على أيّ اتصال). يجرّب https:80 ثم http ثم
+///   https:443.
+///
+/// مهمّ: الجهاز يَقفل مؤقّتاً عند كثرة محاولات الدخول، لذا نُسجّل الدخول مرّة
+/// واحدة ونحفظ كوكي الجلسة (sid) في [_hwSessions] لإعادة استخدامه في التحديثات
+/// المتكرّرة بلا إعادة دخول. الجلسة مرتبطة بالكوكي فتعمل على أيّ اتصال.
+final Map<String, ({String sid, String base})> _hwSessions = {};
 
-/// يقرأ القدرة الضوئية من راوتر هواوي فايبر (ONT، HG8xxx/EchoLife):
-/// GET صفحة الدخول لسحب التوكن → POST /login.cgi (الباسورد base64 + التوكن) →
-/// GET opticinfo.asp وتحليله. جلسة هواوي مربوطة بالعنوان (بلا كوكي). يجرّب http
-/// ثم https. يعمل على أندرويد/سطح المكتب فقط.
 Future<DeviceLiveResult> fetchHuaweiLive({
   required String host,
   required String username,
   required String password,
 }) async {
-  final h = _host(host);
-  for (final scheme in const ['http', 'https']) {
-    final client = HttpClient()..connectionTimeout = _timeout;
-    client.badCertificateCallback = (cert, hh, p) => true;
+  final trail = <String>[]; // أثر تشخيصي لكل رابط (يُعرض عند الفشل).
+  var reached = false; // اتّصل برابط واحد على الأقل بلا استثناء.
+
+  final pwB64 = base64Encode(utf8.encode(password));
+  // ثلاثة حقول (من JS صفحة الدخول): UserName & PassWord(base64) & x.X_HW_Token.
+  // الكوكي Cookie=body:Language:english:id=-1 يُرسَل عبر وسيط cookie في send.
+  String loginBodyWith(String token) =>
+      'UserName=${Uri.encodeQueryComponent(username)}'
+      '&PassWord=${Uri.encodeQueryComponent(pwB64)}'
+      '&x.X_HW_Token=${Uri.encodeQueryComponent(token)}';
+
+  String head(String s, int n) {
+    var t = s.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (password.isNotEmpty) t = t.replaceAll(password, '***');
+    if (pwB64.isNotEmpty) t = t.replaceAll(pwB64, '***');
+    return t.length > n ? '${t.substring(0, n)}…' : t;
+  }
+
+  // تشخيص (يُملأ أثناء المحاولة، للعرض عند الفشل فقط).
+  var pgLen = 0; // طول صفحة الدخول.
+  var cntLen = 0; // طول الرمز المُضمَّن cnt.
+  var loginStatus = 0;
+  var loginLen = 0;
+  var sidMark = 'لا'; // هل حصلنا على كوكي الجلسة sid؟
+
+  // يسجّل الدخول بالوصفة الدقيقة المستخرَجة من JS صفحة الجهاز (HS8546V) والمؤكّدة
+  // ضدّ الجهاز الفعلي:
+  //   GET / → استخراج الرمز المُضمَّن cnt من  GetRandCnt(){ return '…'; }
+  //   POST /login.cgi  بكوكي  Cookie=body:Language:english:id=-1  وحقول
+  //     UserName & PassWord(base64) & x.X_HW_Token=cnt
+  //   النجاح يُرجِع  Set-Cookie: Cookie=sid=…:id=1  — يُستعمل كوكي sid لكلّ
+  //   الطلبات التالية (الجلسة مرتبطة بالكوكي، تعمل على أيّ اتصال).
+  // يرجع كوكي الجلسة (sid) أو null عند فشل الدخول.
+  Future<String?> doLogin(_HwConn c, String base) async {
+    final pg = await c.send('GET', '/', referer: '$base/');
+    pgLen = pg.body.length;
+    final m = RegExp(r"GetRandCnt\(\)\s*\{\s*return\s*'([0-9a-fA-F]+)'")
+        .firstMatch(pg.body);
+    final cnt = m?.group(1) ?? '';
+    cntLen = cnt.length;
+    const initCookie = 'Cookie=body:Language:english:id=-1';
+    final login = await c.send('POST', '/login.cgi',
+        referer: '$base/', reqBody: loginBodyWith(cnt), cookie: initCookie);
+    loginStatus = login.status;
+    loginLen = login.body.length;
+    String? sid;
+    for (final sc in login.setCookie) {
+      if (sc.contains('sid=')) {
+        sid = sc.split(';').first.trim(); // Cookie=sid=…:Language:english:id=1
+        break;
+      }
+    }
+    sidMark = sid != null ? 'نعم' : 'لا';
+    return sid;
+  }
+
+  // يقرأ صفحات البيانات (قدرة/أجهزة/SSID) بكوكي الجلسة sid على اتصال خاصّ بها
+  // (اتصال الدخول يموت بعد login.cgi، لكن الجلسة مرتبطة بالكوكي فتعمل على أيّ
+  // اتصال). يعيد فتح الاتصال مرّة عند فشل/فراغ أيّ طلب. يرجع النتيجة مع التشخيص.
+  Future<
+      ({
+        DeviceLiveResult? result,
+        int opticLen,
+        bool hasData,
+        int devCount,
+        String opticHead,
+      })> fetchPages(String base, String sid) async {
+    final uri = Uri.parse(base);
+    var conn = await _HwConn.open(uri);
+    Future<String> get(String path) async {
+      try {
+        final r =
+            await conn.send('GET', path, referer: '$base/index.asp', cookie: sid);
+        if (r.body.isNotEmpty) return r.body;
+      } catch (_) {
+        // أعِد الاتصال أدناه.
+      }
+      conn.close();
+      conn = await _HwConn.open(uri);
+      final r2 =
+          await conn.send('GET', path, referer: '$base/index.asp', cookie: sid);
+      return r2.body;
+    }
+
     try {
-      final base = '$scheme://$h';
-      // 1) صفحة الدخول → توكن.
-      final r0 = await _get(client, '$base/');
-      final page = await r0.transform(utf8.decoder).join();
-      final token = _huaweiToken(page);
+      final opticBody = await get('/html/amp/opticinfo/opticinfo.asp');
+      var m = parseHuaweiOptic(opticBody);
+      final hasData = opticBody.contains('stOpticInfo');
 
-      // 2) تسجيل الدخول (الباسورد base64، نموذج urlencoded).
-      final loginBody = 'UserName=${Uri.encodeQueryComponent(username)}'
-          '&PassWord=${Uri.encodeQueryComponent(base64Encode(utf8.encode(password)))}'
-          '&x.X_HW_Token=${Uri.encodeQueryComponent(token)}';
-      final bb = utf8.encode(loginBody);
-      final lreq = await client.postUrl(Uri.parse('$base/login.cgi'));
-      lreq.headers.set(
-        HttpHeaders.contentTypeHeader,
-        'application/x-www-form-urlencoded',
+      var devCount = 0;
+      try {
+        final clients = parseHuaweiClients(
+            await get('/html/bbsp/common/GetLanUserDevInfo.asp'));
+        devCount = clients.length;
+        if (clients.isNotEmpty) m = m.copyWith(clients: clients);
+      } catch (_) {}
+
+      try {
+        final ssid =
+            parseHuaweiSsid(await get('/html/amp/wlanbasic/WlanBasic.asp'));
+        if (ssid != null && ssid.isNotEmpty) m = m.copyWith(essid: ssid);
+      } catch (_) {}
+
+      return (
+        result:
+            m.hasAnyValue ? DeviceLiveResult(online: true, metrics: m) : null,
+        opticLen: opticBody.length,
+        hasData: hasData,
+        devCount: devCount,
+        opticHead: head(opticBody, 80),
       );
-      lreq.headers.set(HttpHeaders.refererHeader, '$base/');
-      lreq.headers.contentLength = bb.length;
-      lreq.add(bb);
-      final r1 = await lreq.close().timeout(_timeout);
-      await r1.drain<void>();
+    } finally {
+      conn.close();
+    }
+  }
 
-      // 3) صفحة القدرة الضوئية.
-      final r2 = await _get(client, '$base/html/amp/opticinfo/opticinfo.asp');
-      final optic = await r2.transform(utf8.decoder).join();
-      if (optic.contains('stOpticInfo')) {
-        final m = parseHuaweiOptic(optic);
-        if (m.hasAnyValue) {
-          return DeviceLiveResult(online: true, metrics: m);
+  // 1) جلسة محفوظة (كوكي sid): جرّبها بلا تسجيل دخول — صفر محاولات دخول في الوضع
+  //    المستقرّ، تفادياً لقفل مكافحة التخمين في الجهاز.
+  final cached = _hwSessions[host];
+  if (cached != null) {
+    try {
+      final r = await fetchPages(cached.base, cached.sid);
+      if (r.result != null) return r.result!;
+    } catch (_) {
+      // الكوكي المحفوظ انتهى — نُسقطه ونُسجّل دخولاً جديداً أدناه.
+    }
+    _hwSessions.remove(host);
+  }
+
+  // 2) دخول جديد مرّة واحدة لكل عنوان حتى ينجح، ثم احفظ كوكي الجلسة.
+  for (final base in huaweiBaseUrls(host)) {
+    final uri = Uri.parse(base);
+    final tag = base.replaceFirst(RegExp(r'^https?://'), '');
+    var step = 'فتح';
+    _HwConn? loginConn;
+    try {
+      step = 'اتصال';
+      loginConn = await _HwConn.open(uri);
+      reached = true;
+
+      step = 'دخول';
+      final sid = await doLogin(loginConn, base);
+      loginConn.close(); // اتصال الدخول يموت بعد login.cgi على أيّ حال.
+      if (sid == null) {
+        trail.add('[$tag] pg=ط$pgLen cnt=$cntLen '
+            'login=$loginStatus(ط$loginLen) sid=$sidMark — فشل الدخول');
+        continue;
+      }
+
+      step = 'قدرة';
+      final r = await fetchPages(base, sid);
+      if (r.result != null) {
+        _hwSessions[host] = (sid: sid, base: base); // احفظ كوكي الجلسة.
+        return r.result!;
+      }
+      trail.add('[$tag] pg=ط$pgLen cnt=$cntLen '
+          'login=$loginStatus(ط$loginLen) sid=$sidMark '
+          'optic=(ط${r.opticLen}) data=${r.hasData ? 'نعم' : 'لا'} dev=${r.devCount}'
+          '\nقدرة«${r.opticHead}»');
+    } catch (e) {
+      trail.add('[$tag] فشل عند «$step»: ${_short(e)}');
+      loginConn?.close();
+    }
+  }
+  if (!reached) {
+    return const DeviceLiveResult(
+      online: false,
+      error:
+          'تعذّر الوصول للجهاز. تأكد أنك على شبكة الشركة أو VPN وأن العنوان صحيح.',
+    );
+  }
+  return DeviceLiveResult(
+    online: true,
+    error: 'تعذّر قراءة التفاصيل (تشخيص):\n${trail.join('\n')}',
+  );
+}
+
+/// يفكّ ترميز \xNN في نصوص صفحات هواوي (مثل 15\x2d5G → 15-5G).
+String _hwUnescape(String? s) => (s ?? '').replaceAllMapped(
+    RegExp(r'\\x([0-9a-fA-F]{2})'),
+    (m) => String.fromCharCode(int.parse(m.group(1)!, radix: 16)));
+
+/// يسجّل الدخول لراوتر هواوي ويرجع (كوكي الجلسة sid، الرابط الأساس) أو null.
+/// الوصفة نفسها المؤكّدة في [fetchHuaweiLive].
+Future<({String sid, String base})?> _huaweiLogin(
+    String host, String username, String password) async {
+  final pwB64 = base64Encode(utf8.encode(password));
+  for (final base in huaweiBaseUrls(host)) {
+    final uri = Uri.parse(base);
+    _HwConn? c;
+    try {
+      c = await _HwConn.open(uri);
+      final pg = await c.send('GET', '/', referer: '$base/');
+      final cnt = RegExp(r"GetRandCnt\(\)\s*\{\s*return\s*'([0-9a-fA-F]+)'")
+              .firstMatch(pg.body)
+              ?.group(1) ??
+          '';
+      final login = await c.send('POST', '/login.cgi',
+          referer: '$base/',
+          reqBody: 'UserName=${Uri.encodeQueryComponent(username)}'
+              '&PassWord=${Uri.encodeQueryComponent(pwB64)}'
+              '&x.X_HW_Token=${Uri.encodeQueryComponent(cnt)}',
+          cookie: 'Cookie=body:Language:english:id=-1');
+      c.close();
+      for (final sc in login.setCookie) {
+        if (sc.contains('sid=')) {
+          return (sid: sc.split(';').first.trim(), base: base);
         }
       }
+    } catch (_) {
+      c?.close();
+    }
+  }
+  return null;
+}
+
+/// يقرأ من صفحة WlanBasic: رمز onttoken (لـ set.cgi) وSSID النطاقين الحاليين.
+Future<({String token, String ssid24, String ssid5})?> _huaweiReadWlan(
+    String base, String sid) async {
+  final uri = Uri.parse(base);
+  _HwConn? c;
+  try {
+    c = await _HwConn.open(uri);
+    final r = await c.send('GET', '/html/amp/wlanbasic/WlanBasic.asp',
+        referer: '$base/index.asp', cookie: sid);
+    c.close();
+    final tok = RegExp(r'name="onttoken"[^>]*value="([0-9a-fA-F]+)"')
+        .firstMatch(r.body)
+        ?.group(1);
+    if (tok == null) return null;
+    final s24 = _hwUnescape(
+        RegExp(r'WLANConfiguration\\x2e1","ath0","1","([^"]*)"')
+            .firstMatch(r.body)
+            ?.group(1));
+    final s5 = _hwUnescape(
+        RegExp(r'WLANConfiguration\\x2e5","ath4","1","([^"]*)"')
+            .firstMatch(r.body)
+            ?.group(1));
+    return (token: tok, ssid24: s24, ssid5: s5);
+  } catch (_) {
+    c?.close();
+    return null;
+  }
+}
+
+/// يطبّق SSID (وكلمة مرور اختيارية) على نطاق واحد عبر set.cgi (غلاف WifiCover).
+/// [domain] مسار WLANConfiguration، [standard] 11bgn لـ2.4G أو 11ac لـ5G.
+Future<bool> _huaweiSetBand({
+  required String base,
+  required String sid,
+  required String domain,
+  required String standard,
+  required String ssid,
+  String? wifiPassword,
+  required String token,
+}) async {
+  final uri = Uri.parse(base);
+  String e(String s) => Uri.encodeQueryComponent(s);
+  var body = 'y.Enable=1&y.SSIDAdvertisementEnabled=1&y.SSID=${e(ssid)}'
+      '&y.X_HW_AssociateNum=32&y.BeaconType=WPAand11i'
+      '&y.X_HW_WPAand11iAuthenticationMode=PSKAuthentication'
+      '&y.X_HW_WPAand11iEncryptionModes=TKIPandAESEncryption'
+      '&y.X_HW_GroupRekey=3600&z.Enable=0&z.X_HW_ConfigMethod=PushButton'
+      '&w.SsidInst=1&w.SSID=${e(ssid)}&w.Enable=1&w.Standard=$standard'
+      '&w.BasicAuthenticationMode=None&w.BasicEncryptionModes=TKIPandAESEncryption'
+      '&w.WPAAuthenticationMode=EAPAuthentication'
+      '&w.WPAEncryptionModes=TKIPandAESEncryption'
+      '&w.IEEE11iAuthenticationMode=EAPAuthentication'
+      '&w.IEEE11iEncryptionModes=TKIPandAESEncryption'
+      '&w.MixAuthenticationMode=PSKAuthentication'
+      '&w.MixEncryptionModes=TKIPandAESEncryption'
+      '&w.BeaconType=WPAand11i&w.WEPEncryptionLevel=104-bit&w.WEPKeyIndex=1';
+  if (wifiPassword != null && wifiPassword.isNotEmpty) {
+    body += '&k.PreSharedKey=${e(wifiPassword)}';
+  }
+  body += '&x.X_HW_Token=${e(token)}';
+  final url =
+      '/html/amp/wlanbasic/set.cgi?w=InternetGatewayDevice.X_HW_DEBUG.AMP.WifiCoverSetWlanBasic'
+      '&y=$domain&z=$domain.WPS&k=$domain.PreSharedKey.1'
+      '&RequestFile=html/amp/wlanbasic/WlanBasic.asp';
+  _HwConn? c;
+  try {
+    c = await _HwConn.open(uri);
+    final r = await c.send('POST', url,
+        referer: '$base/html/amp/wlanbasic/WlanBasic.asp',
+        reqBody: body,
+        cookie: sid);
+    c.close();
+    return r.status == 200;
+  } catch (_) {
+    c?.close();
+    return false;
+  }
+}
+
+/// يغيّر اسم (SSID) وكلمة مرور الواي‑فاي لراوتر هواوي على **النطاقين** 2.4 و5G
+/// بنفس القيم. اترك [wifiPassword] فارغاً للإبقاء على كلمة المرور الحالية.
+///
+/// كل نطاق يُطبَّق بنداء set.cgi مستقل؛ وبعد كل تطبيق يُعاد تشغيل الواي‑فاي
+/// (~10ث) وتسقط الجلسة، لذا ننتظر ونُعيد الدخول بين النطاقين. المجموع ~25-30ث.
+Future<({bool ok, String? error})> setHuaweiWifi({
+  required String host,
+  required String username,
+  required String password,
+  required String ssid,
+  String? wifiPassword,
+}) async {
+  const c1 = 'InternetGatewayDevice.LANDevice.1.WLANConfiguration.1'; // 2.4G
+  const c5 = 'InternetGatewayDevice.LANDevice.1.WLANConfiguration.5'; // 5G
+
+  var session = await _huaweiLogin(host, username, password);
+  if (session == null) {
+    return (ok: false, error: 'تعذّر تسجيل الدخول للراوتر (تحقّق من كلمة المرور).');
+  }
+  var wlan = await _huaweiReadWlan(session.base, session.sid);
+  if (wlan == null) return (ok: false, error: 'تعذّر قراءة إعدادات الواي‑فاي.');
+
+  // 1) النطاق 2.4GHz
+  final ok24 = await _huaweiSetBand(
+      base: session.base,
+      sid: session.sid,
+      domain: c1,
+      standard: '11bgn',
+      ssid: ssid,
+      wifiPassword: wifiPassword,
+      token: wlan.token);
+  if (!ok24) return (ok: false, error: 'تعذّر تطبيق إعدادات 2.4GHz.');
+
+  // انتظر إعادة تشغيل الواي‑فاي ثم أعد الدخول (الجلسة تسقط).
+  await Future<void>.delayed(const Duration(seconds: 11));
+  session = await _huaweiLogin(host, username, password) ?? session;
+  wlan = await _huaweiReadWlan(session.base, session.sid);
+  if (wlan == null) {
+    return (
+      ok: false,
+      error: 'طُبّق 2.4GHz لكن تعذّر إكمال 5GHz — أعد المحاولة بعد لحظات.'
+    );
+  }
+
+  // 2) النطاق 5GHz
+  final ok5 = await _huaweiSetBand(
+      base: session.base,
+      sid: session.sid,
+      domain: c5,
+      standard: '11ac',
+      ssid: ssid,
+      wifiPassword: wifiPassword,
+      token: wlan.token);
+  if (!ok5) {
+    return (ok: false, error: 'طُبّق 2.4GHz لكن تعذّر تطبيق 5GHz.');
+  }
+
+  await Future<void>.delayed(const Duration(seconds: 6));
+  _hwSessions.remove(host); // الجلسة المحفوظة للقراءة لم تعد صالحة بعد التغيير.
+  return (ok: true, error: null);
+}
+
+// ======================= TP-Link كلاسيكي (TL-WR940N/841N) =======================
+// خادم "Router Webserver"، صفحات /userRpm/*.htm. الوصفة مؤكّدة على جهاز حقيقي:
+// الدخول = كوكي Authorization=Basic base64(user:md5(password)) ثم
+// GET /userRpm/LoginRpm.htm?Save=Save يرجّع في جسمه رمز جلسة 16-حرف بالمسار
+// /<TOKEN>/userRpm/… تُقرأ/تُكتب الصفحات تحته بنفس الكوكي. (ليس Archer الحديث.)
+
+String _md5hex(String s) => crypto.md5.convert(utf8.encode(s)).toString();
+
+/// يحلّل محتوى `new Array( … )` مع احترام السلاسل المقتبسة.
+List<String>? _tplArray(String body, String varName) {
+  final m = RegExp('$varName\\s*=\\s*new Array\\(([\\s\\S]*?)\\)\\s*;')
+      .firstMatch(body);
+  if (m == null) return null;
+  final s = m.group(1)!;
+  final out = <String>[];
+  var i = 0;
+  while (i < s.length) {
+    while (i < s.length && (s[i] == ' ' || s[i] == ',' || s[i] == '\n' || s[i] == '\r' || s[i] == '\t')) {
+      i++;
+    }
+    if (i >= s.length) break;
+    if (s[i] == '"') {
+      final j = s.indexOf('"', i + 1);
+      out.add(s.substring(i + 1, j < 0 ? s.length : j));
+      i = (j < 0 ? s.length : j) + 1;
+    } else {
+      var j = i;
+      while (j < s.length && s[j] != ',') {
+        j++;
+      }
+      out.add(s.substring(i, j).trim());
+      i = j;
+    }
+  }
+  return out;
+}
+
+/// يسجّل الدخول لراوتر TP-Link كلاسيكي؛ يرجع (الكوكي، رمز الجلسة) أو null.
+Future<({String cookie, String token})?> _tplinkLogin(
+    HttpClient client, String host, String user, String password) async {
+  final cookie =
+      'Authorization=Basic ${base64Encode(utf8.encode('$user:${_md5hex(password)}'))}';
+  final req = await client
+      .getUrl(Uri.parse('http://$host/userRpm/LoginRpm.htm?Save=Save'));
+  req.followRedirects = false;
+  req.headers.set('Cookie', cookie);
+  req.headers.set('Referer', 'http://$host/userRpm/LoginRpm.htm');
+  final resp = await req.close().timeout(_timeout);
+  final body = await resp.transform(utf8.decoder).join();
+  final token = RegExp(r'/([A-Z]{16})/userRpm').firstMatch(body)?.group(1);
+  if (token == null) return null;
+  return (cookie: cookie, token: token);
+}
+
+/// GET صفحة userRpm تحت رمز الجلسة.
+Future<String> _tplGet(HttpClient client, String host, String cookie,
+    String token, String pathAndQuery) async {
+  final req = await client
+      .getUrl(Uri.parse('http://$host/$token/userRpm/$pathAndQuery'));
+  req.headers.set('Cookie', cookie);
+  req.headers.set('Referer', 'http://$host/$token/userRpm/Index.htm');
+  final resp = await req.close().timeout(_timeout);
+  return resp.transform(utf8.decoder).join();
+}
+
+/// يحوّل مصفوفة DHCPDynList (اسم، MAC، IP، مدّة…×N) إلى قائمة أجهزة متصلة.
+List<ConnectedClient> _parseTplinkDhcp(String body) {
+  final arr = _tplArray(body, 'DHCPDynList');
+  if (arr == null) return const [];
+  final out = <ConnectedClient>[];
+  for (var i = 0; i + 3 < arr.length; i += 4) {
+    final name = arr[i].trim();
+    final mac = arr[i + 1].trim();
+    final ip = arr[i + 2].trim();
+    if (mac.isEmpty && ip.isEmpty) continue;
+    out.add(ConnectedClient(
+        name: name.isEmpty ? (ip.isEmpty ? mac : ip) : name, ip: ip, mac: mac));
+  }
+  return out;
+}
+
+/// يقرأ اسم الواي‑فاي والأجهزة المتصلة من راوتر TP-Link.
+/// يكشف تلقائياً نوع Archer الحديث (SLP على :8443) ويوجّه إليه؛ وإلا الكلاسيكي.
+Future<DeviceLiveResult> fetchTplinkLive({
+  required String host,
+  required String username,
+  required String password,
+}) async {
+  final h = _host(host);
+  if (await _tplIsArcher(h)) {
+    return fetchTplinkArcherLive(host: h, password: password);
+  }
+  final user = username.trim().isEmpty ? 'admin' : username.trim();
+  final client = HttpClient()
+    ..connectionTimeout = _timeout
+    ..badCertificateCallback = (_, _, _) => true;
+  try {
+    final s = await _tplinkLogin(client, h, user, password);
+    if (s == null) {
       return const DeviceLiveResult(
         online: true,
         error:
-            'تعذّر قراءة القدرة الضوئية. تأكد من اسم المستخدم وكلمة المرور، وأن '
-            'الجهاز راوتر هواوي فايبر (ONT).',
+            'تعذّر تسجيل الدخول للراوتر (تحقّق من كلمة المرور، أو الطراز غير مدعوم).',
       );
-    } catch (_) {
-      // جرّب البروتوكول التالي.
-    } finally {
-      client.close(force: true);
     }
+    final wlan = await _tplGet(client, h, s.cookie, s.token, 'WlanNetworkRpm.htm');
+    final wlanPara = _tplArray(wlan, 'wlanPara');
+    final ssid =
+        (wlanPara != null && wlanPara.length > 3) ? wlanPara[3] : null;
+
+    var clients = const <ConnectedClient>[];
+    try {
+      final dhcp = await _tplGet(
+          client, h, s.cookie, s.token, 'AssignedIpAddrListRpm.htm');
+      clients = _parseTplinkDhcp(dhcp);
+    } catch (_) {}
+
+    final m = NetworkDeviceMetrics(
+      essid: (ssid != null && ssid.isNotEmpty) ? ssid : null,
+      clients: clients.isEmpty ? null : clients,
+      fetchedAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    if (m.hasAnyValue) return DeviceLiveResult(online: true, metrics: m);
+    return const DeviceLiveResult(
+        online: true, error: 'تعذّر قراءة تفاصيل الراوتر.');
+  } catch (e) {
+    return DeviceLiveResult(
+        online: true, error: 'تعذّر قراءة الراوتر: ${_short(e)}');
+  } finally {
+    client.close(force: true);
   }
-  return const DeviceLiveResult(
-    online: false,
-    error: 'تعذّر الوصول للجهاز. تأكد أنك على شبكة الشركة أو VPN وأن العنوان صحيح.',
-  );
+}
+
+/// يبني رابط حفظ الإعدادات اللاسلكية (read-modify-write) مع تغيير SSID.
+String _tplWlanSaveUrl(String token, List<String> p, String ssid1) {
+  String e(String s) => Uri.encodeQueryComponent(s);
+  String at(int i) => i < p.length ? p[i] : '';
+  final parts = <String>[
+    'ssid1=${e(ssid1)}',
+    'ssid2=${e(at(16))}',
+    'ssid3=${e(at(17))}',
+    'ssid4=${e(at(18))}',
+  ];
+  if (at(19) != '0') parts.add('enssid2=2');
+  if (at(20) != '0') parts.add('enssid3=2');
+  if (at(21) != '0') parts.add('enssid4=2');
+  parts.addAll([
+    'region=${e(at(5))}',
+    'band=0',
+    'mode=${e(at(7))}',
+    'chanWidth=${e(at(11))}',
+    'channel=${e(at(10))}',
+    'rate=${e(at(12))}',
+  ]);
+  if (at(8) != '0') parts.add('ap=1');
+  if (at(9) != '0') parts.add('broadcast=2');
+  if (at(22) != '0') parts.add('wdsbrl=2');
+  parts.addAll([
+    'brlssid=${e(at(23))}',
+    'brlbssid=${e(at(24))}',
+    'addrType=${e(at(56))}',
+    'keytype=${e(at(25))}',
+    'wepindex=${e(at(27))}',
+    'authtype=${e(at(32))}',
+    'keytext=${e(at(26))}',
+    'Save=Save',
+  ]);
+  return 'WlanNetworkRpm.htm?${parts.join('&')}';
+}
+
+/// يبني رابط حفظ الأمان (read-modify-write) مع تغيير كلمة مرور WPA-PSK (pskSecret).
+String _tplSecuritySaveUrl(String token, List<String> p, String psk) {
+  String e(String s) => Uri.encodeQueryComponent(s);
+  String at(int i) => i < p.length ? p[i] : '';
+  final opts = at(3); // سلسلة خيارات: wep/wpa/psk = charAt(0/1/2)
+  String opt(int i) => (opts.length > i) ? opts[i] : '1';
+  final parts = <String>[
+    'vapIdx=${e(at(17))}',
+    'secType=3', // WPA-PSK/WPA2-PSK
+    'pskSecOpt=${e(opt(2))}',
+    'pskCipher=${e(at(14))}',
+    'pskSecret=${e(psk)}',
+    'interval=${e(at(11))}',
+    'Save=Save',
+  ];
+  return 'WlanSecurityRpm.htm?${parts.join('&')}';
+}
+
+/// يغيّر اسم الواي‑فاي (SSID) و/أو كلمة المرور لراوتر TP-Link كلاسيكي.
+/// اترك [wifiPassword] فارغاً للإبقاء على الكلمة الحالية. التغيير يقطع المتصلين
+/// لحظات (إعادة تشغيل الراديو).
+Future<({bool ok, String? error})> setTplinkWifi({
+  required String host,
+  required String username,
+  required String password,
+  required String ssid,
+  String? wifiPassword,
+}) async {
+  final h = _host(host);
+  if (await _tplIsArcher(h)) {
+    return setTplinkArcherWifi(
+        host: h, password: password, ssid: ssid, wifiPassword: wifiPassword);
+  }
+  final user = username.trim().isEmpty ? 'admin' : username.trim();
+  final client = HttpClient()
+    ..connectionTimeout = _timeout
+    ..badCertificateCallback = (_, _, _) => true;
+  try {
+    var s = await _tplinkLogin(client, h, user, password);
+    if (s == null) {
+      return (ok: false, error: 'تعذّر تسجيل الدخول للراوتر (تحقّق من كلمة المرور).');
+    }
+    // 1) كلمة المرور أولاً (إن طُلبت) — صفحة الأمان.
+    if (wifiPassword != null && wifiPassword.isNotEmpty) {
+      final sec = await _tplGet(client, h, s.cookie, s.token, 'WlanSecurityRpm.htm');
+      final secPara = _tplArray(sec, 'wlanPara');
+      if (secPara == null) return (ok: false, error: 'تعذّر قراءة إعدادات الأمان.');
+      await _tplGet(client, h, s.cookie, s.token,
+          _tplSecuritySaveUrl(s.token, secPara, wifiPassword));
+      await Future<void>.delayed(const Duration(seconds: 4));
+      s = await _tplinkLogin(client, h, user, password) ?? s;
+    }
+    // 2) اسم الشبكة (SSID) — صفحة اللاسلكي.
+    final wlan = await _tplGet(client, h, s.cookie, s.token, 'WlanNetworkRpm.htm');
+    final wlanPara = _tplArray(wlan, 'wlanPara');
+    if (wlanPara == null) return (ok: false, error: 'تعذّر قراءة الإعدادات اللاسلكية.');
+    await _tplGet(client, h, s.cookie, s.token,
+        _tplWlanSaveUrl(s.token, wlanPara, ssid));
+    await Future<void>.delayed(const Duration(seconds: 3));
+    return (ok: true, error: null);
+  } catch (e) {
+    return (ok: false, error: 'تعذّر تطبيق الإعدادات: ${_short(e)}');
+  } finally {
+    client.close(force: true);
+  }
+}
+
+// ======================= TP-Link Archer — بروتوكول SLP (منفذ 8443) =======================
+// أجهزة Archer الحديثة (مثل Archer C20 v6): واجهة SPA على :8443، دخول بكلمة مرور فقط
+// (اسم المستخدم دائماً admin). التشفير = شيفرة XOR مزدوجة لكلمة المرور + RSA + قناة AES.
+// الوصفة مؤكّدة byte-exact من HAR + اختبار حيّ على جهاز حقيقي (2026-12-11). كل الطلبات
+// POST /?code=N&asyn=M[&id=..]: HTTP_READ=2, HTTP_WRITE=1, HTTP_AUTH=7, HTTP_OP_GDPRCFG=16.
+// قيد: الجهاز يسمح بجلسة أدمن واحدة؛ إن كان أحد داخلاً تُرفض القراءة (403).
+
+const String _slpDict =
+    'yLwVl0zKqws7LgKPRQ84Mdt708T1qQ3Ha7xv3H7NyU84p21BriUWBU43odz3iP4rBL3cD02KZciXTysVXiV8ngg6vL48rPJyAUw0HurW20xqxv9aYb4M9wK1Ae0wlro510qXeU07kV57fQMc8L6aLgMLwygtc0F10a0Dg70TOoouyFhdysuRMO51yY5ZlOZZLEal1h0t9YQW0Ko7oBwmCAHoic4HYbUyVeU3sfQ1xtXcPcf1aT303wAQhv66qzW';
+
+final Random _slpRng = Random.secure();
+
+/// شيفرة TP-Link XOR (securityEncode): تدمج [t] و[r] حرفاً بحرف عبر قاموس [dict].
+/// للطرف الفارغ يُستخدم 187. كلمة المرور تمرّ بها مرّتين (تشفير مزدوج).
+String _slpEncrypt(String t, [String? r, String? dict]) {
+  r ??= 'RDpbLfCPsJZ7fiv';
+  final n = dict ?? _slpDict;
+  final p = n.length;
+  final h = t.length, a = r.length;
+  final c = a < h ? h : a;
+  final sb = StringBuffer();
+  for (var y = 0; y < c; y++) {
+    var i = 187, s = 187;
+    if (h <= y) {
+      s = r.codeUnitAt(y);
+    } else if (a <= y) {
+      i = t.codeUnitAt(y);
+    } else {
+      i = t.codeUnitAt(y);
+      s = r.codeUnitAt(y);
+    }
+    sb.write(n[((i ^ s) % p + p) % p]);
+  }
+  return sb.toString();
+}
+
+/// RSA PKCS#1 v1.5 (نوع 2) لكتلة قصيرة؛ مفتاح hex. يُرجّع hex زوجي الطول.
+String _slpRsaBlock(String str, BigInt n, BigInt e) {
+  final k = (n.bitLength + 7) >> 3;
+  final msg = utf8.encode(str);
+  final ba = Uint8List(k);
+  var p = k;
+  for (var i = msg.length - 1; i >= 0; i--) {
+    ba[--p] = msg[i];
+  }
+  ba[--p] = 0;
+  while (p > 2) {
+    ba[--p] = _slpRng.nextInt(255) + 1; // بايت حشو غير صفري
+  }
+  ba[--p] = 2;
+  ba[--p] = 0;
+  var m = BigInt.zero;
+  for (final b in ba) {
+    m = (m << 8) + BigInt.from(b);
+  }
+  var h = m.modPow(e, n).toRadixString(16);
+  if (h.length.isOdd) h = '0$h';
+  return h;
+}
+
+/// RSA لسلسلة أطول: تقسيم لقطع 53 بايت وربط النواتج hex.
+String _slpRsaStr(String str, BigInt n, BigInt e) {
+  final sb = StringBuffer();
+  var pos = 0;
+  while (pos < str.length) {
+    final end = (pos + 53 <= str.length) ? pos + 53 : str.length;
+    sb.write(_slpRsaBlock(str.substring(pos, end), n, e));
+    pos += 53;
+  }
+  return sb.toString();
+}
+
+String _slp16() {
+  final sb = StringBuffer();
+  while (sb.length < 16) {
+    sb.write(_slpRng.nextInt(10));
+  }
+  return sb.toString().substring(0, 16);
+}
+
+String _slpAesEnc(String key, String iv, String plain) {
+  final enc = aeslib.Encrypter(
+      aeslib.AES(aeslib.Key.fromUtf8(key), mode: aeslib.AESMode.cbc));
+  return enc.encrypt(plain, iv: aeslib.IV.fromUtf8(iv)).base64;
+}
+
+String _slpAesDec(String key, String iv, String b64) {
+  final enc = aeslib.Encrypter(
+      aeslib.AES(aeslib.Key.fromUtf8(key), mode: aeslib.AESMode.cbc));
+  return enc.decrypt(aeslib.Encrypted.fromBase64(b64.trim()),
+      iv: aeslib.IV.fromUtf8(iv));
+}
+
+class _ArcherSession {
+  final BigInt n, e;
+  final int seq;
+  final String key, iv, id;
+  _ArcherSession(this.n, this.e, this.seq, this.key, this.iv, this.id);
+}
+
+Future<({int status, String body})> _slpPost(
+    HttpClient c, String host, String path, String body) async {
+  final bytes = utf8.encode(body);
+  final req = await c.postUrl(Uri.parse('https://$host:8443$path'));
+  req.followRedirects = false;
+  req.headers.set('Content-Type', 'text/plain;charset=UTF-8');
+  req.headers.set('Accept', 'text/plain, */*; q=0.01');
+  req.headers.set('Origin', 'https://$host:8443');
+  req.headers.set('Referer', 'https://$host:8443/');
+  req.headers.set('X-Requested-With', 'XMLHttpRequest');
+  // مهم: تعيين الطول صراحةً (حتى للجسم الفارغ) لإرسال Content-Length بدل
+  // ترميز chunked — وإلا يعطي الخادم 408 ولا يُصدر مفتاح RSA عند getRsa.
+  req.contentLength = bytes.length;
+  if (bytes.isNotEmpty) req.add(bytes);
+  final resp = await req.close().timeout(_timeout);
+  final text = await resp.transform(utf8.decoder).join();
+  return (status: resp.statusCode, body: text);
+}
+
+/// مصافحة الدخول الكاملة لـ Archer SLP. يُرجّع جلسة (مع مفاتيح AES) أو رمي خطأ موصوف.
+Future<_ArcherSession> _archerLogin(
+    HttpClient c, String host, String password) async {
+  // 1) loginCheck → T (المفتاح) + DICT (القاموس)
+  var r = await _slpPost(c, host, '/?code=2&asyn=1', '');
+  final lines = r.body.split('\r\n');
+  if (lines.length < 5 || lines[3].isEmpty || lines[4].isEmpty) {
+    throw const _ArcherError('تعذّر بدء الدخول (استجابة غير متوقّعة).');
+  }
+  final t = lines[3], dict = lines[4];
+  // 2) get → مفتاح RSA + seq
+  r = await _slpPost(c, host, '/?code=16&asyn=0', 'get');
+  final g = r.body.split('\r\n');
+  if (g.length < 4 || g[1].isEmpty || g[2].isEmpty) {
+    throw const _ArcherError(
+        'الجهاز مشغول (جلسة أدمن أخرى نشطة). أغلق متصفح الراوتر وأعد المحاولة.');
+  }
+  final e = BigInt.parse(g[1], radix: 16);
+  final n = BigInt.parse(g[2], radix: 16);
+  final seq = int.tryParse(g[3].trim()) ?? 0;
+  // 3) login — كلمة المرور: تشفير مزدوج ثم دمج مع T عبر DICT
+  final loginId = _slpEncrypt(t, _slpEncrypt(password), dict);
+  final id = Uri.encodeComponent(loginId);
+  r = await _slpPost(c, host, '/?code=7&asyn=0&id=$id', '');
+  if (!r.body.startsWith('00000')) {
+    throw const _ArcherError('كلمة المرور غير صحيحة أو الجهاز مقفل مؤقتاً.');
+  }
+  // 4) set — مفتاح AES مشفّر بـ RSA
+  final key = _slp16(), iv = _slp16();
+  await _slpPost(
+      c, host, '/?code=16&asyn=0&id=$id', 'set ${_slpRsaStr('k=$key&i=$iv', n, e)}');
+  // 5) enable — تفعيل التشفير
+  await _slpPost(c, host, '/?code=16&asyn=0', 'enable');
+  return _ArcherSession(n, e, seq, key, iv, id);
+}
+
+class _ArcherError implements Exception {
+  final String message;
+  const _ArcherError(this.message);
+  @override
+  String toString() => message;
+}
+
+/// قراءة كتلة بيانات (code=2) عبر قناة AES. يُرجّع النص المفكوك أو null.
+Future<String?> _archerRead(
+    HttpClient c, String host, _ArcherSession s, String instr) async {
+  final data = _slpAesEnc(s.key, s.iv, instr);
+  final sign =
+      _slpRsaStr('k=${s.key}&i=${s.iv}&s=${s.seq + data.length}', s.n, s.e);
+  final r = await _slpPost(c, host, '/?code=2&asyn=1&id=${s.id}',
+      'sign=$sign\r\ndata=$data');
+  if (r.status != 200) return null;
+  try {
+    return _slpAesDec(s.key, s.iv, r.body);
+  } catch (_) {
+    return null;
+  }
+}
+
+/// كتابة كتلة بيانات (code=1) عبر قناة AES.
+Future<bool> _archerWrite(
+    HttpClient c, String host, _ArcherSession s, String payload) async {
+  final data = _slpAesEnc(s.key, s.iv, payload);
+  final sign =
+      _slpRsaStr('k=${s.key}&i=${s.iv}&s=${s.seq + data.length}', s.n, s.e);
+  final r = await _slpPost(c, host, '/?code=1&asyn=0&id=${s.id}',
+      'sign=$sign\r\ndata=$data');
+  if (r.status != 200) return false;
+  final dec = (() {
+    try {
+      return _slpAesDec(s.key, s.iv, r.body);
+    } catch (_) {
+      return r.body;
+    }
+  })();
+  return dec.startsWith('00000');
+}
+
+/// يحوّل نص كتلة (`id ..\r\n<field> <value>..`) إلى خريطة الحقل→القيمة (أول ظهور).
+/// القيم مُرمّزة URL (مثل %20) → تُفكّ.
+Map<String, String> _archerFields(String block) {
+  final out = <String, String>{};
+  for (final line in block.split('\r\n')) {
+    if (line.isEmpty || line.startsWith('0000') || line.startsWith('id ')) {
+      continue;
+    }
+    final sp = line.indexOf(' ');
+    if (sp <= 0) continue;
+    final key = line.substring(0, sp);
+    if (out.containsKey(key)) continue;
+    out[key] = _slpDecode(line.substring(sp + 1));
+  }
+  return out;
+}
+
+/// فكّ ترميز قيمة من TP-Link (encodeURIComponent). آمن ضدّ القيم غير المُرمّزة.
+String _slpDecode(String v) {
+  try {
+    return Uri.decodeComponent(v);
+  } catch (_) {
+    return v;
+  }
+}
+
+/// يستخرج أسماء الأجهزة المتصلة من كتلة DHCP (9): أسطر `hostName <idx> <name>`.
+/// الكتلة تمثّل قائمة عملاء DHCP النشطة في الراوتر، لذا نعتبرها متصلة الآن.
+List<ConnectedClient> _archerHosts(String block) {
+  final out = <ConnectedClient>[];
+  for (final line in block.split('\r\n')) {
+    if (!line.startsWith('hostName ')) continue;
+    final rest = line.substring('hostName '.length);
+    final sp = rest.indexOf(' ');
+    if (sp < 0) continue;
+    final name = _slpDecode(rest.substring(sp + 1).trim());
+    if (name.isEmpty) continue;
+    out.add(ConnectedClient(name: name, online: true));
+  }
+  return out;
+}
+
+/// يكشف إن كان الراوتر من نوع Archer الحديث (يحوّل إلى :8443) عبر طلب تحويل سريع.
+Future<bool> _tplIsArcher(String host) async {
+  final c = HttpClient()
+    ..connectionTimeout = const Duration(seconds: 5)
+    ..badCertificateCallback = (_, _, _) => true;
+  try {
+    final req = await c.getUrl(Uri.parse('http://$host/'));
+    req.followRedirects = false;
+    final resp = await req.close().timeout(const Duration(seconds: 5));
+    final loc = resp.headers.value('location') ?? '';
+    await resp.drain<void>();
+    return loc.contains(':8443');
+  } catch (_) {
+    return false;
+  } finally {
+    c.close(force: true);
+  }
+}
+
+/// يقرأ اسم الواي‑فاي (2.4G) وعدد/أسماء المتصلين من راوتر TP-Link Archer (SLP).
+Future<DeviceLiveResult> fetchTplinkArcherLive({
+  required String host,
+  required String password,
+}) async {
+  final h = _host(host);
+  final client = HttpClient()
+    ..connectionTimeout = _timeout
+    ..badCertificateCallback = (_, _, _) => true;
+  try {
+    final s = await _archerLogin(client, h, password);
+    String? ssid;
+    final b24 = await _archerRead(client, h, s, '33|1,1,0');
+    if (b24 != null) {
+      final f = _archerFields(b24);
+      final v = f['cSsid'];
+      if (v != null && v.isNotEmpty) ssid = v;
+    }
+    var clients = const <ConnectedClient>[];
+    final hosts = await _archerRead(client, h, s, '9|1,0,0');
+    if (hosts != null) clients = _archerHosts(hosts);
+
+    final m = NetworkDeviceMetrics(
+      essid: (ssid != null && ssid.isNotEmpty) ? ssid : null,
+      clients: clients.isEmpty ? null : clients,
+      fetchedAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    if (m.hasAnyValue) return DeviceLiveResult(online: true, metrics: m);
+    return const DeviceLiveResult(online: true, error: 'تعذّر قراءة تفاصيل الراوتر.');
+  } on _ArcherError catch (e) {
+    return DeviceLiveResult(online: true, error: e.message);
+  } catch (e) {
+    return DeviceLiveResult(online: true, error: 'تعذّر قراءة الراوتر: ${_short(e)}');
+  } finally {
+    client.close(force: true);
+  }
+}
+
+/// يغيّر اسم الواي‑فاي (SSID) و/أو كلمة المرور لراوتر TP-Link Archer (SLP) — النطاقان.
+/// read-modify-write: نقرأ الكتلة 33 لكل نطاق ونعيد كتابتها بتغيير cSsid/cPskSecret فقط
+/// (نحافظ على إعدادات الأمان). التغيير يقطع المتصلين لحظات.
+Future<({bool ok, String? error})> setTplinkArcherWifi({
+  required String host,
+  required String password,
+  required String ssid,
+  String? wifiPassword,
+}) async {
+  final h = _host(host);
+  final client = HttpClient()
+    ..connectionTimeout = _timeout
+    ..badCertificateCallback = (_, _, _) => true;
+  try {
+    final s = await _archerLogin(client, h, password);
+    // الحقول التي يرسلها التطبيق الأصلي عند الحفظ (نحافظ على الأمان كما هو).
+    const keep = [
+      'bEnable',
+      'bBcastSsid',
+      'bSecurityEnable',
+      'uAuthType',
+      'uWEPSecOpt',
+      'uRadiusSecOpt',
+      'uPSKSecOpt',
+      'uRadiusEncryptType',
+      'uPSKEncryptType',
+      'uRadiusIp',
+      'uRadiusPort',
+      'cRadiusSecret',
+      'uKeyType',
+      'uDefaultKey',
+    ];
+    for (final band in ['1', '2']) {
+      final block = await _archerRead(client, h, s, '33|$band,1,0');
+      if (block == null) {
+        return (ok: false, error: 'تعذّر قراءة إعدادات النطاق $band.');
+      }
+      final f = _archerFields(block);
+      String enc(String v) => Uri.encodeComponent(v);
+      final sb = StringBuffer();
+      sb.write('id 33|$band,1,0\r\n');
+      for (final k in keep) {
+        if (f.containsKey(k)) sb.write('$k ${enc(f[k]!)}\r\n');
+      }
+      sb.write('cSsid ${enc(ssid)}\r\n');
+      final pw = (wifiPassword != null && wifiPassword.isNotEmpty)
+          ? wifiPassword
+          : f['cPskSecret'];
+      if (pw != null && pw.isNotEmpty) sb.write('cPskSecret ${enc(pw)}\r\n');
+      sb.write('id 32|$band,0,0\r\nbEnabled 1\r\n');
+      final ok = await _archerWrite(client, h, s, sb.toString());
+      if (!ok) return (ok: false, error: 'تعذّر حفظ إعدادات النطاق $band.');
+      await Future<void>.delayed(const Duration(seconds: 2));
+    }
+    return (ok: true, error: null);
+  } on _ArcherError catch (e) {
+    return (ok: false, error: e.message);
+  } catch (e) {
+    return (ok: false, error: 'تعذّر تطبيق الإعدادات: ${_short(e)}');
+  } finally {
+    client.close(force: true);
+  }
 }
 
 /// فحص اتصال بسيط (TCP) على منافذ الإدارة الشائعة، للأجهزة بلا تفاصيل.

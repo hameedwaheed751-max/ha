@@ -125,6 +125,57 @@ void main() {
     expect(none.fetchedAt, greaterThan(0));
   });
 
+  test('parseHuaweiSsid reads SSID from stWlan (4th arg) and skips template', () {
+    // قالب فارغ أولاً ثم الصف الحقيقي — يجب تخطّي الفارغ وإرجاع «B».
+    const html =
+        r'''var cur = new stWlan('','','','',1,32,1,'','','','','','','','');'''
+        r'''var Wlans = new Array(new stWlan("InternetGatewayDevice\x2eLANDevice\x2e1\x2eWLANConfiguration\x2e1","ath0","1","B","1","32","1","WPAand11i","None","None"),null);''';
+    expect(parseHuaweiSsid(html), 'B');
+    expect(parseHuaweiSsid('<html>no wlan</html>'), isNull);
+  });
+
+  test('parseHuaweiClients reads connected devices (USERDevice)', () {
+    // تعريف الدالة (بلا new) يجب تجاهله؛ صفّان: Offline و Online.
+    const html =
+        r'''function USERDevice(Domain,IpAddr,MacAddr,Port,IpType,DevType,DevStatus,PortType,Time,HostName,IPv4Enabled,IPv6Enabled,DeviceType){}'''
+        r'''var UserDevinfo = new Array('''
+        r'''new USERDevice("d.1","192\x2e168\x2e100\x2e2","30\x3aa2\x3ac2\x3adf\x3ad3\x3a5e","SSID0","DHCP","T","Offline","WIFI","5\x3a56","HONOR\x5f9X\x2d84","1","1","0"),'''
+        r'''new USERDevice("d.2","192\x2e168\x2e100\x2e9","a4\x3a4e\x3a31\x3a4e\x3a95\x3a2c","LAN","DHCP","T","Online","LAN","1","","1","1","0"),null);''';
+    final list = parseHuaweiClients(html);
+    expect(list.length, 2);
+    expect(list[0].name, 'HONOR_9X-84');
+    expect(list[0].ip, '192.168.100.2');
+    expect(list[0].mac, '30:a2:c2:df:d3:5e');
+    expect(list[0].online, isFalse);
+    expect(list[0].wifi, isTrue);
+    // الصف الثاني بلا HostName → يرجع للـ IP كاسم، سلكي ومتصل.
+    expect(list[1].name, '192.168.100.9');
+    expect(list[1].online, isTrue);
+    expect(list[1].wifi, isFalse);
+    expect(parseHuaweiClients('<html>none</html>'), isEmpty);
+  });
+
+  test('huaweiBaseUrls tries TLS-on-80 first for a bare host', () {
+    // راوتر هواوي فايبر يخدم TLS على المنفذ 80، فيجب تجربته أولاً.
+    expect(huaweiBaseUrls('100.74.16.39'), [
+      'https://100.74.16.39:80',
+      'http://100.74.16.39',
+      'https://100.74.16.39',
+    ]);
+    // يزيل المخطّط والمسار من الإدخال.
+    expect(huaweiBaseUrls('https://100.74.16.39/'), [
+      'https://100.74.16.39:80',
+      'http://100.74.16.39',
+      'https://100.74.16.39',
+    ]);
+    // منفذ صريح يُحترم بالمخطَّطين فقط.
+    expect(huaweiBaseUrls('192.168.1.1:8080'), [
+      'https://192.168.1.1:8080',
+      'http://192.168.1.1:8080',
+    ]);
+    expect(huaweiBaseUrls('  '), isEmpty);
+  });
+
   test('DeviceLiveResult carries online and error', () {
     const r = DeviceLiveResult(online: true, latencyMs: 12);
     expect(r.online, isTrue);

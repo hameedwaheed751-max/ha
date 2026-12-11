@@ -53,6 +53,44 @@ Future<DeviceLiveResult> fetchHuaweiLive({
   );
 }
 
+Future<({bool ok, String? error})> setHuaweiWifi({
+  required String host,
+  required String username,
+  required String password,
+  required String ssid,
+  String? wifiPassword,
+}) async {
+  return (
+    ok: false,
+    error: 'تعديل إعدادات الجهاز يعمل على تطبيق الأندرويد وأنت على شبكة الشركة أو VPN.'
+  );
+}
+
+Future<DeviceLiveResult> fetchTplinkLive({
+  required String host,
+  required String username,
+  required String password,
+}) async {
+  return const DeviceLiveResult(
+    online: false,
+    error:
+        'القراءة المباشرة تعمل على تطبيق الأندرويد وأنت متصل بشبكة الشركة أو VPN.',
+  );
+}
+
+Future<({bool ok, String? error})> setTplinkWifi({
+  required String host,
+  required String username,
+  required String password,
+  required String ssid,
+  String? wifiPassword,
+}) async {
+  return (
+    ok: false,
+    error: 'تعديل إعدادات الجهاز يعمل على تطبيق الأندرويد وأنت على شبكة الشركة أو VPN.'
+  );
+}
+
 Future<DeviceLiveResult> checkDeviceOnline({
   required String host,
   int? port,

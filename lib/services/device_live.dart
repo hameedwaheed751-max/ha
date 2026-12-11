@@ -162,3 +162,64 @@ NetworkDeviceMetrics parseHuaweiOptic(String html) {
     fetchedAt: ts,
   );
 }
+
+/// يقرأ الوسائط النصية المُرمّزة \xNN من استدعاء `new X("a","b",…)`.
+List<String> _hwArgs(String inner) => RegExp('"([^"]*)"|\'([^\']*)\'')
+    .allMatches(inner)
+    .map((m) => _decodeHwEscapes(m.group(1) ?? m.group(2) ?? '').trim())
+    .toList();
+
+/// يستخرج اسم البث (SSID) من صفحة Huawei WlanBasic.asp.
+/// البيانات في `new stWlan(domain, name, enable, ssid, …)` فالـ SSID هو الوسيط
+/// الرابع (الفهرس 3). يرجع أول SSID غير فارغ، أو null.
+String? parseHuaweiSsid(String html) {
+  for (final call in RegExp(r'new\s+stWlan\s*\(([^)]*)\)').allMatches(html)) {
+    final args = _hwArgs(call.group(1)!);
+    if (args.length > 3 && args[3].isNotEmpty) return args[3];
+  }
+  return null;
+}
+
+/// يستخرج الأجهزة المتصلة من صفحة Huawei GetLanUserDevInfo.asp.
+/// البيانات في `new USERDevice(Domain, IpAddr, MacAddr, Port, IpType, DevType,
+/// DevStatus, PortType, Time, HostName, …)`. يتجاهل تعريف الدالة (بلا `new`).
+List<ConnectedClient> parseHuaweiClients(String html) {
+  final out = <ConnectedClient>[];
+  for (final call in RegExp(r'new\s+USERDevice\s*\(([^)]*)\)').allMatches(html)) {
+    final a = _hwArgs(call.group(1)!);
+    if (a.length < 10) continue;
+    final ip = a[1] == '--' ? '' : a[1];
+    final mac = a[2];
+    final status = a[6];
+    final portType = a[7];
+    var name = a[9];
+    if (name.isEmpty || name == '--') {
+      name = ip.isNotEmpty ? ip : (mac.isNotEmpty ? mac : 'جهاز');
+    }
+    out.add(ConnectedClient(
+      name: name,
+      ip: ip,
+      mac: mac,
+      online: status.toLowerCase() == 'online',
+      wifi: portType.toUpperCase().contains('WIFI'),
+    ));
+  }
+  return out;
+}
+
+/// ترتيب روابط المحاولة لراوتر هواوي فايبر (ONT). كثير من هذه الراوترات يخدم
+/// TLS على المنفذ 80 (يظهر في المتصفّح كـ `https://host:80`)، لذا نجرّب
+/// `https://host:80` أولاً، ثم HTTP العادي على 80، ثم HTTPS على 443.
+/// إذا حدّد المستخدم منفذاً صريحاً نحترمه بالمخطَّطين فقط (https ثم http).
+List<String> huaweiBaseUrls(String host) {
+  final h = host
+      .trim()
+      .replaceFirst(RegExp(r'^https?://', caseSensitive: false), '')
+      .split('/')
+      .first;
+  if (h.isEmpty) return const [];
+  if (h.contains(':')) {
+    return ['https://$h', 'http://$h'];
+  }
+  return ['https://$h:80', 'http://$h', 'https://$h'];
+}

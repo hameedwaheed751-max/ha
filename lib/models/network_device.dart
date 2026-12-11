@@ -55,7 +55,8 @@ enum NetworkDeviceVendor {
       this == NetworkDeviceVendor.ubiquiti ||
       this == NetworkDeviceVendor.mikrotik ||
       this == NetworkDeviceVendor.mimosa ||
-      this == NetworkDeviceVendor.huawei;
+      this == NetworkDeviceVendor.huawei ||
+      this == NetworkDeviceVendor.tplink;
 
   static NetworkDeviceVendor fromKey(Object? value) {
     final key = '${value ?? ''}'.trim();
@@ -236,6 +237,29 @@ class NetworkDeviceStatus {
   }
 }
 
+/// جهاز متصل بالراوتر (قائمة الأجهزة المتصلة على راوترات مثل Huawei).
+@immutable
+class ConnectedClient {
+  const ConnectedClient({
+    required this.name,
+    this.ip = '',
+    this.mac = '',
+    this.online = false,
+    this.wifi = false,
+  });
+
+  /// اسم المضيف المعروض (HostName)، أو «—» إن لم يُعرف.
+  final String name;
+  final String ip;
+  final String mac;
+
+  /// متصل الآن (DevStatus == Online).
+  final bool online;
+
+  /// متصل عبر واي‑فاي (مقابل سلكي).
+  final bool wifi;
+}
+
 /// تفاصيل لاسلكية حيّة يقرأها السيرفر من الجهاز (حالياً Ubiquiti/airMAX).
 /// كل الحقول اختيارية لأن الماركات/الإصدارات تختلف.
 @immutable
@@ -253,6 +277,7 @@ class NetworkDeviceMetrics {
     this.txPowerDbm,
     this.temperatureC,
     this.losAlarm,
+    this.clients,
     this.fetchedAt = 0,
     this.error,
   });
@@ -278,6 +303,9 @@ class NetworkDeviceMetrics {
   /// إنذار فقدان الإشارة الضوئية (Loss Of Signal): true إذا الخط مقطوع ضوئياً.
   final bool? losAlarm;
 
+  /// الأجهزة المتصلة بالراوتر (تُقرأ حيّاً، لا تُخزَّن في Firebase)، أو null.
+  final List<ConnectedClient>? clients;
+
   final int fetchedAt;
 
   /// رسالة خطأ من آخر محاولة قراءة (دخول فاشل مثلاً)، أو null عند النجاح.
@@ -294,7 +322,31 @@ class NetworkDeviceMetrics {
       txPowerDbm != null ||
       temperatureC != null ||
       losAlarm != null ||
+      (clients != null && clients!.isNotEmpty) ||
       (essid != null && essid!.isNotEmpty);
+
+  /// نسخة معدّلة؛ يُستعمل لدمج SSID والأجهزة المتصلة مع القياسات الضوئية.
+  NetworkDeviceMetrics copyWith({
+    String? essid,
+    List<ConnectedClient>? clients,
+  }) =>
+      NetworkDeviceMetrics(
+        ccqPercent: ccqPercent,
+        signalDbm: signalDbm,
+        noiseDbm: noiseDbm,
+        rssi: rssi,
+        txRateMbps: txRateMbps,
+        rxRateMbps: rxRateMbps,
+        essid: essid ?? this.essid,
+        distanceKm: distanceKm,
+        rxPowerDbm: rxPowerDbm,
+        txPowerDbm: txPowerDbm,
+        temperatureC: temperatureC,
+        losAlarm: losAlarm,
+        clients: clients ?? this.clients,
+        fetchedAt: fetchedAt,
+        error: error,
+      );
 
   static NetworkDeviceMetrics? fromSnapshot(Object? value) {
     if (value is! Map) return null;
