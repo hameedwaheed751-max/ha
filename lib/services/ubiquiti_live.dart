@@ -41,6 +41,20 @@ Future<DeviceLiveResult> fetchMimosaLive({
   );
 }
 
+Future<({bool ok, String? error})> setMikrotikWireless({
+  required String host,
+  required String username,
+  required String password,
+  String interfaceId = '',
+  String interfaceName = '',
+  required Map<String, String> changes,
+}) async {
+  return (
+    ok: false,
+    error: 'تعديل إعدادات الجهاز يعمل على تطبيق الأندرويد وأنت على شبكة الشركة أو VPN.'
+  );
+}
+
 Future<DeviceLiveResult> fetchHuaweiLive({
   required String host,
   required String username,

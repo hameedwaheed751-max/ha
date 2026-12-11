@@ -73,6 +73,219 @@ NetworkDeviceMetrics parseMikrotikRegistration(Object? json) {
   );
 }
 
+int? _int(Object? v) {
+  final d = _d(v);
+  return d?.round();
+}
+
+/// يبني [RouterSystemInfo] من ردود REST لمايكروتك:
+/// [resource] = /rest/system/resource، [health] = /rest/system/health (قائمة
+/// name/value)، [interfaces] = /rest/interface، و[rates] خريطة اسم‑المنفذ →
+/// ردّ monitor-traffic للسرعة الحيّة.
+RouterSystemInfo parseMikrotikSystem({
+  required Object? resource,
+  Object? health,
+  Object? interfaces,
+  Map<String, Object?> rates = const {},
+  Object? wirelessConfig,
+  Map<String, Object?> wirelessMonitors = const {},
+}) {
+  final res = resource is Map ? resource : const {};
+  return RouterSystemInfo(
+    boardName: _str(res['board-name']),
+    version: _str(res['version']),
+    cpuLoadPct: _d(res['cpu-load']),
+    uptime: _str(res['uptime']),
+    memFree: _int(res['free-memory']),
+    memTotal: _int(res['total-memory']),
+    voltage: _healthValue(health, 'voltage'),
+    interfaces: parseMikrotikInterfaces(interfaces, rates: rates),
+    wireless: parseMikrotikWireless(wirelessConfig, monitors: wirelessMonitors),
+  );
+}
+
+/// حرارة النظام من /rest/system/health (قائمة {name,value}) — بالدرجة المئوية.
+double? mikrotikTemperature(Object? health) => _healthValue(health, 'temperature');
+
+double? _healthValue(Object? health, String name) {
+  // v7: قائمة {name,value}. v6 (عبر API): خريطة واحدة {voltage,temperature}.
+  if (health is List) {
+    for (final e in health) {
+      if (e is Map && '${e['name']}'.trim() == name) return _d(e['value']);
+    }
+    return null;
+  }
+  if (health is Map) return _d(health[name]);
+  return null;
+}
+
+String? _str(Object? v) {
+  final s = '${v ?? ''}'.trim();
+  return s.isEmpty ? null : s;
+}
+
+bool _truthy(Object? v) => v == true || '${v ?? ''}'.trim().toLowerCase() == 'true';
+
+/// يحوّل /rest/interface إلى قائمة [RouterInterface]. [rates] (اختياري) خريطة
+/// اسم‑المنفذ → ردّ monitor-traffic لإضافة السرعة الحيّة.
+List<RouterInterface> parseMikrotikInterfaces(
+  Object? json, {
+  Map<String, Object?> rates = const {},
+}) {
+  final list = json is List ? json : const [];
+  final out = <RouterInterface>[];
+  for (final e in list) {
+    if (e is! Map) continue;
+    final name = _str(e['name']) ?? '';
+    if (name.isEmpty) continue;
+    final rate = rates[name];
+    final rateMap = rate is List && rate.isNotEmpty && rate.first is Map
+        ? rate.first as Map
+        : (rate is Map ? rate : const {});
+    out.add(RouterInterface(
+      name: name,
+      type: _str(e['type']) ?? '',
+      running: _truthy(e['running']),
+      disabled: _truthy(e['disabled']),
+      rxBps: _d(rateMap['rx-bits-per-second']),
+      txBps: _d(rateMap['tx-bits-per-second']),
+    ));
+  }
+  return out;
+}
+
+/// يحوّل /rest/ip/arp إلى قائمة أجهزة متصلة (IP/MAC). المكتملة الوصول = متصلة.
+List<ConnectedClient> parseMikrotikArp(Object? json) {
+  final list = json is List ? json : const [];
+  final out = <ConnectedClient>[];
+  for (final e in list) {
+    if (e is! Map) continue;
+    final ip = _str(e['address']) ?? '';
+    final mac = _str(e['mac-address']) ?? '';
+    if (ip.isEmpty && mac.isEmpty) continue;
+    final reachable = _truthy(e['complete']) &&
+        !_truthy(e['invalid']) &&
+        !_truthy(e['disabled']);
+    out.add(ConnectedClient(
+      name: ip.isEmpty ? mac : ip,
+      ip: ip,
+      mac: mac,
+      online: reachable,
+    ));
+  }
+  return out;
+}
+
+/// يحوّل جدول التسجيل اللاسلكي (MikroTik) إلى أجهزة متصلة: لأجهزة البث/السكتر،
+/// العملاء المستلِمون هنا لا في ARP. الاسم = radio-name (ودّي) وإلا MAC.
+/// يعمل مع API (/interface/wireless/registration-table) وREST (wireless/wifi).
+List<ConnectedClient> parseMikrotikRegistrationClients(Object? json) {
+  final list = json is List ? json : const [];
+  final out = <ConnectedClient>[];
+  for (final e in list) {
+    if (e is! Map) continue;
+    final mac = _str(e['mac-address']) ?? '';
+    final radio = _str(e['radio-name'] ?? e['comment']) ?? '';
+    final lastIp = _str(e['last-ip']) ?? '';
+    if (mac.isEmpty && radio.isEmpty && lastIp.isEmpty) continue;
+    out.add(ConnectedClient(
+      name: radio.isNotEmpty ? radio : (lastIp.isNotEmpty ? lastIp : mac),
+      ip: lastIp,
+      mac: mac,
+      wifi: true,
+      online: true,
+      signalDbm: _d(e['signal-strength']),
+      ccq: _d(e['tx-ccq'] ?? e['rx-ccq']),
+      txRate: _str(e['tx-rate']),
+      rxRate: _str(e['rx-rate']),
+      uptime: _str(e['uptime']),
+    ));
+  }
+  return out;
+}
+
+/// يفصل نص قائمة ريتات («18Mbps,36Mbps») إلى عناصر.
+List<String> _rateList(Object? v) {
+  final s = _str(v);
+  if (s == null) return const [];
+  return s.split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
+}
+
+/// يبني بطاقات اللاسلكي من /interface/wireless (config) + خرائط monitor حسب الاسم.
+/// [monitors] = اسم‑المنفذ → ردّ /interface/wireless/monitor once.
+List<RouterWireless> parseMikrotikWireless(
+  Object? config, {
+  Map<String, Object?> monitors = const {},
+}) {
+  final list = config is List ? config : const [];
+  final out = <RouterWireless>[];
+  for (final e in list) {
+    if (e is! Map) continue;
+    final name = _str(e['name']) ?? _str(e['default-name']) ?? '';
+    if (name.isEmpty) continue;
+    final mon = monitors[name];
+    final m = mon is List && mon.isNotEmpty && mon.first is Map
+        ? mon.first as Map
+        : (mon is Map ? mon : const {});
+    out.add(RouterWireless(
+      interfaceName: name,
+      id: _str(e['.id']) ?? '',
+      ssid: _str(e['ssid']),
+      radioName: _str(e['radio-name']),
+      mode: _str(e['mode']),
+      band: _str(e['band']),
+      channelWidth: _str(e['channel-width']),
+      frequency: _str(e['frequency']),
+      rateSet: _str(e['rate-set']),
+      supportedRates: _rateList(e['supported-rates-a/g'] ?? e['supported-rates']),
+      basicRates: _rateList(e['basic-rates-a/g'] ?? e['basic-rates']),
+      noiseFloorDbm: _d(m['noise-floor']),
+      overallCcq: _d(m['overall-tx-ccq']),
+      txPower: _str(e['tx-power']) ?? _str(e['tx-power-mode']),
+      registeredClients: _int(m['registered-clients']),
+      status: _str(m['status']),
+    ));
+  }
+  return out;
+}
+
+/// يدمج قائمتي أجهزة متصلة بإزالة التكرار حسب MAC. [primary] أولوية الاسم،
+/// و[secondary] يكمّل الحقول الناقصة (مثل IP من ARP لعميل لاسلكي).
+List<ConnectedClient> mergeClientsByMac(
+  List<ConnectedClient> primary,
+  List<ConnectedClient> secondary,
+) {
+  final byMac = <String, ConnectedClient>{};
+  final noMac = <ConnectedClient>[];
+  void add(ConnectedClient c) {
+    final key = c.mac.trim().toUpperCase();
+    if (key.isEmpty) {
+      noMac.add(c);
+      return;
+    }
+    final ex = byMac[key];
+    if (ex == null) {
+      byMac[key] = c;
+      return;
+    }
+    byMac[key] = ConnectedClient(
+      name: ex.name.isNotEmpty ? ex.name : c.name,
+      ip: ex.ip.isNotEmpty ? ex.ip : c.ip,
+      mac: ex.mac,
+      wifi: ex.wifi || c.wifi,
+      online: ex.online || c.online,
+    );
+  }
+
+  for (final c in primary) {
+    add(c);
+  }
+  for (final c in secondary) {
+    add(c);
+  }
+  return [...byMac.values, ...noMac];
+}
+
 /// يفكّك نص querystring (key=value&key=value) إلى خريطة. يُستعمَل لحقل get_phy
 /// في لوحة Mimosa.
 Map<String, String> _parseQuery(Object? v) {

@@ -353,8 +353,353 @@ Future<DeviceLiveResult> fetchUbiquitiLive({
   );
 }
 
-/// يقرأ تفاصيل MikroTik عبر REST (RouterOS v7، HTTPS، مصادقة Basic)، متجاهلاً
-/// الشهادة الموقّعة ذاتياً. يجرّب جدول wireless ثم wifi. يعمل على أندرويد فقط.
+// ======================= MikroTik API الثنائي (منفذ 8728) =======================
+// بديل تلقائي لأجهزة RouterOS v6 (التي لا تدعم REST). بروتوكول «جُمَل» من «كلمات»
+// مُطوّلة الترميز، تنتهي كل جملة بكلمة طول صفر. مؤكّد حيّاً على BaseBox 5 (v6.44).
+
+class _MtApiError implements Exception {
+  _MtApiError(this.message, {this.unauthorized = false});
+  final String message;
+  final bool unauthorized;
+}
+
+/// ترميز طول كلمة بصيغة MikroTik API.
+List<int> _mtEncLen(int n) {
+  if (n < 0x80) return [n];
+  if (n < 0x4000) return [(n >> 8) | 0x80, n & 0xff];
+  if (n < 0x200000) return [(n >> 16) | 0xC0, (n >> 8) & 0xff, n & 0xff];
+  if (n < 0x10000000) {
+    return [(n >> 24) | 0xE0, (n >> 16) & 0xff, (n >> 8) & 0xff, n & 0xff];
+  }
+  return [0xF0, (n >> 24) & 0xff, (n >> 16) & 0xff, (n >> 8) & 0xff, n & 0xff];
+}
+
+List<int> _mtEncWord(String w) {
+  final b = utf8.encode(w);
+  return [..._mtEncLen(b.length), ...b];
+}
+
+List<int> _mtEncSentence(List<String> words) {
+  final out = <int>[];
+  for (final w in words) {
+    out.addAll(_mtEncWord(w));
+  }
+  out.add(0); // كلمة طول صفر = نهاية الجملة.
+  return out;
+}
+
+/// عميل API على سوكِت خام، أمر-واحد-في-كل-مرة (كافٍ لقراءتنا التسلسلية).
+class _MtApi {
+  _MtApi(this._sock) {
+    _sub = _sock.listen(_onData, onError: (_) => _failAll('سوكِت'), onDone: () => _failAll('انقطاع'));
+  }
+
+  final Socket _sock;
+  late final StreamSubscription<Uint8List> _sub;
+  final List<int> _in = [];
+  Completer<List<Map<String, String>>>? _pending;
+  List<Map<String, String>> _rows = [];
+  Map<String, String> _done = {};
+
+  static Future<_MtApi> connect(String host, {Duration? timeout}) async {
+    final s = await Socket.connect(host, 8728,
+        timeout: timeout ?? const Duration(seconds: 8));
+    return _MtApi(s);
+  }
+
+  void _failAll(String why) {
+    final p = _pending;
+    _pending = null;
+    if (p != null && !p.isCompleted) p.completeError(_MtApiError('تعذّر الاتصال ($why)'));
+  }
+
+  void _onData(Uint8List d) {
+    _in.addAll(d);
+    while (true) {
+      final s = _takeSentence();
+      if (s == null) break;
+      _dispatch(s);
+    }
+  }
+
+  // يحاول انتزاع جملة كاملة من المخزن؛ يرجع null إن لم تكتمل بعد.
+  List<String>? _takeSentence() {
+    final words = <String>[];
+    var off = 0;
+    while (true) {
+      final lenInfo = _readLen(off);
+      if (lenInfo == null) return null; // طول غير مكتمل.
+      final len = lenInfo[0];
+      final hdr = lenInfo[1];
+      if (len == 0) {
+        _in.removeRange(0, off + hdr); // نهاية الجملة.
+        return words;
+      }
+      if (off + hdr + len > _in.length) return null; // محتوى غير مكتمل.
+      words.add(utf8.decode(_in.sublist(off + hdr, off + hdr + len), allowMalformed: true));
+      off += hdr + len;
+    }
+  }
+
+  // يقرأ الطول عند [off]؛ يرجع [length, headerBytes] أو null.
+  List<int>? _readLen(int off) {
+    if (off >= _in.length) return null;
+    final c = _in[off];
+    if (c & 0x80 == 0) return [c, 1];
+    if (c & 0xC0 == 0x80) {
+      if (off + 2 > _in.length) return null;
+      return [((c & ~0xC0) << 8) | _in[off + 1], 2];
+    }
+    if (c & 0xE0 == 0xC0) {
+      if (off + 3 > _in.length) return null;
+      return [((c & ~0xE0) << 16) | (_in[off + 1] << 8) | _in[off + 2], 3];
+    }
+    if (c & 0xF0 == 0xE0) {
+      if (off + 4 > _in.length) return null;
+      return [((c & ~0xF0) << 24) | (_in[off + 1] << 16) | (_in[off + 2] << 8) | _in[off + 3], 4];
+    }
+    if (off + 5 > _in.length) return null;
+    return [(_in[off + 1] << 24) | (_in[off + 2] << 16) | (_in[off + 3] << 8) | _in[off + 4], 5];
+  }
+
+  void _dispatch(List<String> s) {
+    final p = _pending;
+    if (p == null || s.isEmpty) return;
+    final tag = s.first;
+    if (tag == '!re') {
+      _rows.add(_attrs(s.sublist(1)));
+    } else if (tag == '!done') {
+      _done = _attrs(s.sublist(1));
+      _pending = null;
+      if (!p.isCompleted) p.complete(_rows);
+    } else if (tag == '!trap' || tag == '!fatal') {
+      final a = _attrs(s.sublist(1));
+      _pending = null;
+      if (!p.isCompleted) p.completeError(_MtApiError(a['message'] ?? tag));
+    }
+  }
+
+  Map<String, String> _attrs(List<String> words) {
+    final o = <String, String>{};
+    for (final w in words) {
+      if (w.isEmpty || w[0] != '=') continue;
+      final i = w.indexOf('=', 1);
+      if (i > 0) {
+        o[w.substring(1, i)] = w.substring(i + 1);
+      } else {
+        o[w.substring(1)] = '';
+      }
+    }
+    return o;
+  }
+
+  Future<List<Map<String, String>>> command(List<String> words) {
+    if (_pending != null) {
+      return Future.error(_MtApiError('أمر قيد التنفيذ'));
+    }
+    _rows = [];
+    _done = {};
+    final c = Completer<List<Map<String, String>>>();
+    _pending = c;
+    _sock.add(_mtEncSentence(words));
+    return c.future.timeout(_timeout, onTimeout: () {
+      _pending = null;
+      throw _MtApiError('انتهت مهلة الأمر');
+    });
+  }
+
+  Map<String, String> get lastDone => _done;
+
+  Future<void> login(String user, String pass) async {
+    final rows = await command(['/login', '=name=$user', '=password=$pass']);
+    final ret = lastDone['ret'] ?? (rows.isNotEmpty ? rows.first['ret'] : null);
+    if (ret != null && ret.isNotEmpty) {
+      // صيغة قديمة (<6.43): md5(0x00 + pass + bin(challenge)).
+      final chal = _hexToBytes(ret);
+      final digest = crypto.md5
+          .convert([0, ...utf8.encode(pass), ...chal])
+          .toString();
+      try {
+        await command(['/login', '=name=$user', '=response=00$digest']);
+      } on _MtApiError {
+        throw _MtApiError('فشل تسجيل الدخول — تحقق من المستخدم/الكلمة.', unauthorized: true);
+      }
+    }
+  }
+
+  Future<void> close() async {
+    await _sub.cancel();
+    _sock.destroy();
+  }
+}
+
+/// ينفّذ أمر API ويرجع قائمة فارغة بدل الرمي عند الفشل (لأوامر اختيارية).
+Future<List<Map<String, String>>> _mtSafe(_MtApi api, List<String> words) async {
+  try {
+    return await api.command(words);
+  } on _MtApiError {
+    return const [];
+  }
+}
+
+List<int> _hexToBytes(String hex) {
+  final out = <int>[];
+  for (var i = 0; i + 1 < hex.length; i += 2) {
+    out.add(int.parse(hex.substring(i, i + 2), radix: 16));
+  }
+  return out;
+}
+
+/// يقرأ حالة مايكروتك عبر API الثنائي (v6): نظام + حرارة + منافذ (سرعة حيّة) + ARP.
+Future<DeviceLiveResult> _fetchMikrotikApiLive({
+  required String host,
+  required String username,
+  required String password,
+}) async {
+  _MtApi? api;
+  try {
+    api = await _MtApi.connect(host, timeout: _timeout);
+    try {
+      await api.login(username, password);
+    } on _MtApiError catch (e) {
+      if (e.unauthorized) {
+        return const DeviceLiveResult(
+          online: true,
+          error: 'فشل تسجيل الدخول — تحقق من اسم المستخدم وكلمة المرور.',
+        );
+      }
+      rethrow;
+    }
+
+    final resRows = await api.command(['/system/resource/print']);
+    final resource = resRows.isNotEmpty ? resRows.first : <String, String>{};
+    final healthRows = await _mtSafe(api, ['/system/health/print']);
+    final health = healthRows.isNotEmpty ? healthRows.first : const <String, String>{};
+    final ifaces = await api.command(['/interface/print']);
+
+    // السرعة الحيّة للمنافذ العاملة (monitor-traffic once لكل منفذ، سقف 8).
+    final rates = <String, Object?>{};
+    final running = ifaces
+        .where((e) => e['running'] == 'true' && e['disabled'] != 'true')
+        .map((e) => e['name'] ?? '')
+        .where((n) => n.isNotEmpty)
+        .take(8)
+        .toList();
+    for (final name in running) {
+      try {
+        final mt = await api
+            .command(['/interface/monitor-traffic', '=interface=$name', '=once=']);
+        if (mt.isNotEmpty) rates[name] = mt.first;
+      } on _MtApiError {
+        // تجاهل منفذ يتعذّر قياسه.
+      }
+    }
+
+    final arp = await _mtSafe(api, ['/ip/arp/print']);
+    // جدول التسجيل اللاسلكي (لأجهزة البث/السكتر: العملاء المستلِمون هنا لا في ARP).
+    final reg = await _mtSafe(api, ['/interface/wireless/registration-table/print']);
+    final caps = await _mtSafe(api, ['/caps-man/registration-table/print']);
+
+    // إعدادات اللاسلكي + مراقبة كل بطاقة (noise/ccq/status).
+    final wlanCfg = await _mtSafe(api, ['/interface/wireless/print']);
+    final wlanMon = <String, Object?>{};
+    for (final w in wlanCfg) {
+      final name = w['name'] ?? '';
+      if (name.isEmpty) continue;
+      final mm = await _mtSafe(
+          api, ['/interface/wireless/monitor', '=numbers=$name', '=once=']);
+      if (mm.isNotEmpty) wlanMon[name] = mm;
+    }
+
+    final sys = parseMikrotikSystem(
+      resource: resource,
+      health: health,
+      interfaces: ifaces,
+      rates: rates,
+      wirelessConfig: wlanCfg,
+      wirelessMonitors: wlanMon,
+    );
+    final clients = mergeClientsByMac(
+      [
+        ...parseMikrotikRegistrationClients(reg),
+        ...parseMikrotikRegistrationClients(caps),
+      ],
+      parseMikrotikArp(arp),
+    );
+    final m = NetworkDeviceMetrics(
+      router: sys,
+      temperatureC: mikrotikTemperature(health),
+      clients: clients.isEmpty ? null : clients,
+      fetchedAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    if (m.hasAnyValue) return DeviceLiveResult(online: true, metrics: m);
+    return const DeviceLiveResult(online: true, error: 'تعذّر قراءة تفاصيل المايكروتك.');
+  } on _MtApiError catch (e) {
+    return DeviceLiveResult(online: false, error: e.message);
+  } catch (e) {
+    return DeviceLiveResult(online: false, error: 'تعذّر الاتصال بالمايكروتك (API): ${_short(e)}');
+  } finally {
+    await api?.close();
+  }
+}
+
+/// طلب REST واحد لمايكروتك على القاعدة [base] (https/http). يرجع الحالة والجسم،
+/// أو status=-1 عند تعذّر الوصول. [body] (JSON) يحوّله إلى POST (أو [method] صريحاً).
+Future<({int status, String body})> _mtReq(
+  HttpClient c,
+  String base,
+  String auth,
+  String path, {
+  String? body,
+  String? method,
+}) async {
+  try {
+    final uri = Uri.parse('$base$path');
+    final verb = method ?? (body == null ? 'GET' : 'POST');
+    final req = await c.openUrl(verb, uri);
+    req.headers.set(HttpHeaders.authorizationHeader, auth);
+    if (body != null) {
+      req.headers.contentType = ContentType('application', 'json', charset: 'utf-8');
+      final bytes = utf8.encode(body);
+      req.contentLength = bytes.length;
+      req.add(bytes);
+    }
+    final res = await req.close().timeout(_timeout);
+    final text = await res.transform(utf8.decoder).join();
+    return (status: res.statusCode, body: text);
+  } catch (_) {
+    return (status: -1, body: '');
+  }
+}
+
+Object? _mtJson(String body) {
+  try {
+    return jsonDecode(body);
+  } catch (_) {
+    return null;
+  }
+}
+
+/// يجد قاعدة REST عاملة: HTTPS (www-ssl) ثم HTTP (www). يرجع null إن تعذّر.
+/// يرجع أيضاً رمز 401 عند الوصول بكلمة مرور خاطئة (لتمييزه عن تعذّر الوصول).
+Future<({String? base, bool unauthorized})> _mtBase(
+  HttpClient c,
+  String h,
+  String auth,
+) async {
+  for (final base in ['https://$h', 'http://$h']) {
+    final r = await _mtReq(c, base, auth, '/rest/system/resource');
+    if (r.status == 401) return (base: null, unauthorized: true);
+    if (r.status == 200 && _mtJson(r.body) is Map) {
+      return (base: base, unauthorized: false);
+    }
+  }
+  return (base: null, unauthorized: false);
+}
+
+/// يقرأ حالة راوتر توزيع MikroTik عبر REST (RouterOS v7، Basic auth): مورد
+/// النظام + الحرارة + المنافذ (مع السرعة الحيّة) + جيران ARP (المتصلون).
+/// يجرّب HTTPS (www-ssl) ثم HTTP (www). يعمل على أندرويد فقط.
 Future<DeviceLiveResult> fetchMikrotikLive({
   required String host,
   required String username,
@@ -362,57 +707,158 @@ Future<DeviceLiveResult> fetchMikrotikLive({
 }) async {
   final h = _host(host);
   final auth = 'Basic ${base64Encode(utf8.encode('$username:$password'))}';
-  var reached = false;
-  for (final path in const [
-    '/rest/interface/wireless/registration-table',
-    '/rest/interface/wifi/registration-table',
-  ]) {
-    final client = HttpClient()..connectionTimeout = _timeout;
-    client.badCertificateCallback = (cert, hh, p) => true;
-    try {
-      final req = await client.getUrl(Uri.parse('https://$h$path'));
-      req.headers.set(HttpHeaders.authorizationHeader, auth);
-      final res = await req.close().timeout(_timeout);
-      reached = true;
-      final body = await res.transform(utf8.decoder).join();
-      if (res.statusCode == 401) {
-        return const DeviceLiveResult(
-          online: true,
-          error: 'فشل تسجيل الدخول — تحقق من اسم المستخدم وكلمة المرور.',
-        );
-      }
-      if (res.statusCode == 200) {
-        dynamic json;
-        try {
-          json = jsonDecode(body);
-        } catch (_) {
-          continue;
-        }
-        final list = json is List ? json : (json is Map ? [json] : const []);
-        if (list.isEmpty) continue; // جرّب المسار الآخر.
-        return DeviceLiveResult(
-          online: true,
-          metrics: parseMikrotikRegistration(json),
-        );
-      }
-      // 404 أو غيره → جرّب المسار التالي.
-    } catch (_) {
-      // جرّب التالي.
-    } finally {
-      client.close(force: true);
+  final client = HttpClient()
+    ..connectionTimeout = _timeout
+    ..badCertificateCallback = (_, _, _) => true;
+  try {
+    final found = await _mtBase(client, h, auth);
+    if (found.unauthorized) {
+      return const DeviceLiveResult(
+        online: true,
+        error: 'فشل تسجيل الدخول — تحقق من اسم المستخدم وكلمة المرور.',
+      );
     }
-  }
-  if (reached) {
+    final base = found.base;
+    if (base == null) {
+      // لا REST (غالباً RouterOS v6) → جرّب بروتوكول API الثنائي (منفذ 8728).
+      return _fetchMikrotikApiLive(
+          host: h, username: username, password: password);
+    }
+
+    final resource = _mtJson((await _mtReq(client, base, auth, '/rest/system/resource')).body);
+    final health = _mtJson((await _mtReq(client, base, auth, '/rest/system/health')).body);
+    final ifaces = _mtJson((await _mtReq(client, base, auth, '/rest/interface')).body);
+    final arp = _mtJson((await _mtReq(client, base, auth, '/rest/ip/arp')).body);
+    // جدول التسجيل اللاسلكي (أجهزة البث/السكتر): جرّب wireless (قديم) ثم wifi (جديد).
+    final reg = _mtJson(
+        (await _mtReq(client, base, auth, '/rest/interface/wireless/registration-table')).body);
+    final regWifi = _mtJson(
+        (await _mtReq(client, base, auth, '/rest/interface/wifi/registration-table')).body);
+    // إعدادات اللاسلكي + مراقبة كل بطاقة.
+    final wlanCfg = _mtJson(
+        (await _mtReq(client, base, auth, '/rest/interface/wireless')).body);
+    final wlanMon = <String, Object?>{};
+    if (wlanCfg is List) {
+      await Future.wait(wlanCfg.whereType<Map>().map((w) async {
+        final name = '${w['name'] ?? ''}';
+        if (name.isEmpty) return;
+        final r = await _mtReq(client, base, auth, '/rest/interface/wireless/monitor',
+            body: jsonEncode({'numbers': name, 'once': true}));
+        if (r.status == 200) wlanMon[name] = _mtJson(r.body);
+      }));
+    }
+
+    // السرعة الحيّة للمنافذ العاملة فقط (POST monitor-traffic once لكل منفذ).
+    final rates = <String, Object?>{};
+    if (ifaces is List) {
+      final running = ifaces
+          .whereType<Map>()
+          .where((e) => '${e['running']}' == 'true' && '${e['disabled']}' != 'true')
+          .map((e) => '${e['name']}')
+          .where((n) => n.isNotEmpty)
+          .take(8) // سقف أمان لعدد النداءات.
+          .toList();
+      await Future.wait(running.map((name) async {
+        final r = await _mtReq(client, base, auth, '/rest/interface/monitor-traffic',
+            body: jsonEncode({'interface': name, 'once': true}));
+        if (r.status == 200) rates[name] = _mtJson(r.body);
+      }));
+    }
+
+    final sys = parseMikrotikSystem(
+      resource: resource,
+      health: health,
+      interfaces: ifaces,
+      rates: rates,
+      wirelessConfig: wlanCfg,
+      wirelessMonitors: wlanMon,
+    );
+    final clients = mergeClientsByMac(
+      [
+        ...parseMikrotikRegistrationClients(reg),
+        ...parseMikrotikRegistrationClients(regWifi),
+      ],
+      parseMikrotikArp(arp),
+    );
+    final m = NetworkDeviceMetrics(
+      router: sys,
+      temperatureC: mikrotikTemperature(health),
+      clients: clients.isEmpty ? null : clients,
+      fetchedAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    if (m.hasAnyValue) return DeviceLiveResult(online: true, metrics: m);
     return const DeviceLiveResult(
       online: true,
-      error:
-          'تعذّر قراءة التفاصيل: فعّل خدمة REST (www-ssl) في RouterOS v7، أو لا يوجد طرف لاسلكي مسجّل.',
+      error: 'تعذّر قراءة تفاصيل المايكروتك عبر REST.',
     );
+  } finally {
+    client.close(force: true);
   }
-  return const DeviceLiveResult(
-    online: false,
-    error: 'تعذّر الوصول للجهاز. تأكد أنك على شبكة الشركة أو VPN وأن العنوان صحيح.',
-  );
+}
+
+/// يغيّر إعدادات بطاقة لاسلكي في MikroTik. [changes] خريطة بأسماء حقول RouterOS
+/// (frequency / band / channel-width / ssid / radio-name / rate-set /
+/// supported-rates-a/g / basic-rates-a/g / tx-power-mode / tx-power).
+/// ⚠️ تغيير التردّد/الباند/الريت يقطع المتصلين. REST (v7) عبر PATCH، وإلا API (v6).
+Future<({bool ok, String? error})> setMikrotikWireless({
+  required String host,
+  required String username,
+  required String password,
+  String interfaceId = '',
+  String interfaceName = '',
+  required Map<String, String> changes,
+}) async {
+  if (changes.isEmpty) return (ok: false, error: 'لا توجد تغييرات.');
+  final h = _host(host);
+  final auth = 'Basic ${base64Encode(utf8.encode('$username:$password'))}';
+
+  // أولاً REST (v7).
+  final client = HttpClient()
+    ..connectionTimeout = _timeout
+    ..badCertificateCallback = (_, _, _) => true;
+  try {
+    final found = await _mtBase(client, h, auth);
+    if (found.unauthorized) {
+      return (ok: false, error: 'فشل تسجيل الدخول — تحقق من المستخدم/الكلمة.');
+    }
+    final base = found.base;
+    if (base != null) {
+      if (interfaceId.isEmpty) {
+        return (ok: false, error: 'تعذّر تحديد بطاقة اللاسلكي (معرّف مفقود).');
+      }
+      final id = interfaceId.startsWith('*') ? interfaceId : '*$interfaceId';
+      final r = await _mtReq(client, base, auth, '/rest/interface/wireless/$id',
+          method: 'PATCH', body: jsonEncode(changes));
+      if (r.status == 200 || r.status == 201) return (ok: true, error: null);
+      return (ok: false, error: 'فشل التغيير عبر REST (رمز ${r.status}).');
+    }
+  } finally {
+    client.close(force: true);
+  }
+
+  // وإلا API الثنائي (v6).
+  _MtApi? api;
+  try {
+    api = await _MtApi.connect(h, timeout: _timeout);
+    try {
+      await api.login(username, password);
+    } on _MtApiError catch (e) {
+      return (ok: false, error: e.unauthorized ? 'فشل تسجيل الدخول — تحقق من المستخدم/الكلمة.' : e.message);
+    }
+    final words = <String>[
+      '/interface/wireless/set',
+      interfaceId.isNotEmpty ? '=.id=$interfaceId' : '=numbers=$interfaceName',
+    ];
+    changes.forEach((k, v) => words.add('=$k=$v'));
+    await api.command(words);
+    return (ok: true, error: null);
+  } on _MtApiError catch (e) {
+    return (ok: false, error: e.message);
+  } catch (e) {
+    return (ok: false, error: 'تعذّر التغيير (API): ${_short(e)}');
+  } finally {
+    await api?.close();
+  }
 }
 
 /// يقرأ تفاصيل Mimosa (C5x/B5/C5c…) عبر POST /login.php (urlencoded) ثم

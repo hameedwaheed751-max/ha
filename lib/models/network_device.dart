@@ -246,6 +246,11 @@ class ConnectedClient {
     this.mac = '',
     this.online = false,
     this.wifi = false,
+    this.signalDbm,
+    this.ccq,
+    this.txRate,
+    this.rxRate,
+    this.uptime,
   });
 
   /// اسم المضيف المعروض (HostName)، أو «—» إن لم يُعرف.
@@ -258,6 +263,120 @@ class ConnectedClient {
 
   /// متصل عبر واي‑فاي (مقابل سلكي).
   final bool wifi;
+
+  /// إشارة العميل اللاسلكي (dBm) من جدول التسجيل، أو null.
+  final double? signalDbm;
+
+  /// جودة الاتصال CCQ (0..100) للعميل اللاسلكي، أو null.
+  final double? ccq;
+
+  /// سرعة الإرسال/الاستلام كنص خام (مثل «36Mbps»)، أو null.
+  final String? txRate;
+  final String? rxRate;
+
+  /// مدة اتصال العميل كنص خام RouterOS، أو null.
+  final String? uptime;
+}
+
+/// منفذ/واجهة في راوتر (MikroTik): حالته والسرعة الحيّة عليه.
+@immutable
+class RouterInterface {
+  const RouterInterface({
+    required this.name,
+    this.type = '',
+    this.running = false,
+    this.disabled = false,
+    this.rxBps,
+    this.txBps,
+    this.linkRate,
+  });
+
+  final String name;
+  final String type; // ether / vlan / bridge ...
+  final bool running;
+  final bool disabled;
+
+  /// السرعة الحيّة (بت/ثانية) — null إن لم تُقرأ.
+  final double? rxBps;
+  final double? txBps;
+
+  /// سرعة الوصلة الفيزيائية (مثل «100Mbps») لمنافذ الإيثرنت، أو null.
+  final String? linkRate;
+}
+
+/// بطاقة لاسلكي في MikroTik (wlan): إعدادات قابلة للتغيير + قياسات حيّة.
+@immutable
+class RouterWireless {
+  const RouterWireless({
+    required this.interfaceName,
+    this.id = '',
+    this.ssid,
+    this.radioName,
+    this.mode,
+    this.band,
+    this.channelWidth,
+    this.frequency,
+    this.rateSet,
+    this.supportedRates = const [],
+    this.basicRates = const [],
+    this.noiseFloorDbm,
+    this.overallCcq,
+    this.txPower,
+    this.registeredClients,
+    this.status,
+  });
+
+  final String interfaceName; // wlan1
+  final String id; // ‎.id للكتابة عبر API/REST
+  final String? ssid;
+  final String? radioName;
+  final String? mode; // ap-bridge / station ...
+  final String? band; // 5ghz-a ...
+  final String? channelWidth; // 20mhz ...
+  final String? frequency; // ميغاهرتز كنص
+  final String? rateSet; // default / configured
+  final List<String> supportedRates;
+  final List<String> basicRates;
+  final double? noiseFloorDbm;
+  final double? overallCcq; // 0..100
+  final String? txPower;
+  final int? registeredClients;
+  final String? status; // running-ap ...
+}
+
+/// معلومات نظام راوتر توزيع (MikroTik RouterOS): مورد النظام + المنافذ.
+@immutable
+class RouterSystemInfo {
+  const RouterSystemInfo({
+    this.boardName,
+    this.version,
+    this.cpuLoadPct,
+    this.uptime,
+    this.memFree,
+    this.memTotal,
+    this.voltage,
+    this.interfaces = const [],
+    this.wireless = const [],
+  });
+
+  final String? boardName;
+  final String? version;
+  final double? cpuLoadPct; // 0..100
+  final String? uptime; // نص RouterOS الخام (مثل «13m11s»)
+  final int? memFree; // بايت
+  final int? memTotal; // بايت
+  final double? voltage; // فولت
+
+  final List<RouterInterface> interfaces;
+
+  /// بطاقات اللاسلكي (wlan) — فارغة لأجهزة بلا لاسلكي.
+  final List<RouterWireless> wireless;
+
+  /// نسبة الذاكرة المستخدمة 0..100، أو null إن تعذّر الحساب.
+  double? get memUsedPct =>
+      (memTotal != null && memTotal! > 0 && memFree != null)
+          ? (memTotal! - memFree!) / memTotal! * 100
+          : null;
 }
 
 /// تفاصيل لاسلكية حيّة يقرأها السيرفر من الجهاز (حالياً Ubiquiti/airMAX).
@@ -278,6 +397,7 @@ class NetworkDeviceMetrics {
     this.temperatureC,
     this.losAlarm,
     this.clients,
+    this.router,
     this.fetchedAt = 0,
     this.error,
   });
@@ -306,6 +426,9 @@ class NetworkDeviceMetrics {
   /// الأجهزة المتصلة بالراوتر (تُقرأ حيّاً، لا تُخزَّن في Firebase)، أو null.
   final List<ConnectedClient>? clients;
 
+  /// معلومات نظام راوتر توزيع (MikroTik): نظام + منافذ. حيّة فقط، لا تُخزَّن.
+  final RouterSystemInfo? router;
+
   final int fetchedAt;
 
   /// رسالة خطأ من آخر محاولة قراءة (دخول فاشل مثلاً)، أو null عند النجاح.
@@ -323,6 +446,7 @@ class NetworkDeviceMetrics {
       temperatureC != null ||
       losAlarm != null ||
       (clients != null && clients!.isNotEmpty) ||
+      router != null ||
       (essid != null && essid!.isNotEmpty);
 
   /// نسخة معدّلة؛ يُستعمل لدمج SSID والأجهزة المتصلة مع القياسات الضوئية.
@@ -344,6 +468,7 @@ class NetworkDeviceMetrics {
         temperatureC: temperatureC,
         losAlarm: losAlarm,
         clients: clients ?? this.clients,
+        router: router,
         fetchedAt: fetchedAt,
         error: error,
       );

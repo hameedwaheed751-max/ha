@@ -65,6 +65,148 @@ void main() {
     expect(parseMikrotikRegistration('x').fetchedAt, greaterThan(0));
   });
 
+  test('parseMikrotikSystem maps resource + health + interfaces + rates', () {
+    final sys = parseMikrotikSystem(
+      resource: {
+        'board-name': 'RB4011iGS+',
+        'version': '7.19.4 (stable)',
+        'cpu-load': '7',
+        'uptime': '13m11s',
+        'free-memory': '985280512',
+        'total-memory': '1073741824',
+      },
+      health: [
+        {'name': 'voltage', 'type': 'V', 'value': '24.5'},
+        {'name': 'temperature', 'type': 'C', 'value': '29'},
+      ],
+      interfaces: [
+        {'name': 'ether5', 'type': 'ether', 'running': 'true', 'disabled': 'false'},
+        {'name': 'ether1', 'type': 'ether', 'running': 'false', 'disabled': 'false'},
+      ],
+      rates: {
+        'ether5': [
+          {'rx-bits-per-second': '5576', 'tx-bits-per-second': '5392'},
+        ],
+      },
+    );
+    expect(sys.boardName, 'RB4011iGS+');
+    expect(sys.version, '7.19.4 (stable)');
+    expect(sys.cpuLoadPct, 7);
+    expect(sys.uptime, '13m11s');
+    expect(sys.voltage, 24.5);
+    expect(sys.memUsedPct, closeTo(8.24, 0.5));
+    expect(sys.interfaces.length, 2);
+    final e5 = sys.interfaces.firstWhere((i) => i.name == 'ether5');
+    expect(e5.running, isTrue);
+    expect(e5.rxBps, 5576);
+    expect(e5.txBps, 5392);
+    expect(mikrotikTemperature([
+      {'name': 'temperature', 'value': '29'},
+    ]), 29);
+  });
+
+  test('parseMikrotikArp maps reachable neighbors as online clients', () {
+    final cs = parseMikrotikArp([
+      {
+        'address': '10.63.2.50',
+        'mac-address': '84:7B:EB:03:2C:5C',
+        'complete': 'true',
+        'invalid': 'false',
+        'disabled': 'false',
+      },
+      {
+        'address': '10.63.2.9',
+        'mac-address': '00:11:22:33:44:55',
+        'complete': 'false',
+      },
+    ]);
+    expect(cs.length, 2);
+    expect(cs[0].ip, '10.63.2.50');
+    expect(cs[0].mac, '84:7B:EB:03:2C:5C');
+    expect(cs[0].online, isTrue);
+    expect(cs[1].online, isFalse);
+    expect(parseMikrotikArp(null), isEmpty);
+  });
+
+  test('parseMikrotikRegistrationClients maps wireless clients (radio-name)', () {
+    final cs = parseMikrotikRegistrationClients([
+      {
+        'interface': 'wlan1',
+        'radio-name': '340@hameed',
+        'mac-address': 'F4:92:BF:F6:EF:C8',
+        'signal-strength': '-58@6Mbps',
+      },
+      {'mac-address': '78:8A:20:CA:32:85'},
+    ]);
+    expect(cs.length, 2);
+    expect(cs[0].name, '340@hameed');
+    expect(cs[0].mac, 'F4:92:BF:F6:EF:C8');
+    expect(cs[0].wifi, isTrue);
+    expect(cs[0].online, isTrue);
+    expect(cs[1].name, '78:8A:20:CA:32:85'); // بلا radio-name → MAC.
+    expect(parseMikrotikRegistrationClients(null), isEmpty);
+  });
+
+  test('mergeClientsByMac dedups and fills IP from ARP for wireless client', () {
+    final reg = parseMikrotikRegistrationClients([
+      {'radio-name': 'cpe-A', 'mac-address': 'AA:BB:CC:00:11:22'},
+    ]);
+    final arp = parseMikrotikArp([
+      {'address': '10.0.0.9', 'mac-address': 'aa:bb:cc:00:11:22', 'complete': 'true'},
+      {'address': '10.0.0.10', 'mac-address': 'DD:EE:FF:00:11:22', 'complete': 'true'},
+    ]);
+    final merged = mergeClientsByMac(reg, arp);
+    expect(merged.length, 2); // العميل اللاسلكي اندمج مع ARP.
+    final a = merged.firstWhere((c) => c.mac.toUpperCase() == 'AA:BB:CC:00:11:22');
+    expect(a.name, 'cpe-A'); // اسم التسجيل مُفضّل.
+    expect(a.ip, '10.0.0.9'); // IP من ARP.
+    expect(a.wifi, isTrue);
+  });
+
+  test('parseMikrotikWireless maps config + monitor (noise/ccq)', () {
+    final w = parseMikrotikWireless([
+      {
+        '.id': '*1',
+        'name': 'wlan1',
+        'ssid': 'google2@07731163883',
+        'radio-name': 'google=912',
+        'mode': 'ap-bridge',
+        'band': '5ghz-a',
+        'channel-width': '20mhz',
+        'frequency': '5280',
+        'rate-set': 'configured',
+        'supported-rates-a/g': '18Mbps,36Mbps',
+        'tx-power-mode': 'default',
+      },
+    ], monitors: {
+      'wlan1': [
+        {'status': 'running-ap', 'noise-floor': '-100', 'overall-tx-ccq': '97', 'registered-clients': '5'},
+      ],
+    });
+    expect(w.length, 1);
+    final x = w.first;
+    expect(x.interfaceName, 'wlan1');
+    expect(x.id, '*1');
+    expect(x.ssid, 'google2@07731163883');
+    expect(x.frequency, '5280');
+    expect(x.band, '5ghz-a');
+    expect(x.channelWidth, '20mhz');
+    expect(x.supportedRates, ['18Mbps', '36Mbps']);
+    expect(x.noiseFloorDbm, -100);
+    expect(x.overallCcq, 97);
+    expect(x.registeredClients, 5);
+    expect(x.status, 'running-ap');
+  });
+
+  test('parseMikrotikRegistrationClients includes signal/ccq/rate', () {
+    final cs = parseMikrotikRegistrationClients([
+      {'radio-name': '340@hameed', 'mac-address': 'F4:92:BF:F6:EF:C8', 'signal-strength': '-59@6Mbps', 'tx-ccq': '100', 'tx-rate': '36Mbps'},
+    ]);
+    expect(cs.first.signalDbm, -59);
+    expect(cs.first.ccq, 100);
+    expect(cs.first.txRate, '36Mbps');
+  });
+
   test('parseMimosaDashboard maps signalmeter + connection fields', () {
     final m = parseMimosaDashboard({
       'realtime': {

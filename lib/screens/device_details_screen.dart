@@ -240,6 +240,209 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
     }
   }
 
+  // ===== قوائم خيارات اللاسلكي (قياسية، مثل Winbox) =====
+  static bool _is5ghz(RouterWireless w) =>
+      (w.band ?? '').contains('5ghz') ||
+      (int.tryParse(w.frequency ?? '') ?? 0) >= 5000;
+
+  static List<String> _freqOptions(RouterWireless w) {
+    final out = <int>[];
+    if (_is5ghz(w)) {
+      out.addAll([5180, 5200, 5220, 5240, 5260, 5280, 5300, 5320]);
+      for (var f = 5500; f <= 5700; f += 20) {
+        out.add(f);
+      }
+      out.addAll([5745, 5765, 5785, 5805, 5825]);
+    } else {
+      for (var ch = 1; ch <= 13; ch++) {
+        out.add(2412 + (ch - 1) * 5);
+      }
+      out.add(2484);
+    }
+    final cur = int.tryParse(w.frequency ?? '');
+    if (cur != null && !out.contains(cur)) out.add(cur);
+    out.sort();
+    return out.map((e) => '$e').toList();
+  }
+
+  static List<String> _bandOptions(RouterWireless w) {
+    final list = _is5ghz(w)
+        ? ['5ghz-a', '5ghz-a/n', '5ghz-onlyn', '5ghz-a/n/ac', '5ghz-onlyac']
+        : ['2ghz-b', '2ghz-b/g', '2ghz-b/g/n', '2ghz-onlyn', '2ghz-onlyg'];
+    if (w.band != null && w.band!.isNotEmpty && !list.contains(w.band)) {
+      list.insert(0, w.band!);
+    }
+    return list;
+  }
+
+  static List<String> _widthOptions(RouterWireless w) {
+    final list = [
+      '20mhz',
+      '10mhz',
+      '5mhz',
+      '20/40mhz-Ce',
+      '20/40mhz-eC',
+      '20/40mhz-XX',
+      '20/40/80mhz-Ceee',
+      '20/40/80mhz-eCee',
+    ];
+    if (w.channelWidth != null &&
+        w.channelWidth!.isNotEmpty &&
+        !list.contains(w.channelWidth)) {
+      list.insert(0, w.channelWidth!);
+    }
+    return list;
+  }
+
+  static const List<String> _rateChoices = [
+    '6Mbps', '9Mbps', '12Mbps', '18Mbps', '24Mbps', '36Mbps', '48Mbps', '54Mbps',
+  ];
+
+  /// حوار تغيير إعدادات لاسلكي مايكروتك بقوائم اختيار. يرسل المتغيّر فقط.
+  Future<void> _editMikrotikWireless(RouterWireless w) async {
+    final password = await DeviceCredentialsStore.getPassword(_d.id);
+    if (!mounted) return;
+    if (_d.username.isEmpty || password == null || password.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('أضف اسم المستخدم وكلمة مرور الجهاز أولاً (زر «تعديل»).'),
+      ));
+      return;
+    }
+    final freqs = _freqOptions(w);
+    final bands = _bandOptions(w);
+    final widths = _widthOptions(w);
+    var freq = w.frequency ?? (freqs.isNotEmpty ? freqs.first : '');
+    var band = w.band ?? (bands.isNotEmpty ? bands.first : '');
+    var width = w.channelWidth ?? (widths.isNotEmpty ? widths.first : '');
+    var txpow = ''; // بلا تغيير.
+    final selRates = {...w.supportedRates};
+    final ssid = TextEditingController(text: w.ssid ?? '');
+    final radio = TextEditingController(text: w.radioName ?? '');
+
+    Widget dropdown(String label, String value, List<String> items,
+            ValueChanged<String> onCh) =>
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: DropdownButtonFormField<String>(
+            initialValue: items.contains(value) ? value : items.first,
+            isExpanded: true,
+            decoration: InputDecoration(labelText: label),
+            items: items
+                .map((e) => DropdownMenuItem(
+                    value: e,
+                    child: Text(e, textDirection: TextDirection.ltr)))
+                .toList(),
+            onChanged: (v) => onCh(v ?? value),
+          ),
+        );
+
+    try {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setLocal) => AlertDialog(
+            title: Text('إعدادات اللاسلكي: ${w.interfaceName}'),
+            content: SingleChildScrollView(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                dropdown('التردّد (MHz)', freq, freqs, (v) => setLocal(() => freq = v)),
+                dropdown('الباند', band, bands, (v) => setLocal(() => band = v)),
+                dropdown('عرض القناة', width, widths, (v) => setLocal(() => width = v)),
+                dropdown('قوة الإرسال (dBm)', txpow, ['', ...List.generate(30, (i) => '${i + 1}')],
+                    (v) => setLocal(() => txpow = v)),
+                const SizedBox(height: 4),
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Text('الريتات المدعومة',
+                      style: TextStyle(fontSize: 12, color: Theme.of(ctx).hintColor)),
+                ),
+                Wrap(
+                  spacing: 6,
+                  children: _rateChoices
+                      .map((r) => FilterChip(
+                            label: Text(r, textDirection: TextDirection.ltr),
+                            selected: selRates.contains(r),
+                            onSelected: (s) => setLocal(
+                                () => s ? selRates.add(r) : selRates.remove(r)),
+                          ))
+                      .toList(),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: ssid,
+                  textDirection: TextDirection.ltr,
+                  decoration: const InputDecoration(labelText: 'SSID'),
+                ),
+                TextField(
+                  controller: radio,
+                  textDirection: TextDirection.ltr,
+                  decoration: const InputDecoration(labelText: 'radio-name'),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  '⚠️ تغيير التردّد/الباند/عرض القناة/الريت يقطع المتصلين، وقد لا ترجع أجهزتهم إن كانت مقفّلة على القديم.',
+                  style: TextStyle(fontSize: 12, color: Theme.of(ctx).colorScheme.error),
+                ),
+              ]),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('تطبيق')),
+            ],
+          ),
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+
+      final changes = <String, String>{};
+      void addIf(String key, String current, String now) {
+        if (now.trim().isNotEmpty && now.trim() != current.trim()) {
+          changes[key] = now.trim();
+        }
+      }
+      addIf('frequency', w.frequency ?? '', freq);
+      addIf('band', w.band ?? '', band);
+      addIf('channel-width', w.channelWidth ?? '', width);
+      addIf('ssid', w.ssid ?? '', ssid.text);
+      addIf('radio-name', w.radioName ?? '', radio.text);
+      final rateSel = (_rateChoices.where(selRates.contains)).join(',');
+      if (rateSel.isNotEmpty && rateSel != w.supportedRates.join(',')) {
+        changes['rate-set'] = 'configured';
+        changes['supported-rates-a/g'] = rateSel;
+        changes['basic-rates-a/g'] = rateSel;
+      }
+      if (txpow.trim().isNotEmpty) {
+        changes['tx-power-mode'] = 'all-rates-fixed';
+        changes['tx-power'] = txpow.trim();
+      }
+      if (changes.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('لا توجد تغييرات.')));
+        return;
+      }
+      setState(() => _wifiBusy = true);
+      final res = await setMikrotikWireless(
+        host: _d.host,
+        username: _d.username,
+        password: password,
+        interfaceId: w.id,
+        interfaceName: w.interfaceName,
+        changes: changes,
+      );
+      if (!mounted) return;
+      setState(() => _wifiBusy = false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(res.ok
+            ? 'تمّ تطبيق إعدادات اللاسلكي ✅'
+            : (res.error ?? 'تعذّر تطبيق الإعدادات.')),
+        backgroundColor: res.ok ? null : Theme.of(context).colorScheme.error,
+        duration: const Duration(seconds: 4),
+      ));
+    } finally {
+      ssid.dispose();
+      radio.dispose();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -458,8 +661,19 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
             m.losAlarm! ? 'مقطوع (LOS)' : 'سليم',
             m.losAlarm! ? Icons.link_off_rounded : Icons.link_rounded,
             m.losAlarm! ? const Color(0xFFE53935) : const Color(0xFF22A447)),
+      // قياسات راوتر التوزيع (MikroTik).
+      if (m.router?.cpuLoadPct != null)
+        _metricTile('المعالج', '${m.router!.cpuLoadPct!.toStringAsFixed(0)}%',
+            Icons.memory_rounded, const Color(0xFF0877F9)),
+      if (m.router?.memUsedPct != null)
+        _metricTile('الذاكرة', '${m.router!.memUsedPct!.toStringAsFixed(0)}%',
+            Icons.sd_card_rounded, const Color(0xFF6A4CAF)),
+      if (m.router?.voltage != null)
+        _metricTile('الجهد', '${m.router!.voltage!.toStringAsFixed(1)}V',
+            Icons.bolt_rounded, const Color(0xFFF57C00)),
     ];
     final clients = m.clients;
+    final router = m.router;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -467,11 +681,163 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
           _kv('اسم البث (SSID)', m.essid!),
           const SizedBox(height: 8),
         ],
+        if (router != null) ...[
+          if (router.boardName != null) _kv('اللوحة', router.boardName!),
+          if (router.version != null) _kv('RouterOS', router.version!),
+          if (router.uptime != null) _kv('مدة التشغيل', router.uptime!),
+          const SizedBox(height: 8),
+        ],
         if (tiles.isNotEmpty) Wrap(spacing: 8, runSpacing: 8, children: tiles),
+        if (router != null)
+          ...router.wireless.map((w) => Padding(
+                padding: const EdgeInsets.only(top: 16),
+                child: _wirelessCard(context, w),
+              )),
+        if (router != null && router.interfaces.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          _interfacesSection(context, router.interfaces),
+        ],
         if (clients != null && clients.isNotEmpty) ...[
           const SizedBox(height: 16),
           _clientsSection(context, clients),
         ],
+      ],
+    );
+  }
+
+  /// صياغة سرعة (بت/ثانية) إلى نص مختصر: bps/Kbps/Mbps/Gbps.
+  static String _fmtBps(double? bps) {
+    if (bps == null) return '—';
+    if (bps >= 1e9) return '${(bps / 1e9).toStringAsFixed(2)} Gbps';
+    if (bps >= 1e6) return '${(bps / 1e6).toStringAsFixed(1)} Mbps';
+    if (bps >= 1e3) return '${(bps / 1e3).toStringAsFixed(0)} Kbps';
+    return '${bps.toStringAsFixed(0)} bps';
+  }
+
+  Widget _wirelessCard(BuildContext context, RouterWireless w) {
+    final hint = Theme.of(context).hintColor;
+    Widget row(String k, String? v) => (v == null || v.isEmpty)
+        ? const SizedBox.shrink()
+        : Padding(
+            padding: const EdgeInsets.symmetric(vertical: 2),
+            child: Row(children: [
+              SizedBox(width: 120, child: Text(k, style: TextStyle(fontSize: 12.5, color: hint))),
+              Expanded(
+                child: Text(v,
+                    textDirection: TextDirection.ltr,
+                    textAlign: TextAlign.right,
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+              ),
+            ]),
+          );
+    final chan = [
+      if (w.frequency != null) '${w.frequency} MHz',
+      if (w.channelWidth != null) w.channelWidth,
+      if (w.band != null) w.band,
+    ].whereType<String>().join(' · ');
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        border: Border.all(color: Theme.of(context).dividerColor),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            const Icon(Icons.wifi_tethering_rounded, size: 18),
+            const SizedBox(width: 6),
+            Text('لاسلكي: ${w.interfaceName}',
+                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+            const Spacer(),
+            if (w.registeredClients != null)
+              Text('${w.registeredClients} متصل',
+                  style: TextStyle(fontSize: 12, color: hint)),
+          ]),
+          const SizedBox(height: 8),
+          row('SSID', w.ssid),
+          row('الاسم', w.radioName),
+          row('الوضع', w.mode),
+          row('القناة/التردّد', chan.isEmpty ? null : chan),
+          row('النويز', w.noiseFloorDbm == null ? null : '${w.noiseFloorDbm!.toStringAsFixed(0)} dBm'),
+          row('CCQ', w.overallCcq == null ? null : '${w.overallCcq!.toStringAsFixed(0)}%'),
+          row('قوة الإرسال', w.txPower),
+          row('الريتات', w.supportedRates.isEmpty ? null : w.supportedRates.join(', ')),
+          if (!kIsWeb) ...[
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: _wifiBusy ? null : () => _editMikrotikWireless(w),
+                icon: const Icon(Icons.tune_rounded, size: 18),
+                label: const Text('تغيير إعدادات اللاسلكي'),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _interfacesSection(BuildContext context, List<RouterInterface> ifaces) {
+    final up = ifaces.where((i) => i.running).length;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const Icon(Icons.settings_ethernet_rounded, size: 18),
+            const SizedBox(width: 6),
+            Text(
+              'المنافذ ($up/${ifaces.length})',
+              style:
+                  const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        ...ifaces.map(
+          (i) => Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(
+              children: [
+                Container(
+                  width: 9,
+                  height: 9,
+                  decoration: BoxDecoration(
+                    color: i.running
+                        ? _online
+                        : Theme.of(context).disabledColor,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    i.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontSize: 13, fontWeight: FontWeight.w600),
+                  ),
+                ),
+                if (i.running && (i.rxBps != null || i.txBps != null)) ...[
+                  Icon(Icons.download_rounded,
+                      size: 13, color: Theme.of(context).hintColor),
+                  Text(_fmtBps(i.rxBps),
+                      style: TextStyle(
+                          fontSize: 11, color: Theme.of(context).hintColor)),
+                  const SizedBox(width: 6),
+                  Icon(Icons.upload_rounded,
+                      size: 13, color: Theme.of(context).hintColor),
+                  Text(_fmtBps(i.txBps),
+                      style: TextStyle(
+                          fontSize: 11, color: Theme.of(context).hintColor)),
+                ],
+              ],
+            ),
+          ),
+        ),
       ],
     );
   }
@@ -511,12 +877,27 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
                     size: 15, color: Theme.of(context).hintColor),
                 const SizedBox(width: 6),
                 Expanded(
-                  child: Text(
-                    c.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                        fontSize: 13, fontWeight: FontWeight.w600),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        c.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontSize: 13, fontWeight: FontWeight.w600),
+                      ),
+                      if (c.signalDbm != null || c.txRate != null)
+                        Text(
+                          [
+                            if (c.signalDbm != null) '${c.signalDbm!.toStringAsFixed(0)} dBm',
+                            if (c.ccq != null) 'CCQ ${c.ccq!.toStringAsFixed(0)}%',
+                            if (c.txRate != null) 'TX ${c.txRate}',
+                          ].join(' · '),
+                          textDirection: TextDirection.ltr,
+                          style: TextStyle(fontSize: 11, color: Theme.of(context).hintColor),
+                        ),
+                    ],
                   ),
                 ),
                 if (c.ip.isNotEmpty)
