@@ -1,8 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
+import 'package:encrypt/encrypt.dart' as aeslib;
 
 import '../models/network_device.dart';
 import 'device_live.dart';
@@ -938,18 +941,23 @@ List<ConnectedClient> _parseTplinkDhcp(String body) {
   return out;
 }
 
-/// يقرأ اسم الواي‑فاي والأجهزة المتصلة من راوتر TP-Link كلاسيكي.
+/// يقرأ اسم الواي‑فاي والأجهزة المتصلة من راوتر TP-Link.
+/// يكشف تلقائياً نوع Archer الحديث (SLP على :8443) ويوجّه إليه؛ وإلا الكلاسيكي.
 Future<DeviceLiveResult> fetchTplinkLive({
   required String host,
   required String username,
   required String password,
 }) async {
   final h = _host(host);
+  if (await _tplIsArcher(h)) {
+    return fetchTplinkArcherLive(host: h, password: password);
+  }
+  final user = username.trim().isEmpty ? 'admin' : username.trim();
   final client = HttpClient()
     ..connectionTimeout = _timeout
     ..badCertificateCallback = (_, _, _) => true;
   try {
-    final s = await _tplinkLogin(client, h, username, password);
+    final s = await _tplinkLogin(client, h, user, password);
     if (s == null) {
       return const DeviceLiveResult(
         online: true,
@@ -1051,11 +1059,16 @@ Future<({bool ok, String? error})> setTplinkWifi({
   String? wifiPassword,
 }) async {
   final h = _host(host);
+  if (await _tplIsArcher(h)) {
+    return setTplinkArcherWifi(
+        host: h, password: password, ssid: ssid, wifiPassword: wifiPassword);
+  }
+  final user = username.trim().isEmpty ? 'admin' : username.trim();
   final client = HttpClient()
     ..connectionTimeout = _timeout
     ..badCertificateCallback = (_, _, _) => true;
   try {
-    var s = await _tplinkLogin(client, h, username, password);
+    var s = await _tplinkLogin(client, h, user, password);
     if (s == null) {
       return (ok: false, error: 'تعذّر تسجيل الدخول للراوتر (تحقّق من كلمة المرور).');
     }
@@ -1067,7 +1080,7 @@ Future<({bool ok, String? error})> setTplinkWifi({
       await _tplGet(client, h, s.cookie, s.token,
           _tplSecuritySaveUrl(s.token, secPara, wifiPassword));
       await Future<void>.delayed(const Duration(seconds: 4));
-      s = await _tplinkLogin(client, h, username, password) ?? s;
+      s = await _tplinkLogin(client, h, user, password) ?? s;
     }
     // 2) اسم الشبكة (SSID) — صفحة اللاسلكي.
     final wlan = await _tplGet(client, h, s.cookie, s.token, 'WlanNetworkRpm.htm');
@@ -1077,6 +1090,366 @@ Future<({bool ok, String? error})> setTplinkWifi({
         _tplWlanSaveUrl(s.token, wlanPara, ssid));
     await Future<void>.delayed(const Duration(seconds: 3));
     return (ok: true, error: null);
+  } catch (e) {
+    return (ok: false, error: 'تعذّر تطبيق الإعدادات: ${_short(e)}');
+  } finally {
+    client.close(force: true);
+  }
+}
+
+// ======================= TP-Link Archer — بروتوكول SLP (منفذ 8443) =======================
+// أجهزة Archer الحديثة (مثل Archer C20 v6): واجهة SPA على :8443، دخول بكلمة مرور فقط
+// (اسم المستخدم دائماً admin). التشفير = شيفرة XOR مزدوجة لكلمة المرور + RSA + قناة AES.
+// الوصفة مؤكّدة byte-exact من HAR + اختبار حيّ على جهاز حقيقي (2026-12-11). كل الطلبات
+// POST /?code=N&asyn=M[&id=..]: HTTP_READ=2, HTTP_WRITE=1, HTTP_AUTH=7, HTTP_OP_GDPRCFG=16.
+// قيد: الجهاز يسمح بجلسة أدمن واحدة؛ إن كان أحد داخلاً تُرفض القراءة (403).
+
+const String _slpDict =
+    'yLwVl0zKqws7LgKPRQ84Mdt708T1qQ3Ha7xv3H7NyU84p21BriUWBU43odz3iP4rBL3cD02KZciXTysVXiV8ngg6vL48rPJyAUw0HurW20xqxv9aYb4M9wK1Ae0wlro510qXeU07kV57fQMc8L6aLgMLwygtc0F10a0Dg70TOoouyFhdysuRMO51yY5ZlOZZLEal1h0t9YQW0Ko7oBwmCAHoic4HYbUyVeU3sfQ1xtXcPcf1aT303wAQhv66qzW';
+
+final Random _slpRng = Random.secure();
+
+/// شيفرة TP-Link XOR (securityEncode): تدمج [t] و[r] حرفاً بحرف عبر قاموس [dict].
+/// للطرف الفارغ يُستخدم 187. كلمة المرور تمرّ بها مرّتين (تشفير مزدوج).
+String _slpEncrypt(String t, [String? r, String? dict]) {
+  r ??= 'RDpbLfCPsJZ7fiv';
+  final n = dict ?? _slpDict;
+  final p = n.length;
+  final h = t.length, a = r.length;
+  final c = a < h ? h : a;
+  final sb = StringBuffer();
+  for (var y = 0; y < c; y++) {
+    var i = 187, s = 187;
+    if (h <= y) {
+      s = r.codeUnitAt(y);
+    } else if (a <= y) {
+      i = t.codeUnitAt(y);
+    } else {
+      i = t.codeUnitAt(y);
+      s = r.codeUnitAt(y);
+    }
+    sb.write(n[((i ^ s) % p + p) % p]);
+  }
+  return sb.toString();
+}
+
+/// RSA PKCS#1 v1.5 (نوع 2) لكتلة قصيرة؛ مفتاح hex. يُرجّع hex زوجي الطول.
+String _slpRsaBlock(String str, BigInt n, BigInt e) {
+  final k = (n.bitLength + 7) >> 3;
+  final msg = utf8.encode(str);
+  final ba = Uint8List(k);
+  var p = k;
+  for (var i = msg.length - 1; i >= 0; i--) {
+    ba[--p] = msg[i];
+  }
+  ba[--p] = 0;
+  while (p > 2) {
+    ba[--p] = _slpRng.nextInt(255) + 1; // بايت حشو غير صفري
+  }
+  ba[--p] = 2;
+  ba[--p] = 0;
+  var m = BigInt.zero;
+  for (final b in ba) {
+    m = (m << 8) + BigInt.from(b);
+  }
+  var h = m.modPow(e, n).toRadixString(16);
+  if (h.length.isOdd) h = '0$h';
+  return h;
+}
+
+/// RSA لسلسلة أطول: تقسيم لقطع 53 بايت وربط النواتج hex.
+String _slpRsaStr(String str, BigInt n, BigInt e) {
+  final sb = StringBuffer();
+  var pos = 0;
+  while (pos < str.length) {
+    final end = (pos + 53 <= str.length) ? pos + 53 : str.length;
+    sb.write(_slpRsaBlock(str.substring(pos, end), n, e));
+    pos += 53;
+  }
+  return sb.toString();
+}
+
+String _slp16() {
+  final sb = StringBuffer();
+  while (sb.length < 16) {
+    sb.write(_slpRng.nextInt(10));
+  }
+  return sb.toString().substring(0, 16);
+}
+
+String _slpAesEnc(String key, String iv, String plain) {
+  final enc = aeslib.Encrypter(
+      aeslib.AES(aeslib.Key.fromUtf8(key), mode: aeslib.AESMode.cbc));
+  return enc.encrypt(plain, iv: aeslib.IV.fromUtf8(iv)).base64;
+}
+
+String _slpAesDec(String key, String iv, String b64) {
+  final enc = aeslib.Encrypter(
+      aeslib.AES(aeslib.Key.fromUtf8(key), mode: aeslib.AESMode.cbc));
+  return enc.decrypt(aeslib.Encrypted.fromBase64(b64.trim()),
+      iv: aeslib.IV.fromUtf8(iv));
+}
+
+class _ArcherSession {
+  final BigInt n, e;
+  final int seq;
+  final String key, iv, id;
+  _ArcherSession(this.n, this.e, this.seq, this.key, this.iv, this.id);
+}
+
+Future<({int status, String body})> _slpPost(
+    HttpClient c, String host, String path, String body) async {
+  final bytes = utf8.encode(body);
+  final req = await c.postUrl(Uri.parse('https://$host:8443$path'));
+  req.followRedirects = false;
+  req.headers.set('Content-Type', 'text/plain;charset=UTF-8');
+  req.headers.set('Accept', 'text/plain, */*; q=0.01');
+  req.headers.set('Origin', 'https://$host:8443');
+  req.headers.set('Referer', 'https://$host:8443/');
+  req.headers.set('X-Requested-With', 'XMLHttpRequest');
+  // مهم: تعيين الطول صراحةً (حتى للجسم الفارغ) لإرسال Content-Length بدل
+  // ترميز chunked — وإلا يعطي الخادم 408 ولا يُصدر مفتاح RSA عند getRsa.
+  req.contentLength = bytes.length;
+  if (bytes.isNotEmpty) req.add(bytes);
+  final resp = await req.close().timeout(_timeout);
+  final text = await resp.transform(utf8.decoder).join();
+  return (status: resp.statusCode, body: text);
+}
+
+/// مصافحة الدخول الكاملة لـ Archer SLP. يُرجّع جلسة (مع مفاتيح AES) أو رمي خطأ موصوف.
+Future<_ArcherSession> _archerLogin(
+    HttpClient c, String host, String password) async {
+  // 1) loginCheck → T (المفتاح) + DICT (القاموس)
+  var r = await _slpPost(c, host, '/?code=2&asyn=1', '');
+  final lines = r.body.split('\r\n');
+  if (lines.length < 5 || lines[3].isEmpty || lines[4].isEmpty) {
+    throw const _ArcherError('تعذّر بدء الدخول (استجابة غير متوقّعة).');
+  }
+  final t = lines[3], dict = lines[4];
+  // 2) get → مفتاح RSA + seq
+  r = await _slpPost(c, host, '/?code=16&asyn=0', 'get');
+  final g = r.body.split('\r\n');
+  if (g.length < 4 || g[1].isEmpty || g[2].isEmpty) {
+    throw const _ArcherError(
+        'الجهاز مشغول (جلسة أدمن أخرى نشطة). أغلق متصفح الراوتر وأعد المحاولة.');
+  }
+  final e = BigInt.parse(g[1], radix: 16);
+  final n = BigInt.parse(g[2], radix: 16);
+  final seq = int.tryParse(g[3].trim()) ?? 0;
+  // 3) login — كلمة المرور: تشفير مزدوج ثم دمج مع T عبر DICT
+  final loginId = _slpEncrypt(t, _slpEncrypt(password), dict);
+  final id = Uri.encodeComponent(loginId);
+  r = await _slpPost(c, host, '/?code=7&asyn=0&id=$id', '');
+  if (!r.body.startsWith('00000')) {
+    throw const _ArcherError('كلمة المرور غير صحيحة أو الجهاز مقفل مؤقتاً.');
+  }
+  // 4) set — مفتاح AES مشفّر بـ RSA
+  final key = _slp16(), iv = _slp16();
+  await _slpPost(
+      c, host, '/?code=16&asyn=0&id=$id', 'set ${_slpRsaStr('k=$key&i=$iv', n, e)}');
+  // 5) enable — تفعيل التشفير
+  await _slpPost(c, host, '/?code=16&asyn=0', 'enable');
+  return _ArcherSession(n, e, seq, key, iv, id);
+}
+
+class _ArcherError implements Exception {
+  final String message;
+  const _ArcherError(this.message);
+  @override
+  String toString() => message;
+}
+
+/// قراءة كتلة بيانات (code=2) عبر قناة AES. يُرجّع النص المفكوك أو null.
+Future<String?> _archerRead(
+    HttpClient c, String host, _ArcherSession s, String instr) async {
+  final data = _slpAesEnc(s.key, s.iv, instr);
+  final sign =
+      _slpRsaStr('k=${s.key}&i=${s.iv}&s=${s.seq + data.length}', s.n, s.e);
+  final r = await _slpPost(c, host, '/?code=2&asyn=1&id=${s.id}',
+      'sign=$sign\r\ndata=$data');
+  if (r.status != 200) return null;
+  try {
+    return _slpAesDec(s.key, s.iv, r.body);
+  } catch (_) {
+    return null;
+  }
+}
+
+/// كتابة كتلة بيانات (code=1) عبر قناة AES.
+Future<bool> _archerWrite(
+    HttpClient c, String host, _ArcherSession s, String payload) async {
+  final data = _slpAesEnc(s.key, s.iv, payload);
+  final sign =
+      _slpRsaStr('k=${s.key}&i=${s.iv}&s=${s.seq + data.length}', s.n, s.e);
+  final r = await _slpPost(c, host, '/?code=1&asyn=0&id=${s.id}',
+      'sign=$sign\r\ndata=$data');
+  if (r.status != 200) return false;
+  final dec = (() {
+    try {
+      return _slpAesDec(s.key, s.iv, r.body);
+    } catch (_) {
+      return r.body;
+    }
+  })();
+  return dec.startsWith('00000');
+}
+
+/// يحوّل نص كتلة (`id ..\r\n<field> <value>..`) إلى خريطة الحقل→القيمة (أول ظهور).
+/// القيم مُرمّزة URL (مثل %20) → تُفكّ.
+Map<String, String> _archerFields(String block) {
+  final out = <String, String>{};
+  for (final line in block.split('\r\n')) {
+    if (line.isEmpty || line.startsWith('0000') || line.startsWith('id ')) {
+      continue;
+    }
+    final sp = line.indexOf(' ');
+    if (sp <= 0) continue;
+    final key = line.substring(0, sp);
+    if (out.containsKey(key)) continue;
+    out[key] = _slpDecode(line.substring(sp + 1));
+  }
+  return out;
+}
+
+/// فكّ ترميز قيمة من TP-Link (encodeURIComponent). آمن ضدّ القيم غير المُرمّزة.
+String _slpDecode(String v) {
+  try {
+    return Uri.decodeComponent(v);
+  } catch (_) {
+    return v;
+  }
+}
+
+/// يستخرج أسماء الأجهزة المتصلة من كتلة DHCP (9): أسطر `hostName <idx> <name>`.
+/// الكتلة تمثّل قائمة عملاء DHCP النشطة في الراوتر، لذا نعتبرها متصلة الآن.
+List<ConnectedClient> _archerHosts(String block) {
+  final out = <ConnectedClient>[];
+  for (final line in block.split('\r\n')) {
+    if (!line.startsWith('hostName ')) continue;
+    final rest = line.substring('hostName '.length);
+    final sp = rest.indexOf(' ');
+    if (sp < 0) continue;
+    final name = _slpDecode(rest.substring(sp + 1).trim());
+    if (name.isEmpty) continue;
+    out.add(ConnectedClient(name: name, online: true));
+  }
+  return out;
+}
+
+/// يكشف إن كان الراوتر من نوع Archer الحديث (يحوّل إلى :8443) عبر طلب تحويل سريع.
+Future<bool> _tplIsArcher(String host) async {
+  final c = HttpClient()
+    ..connectionTimeout = const Duration(seconds: 5)
+    ..badCertificateCallback = (_, _, _) => true;
+  try {
+    final req = await c.getUrl(Uri.parse('http://$host/'));
+    req.followRedirects = false;
+    final resp = await req.close().timeout(const Duration(seconds: 5));
+    final loc = resp.headers.value('location') ?? '';
+    await resp.drain<void>();
+    return loc.contains(':8443');
+  } catch (_) {
+    return false;
+  } finally {
+    c.close(force: true);
+  }
+}
+
+/// يقرأ اسم الواي‑فاي (2.4G) وعدد/أسماء المتصلين من راوتر TP-Link Archer (SLP).
+Future<DeviceLiveResult> fetchTplinkArcherLive({
+  required String host,
+  required String password,
+}) async {
+  final h = _host(host);
+  final client = HttpClient()
+    ..connectionTimeout = _timeout
+    ..badCertificateCallback = (_, _, _) => true;
+  try {
+    final s = await _archerLogin(client, h, password);
+    String? ssid;
+    final b24 = await _archerRead(client, h, s, '33|1,1,0');
+    if (b24 != null) {
+      final f = _archerFields(b24);
+      final v = f['cSsid'];
+      if (v != null && v.isNotEmpty) ssid = v;
+    }
+    var clients = const <ConnectedClient>[];
+    final hosts = await _archerRead(client, h, s, '9|1,0,0');
+    if (hosts != null) clients = _archerHosts(hosts);
+
+    final m = NetworkDeviceMetrics(
+      essid: (ssid != null && ssid.isNotEmpty) ? ssid : null,
+      clients: clients.isEmpty ? null : clients,
+      fetchedAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    if (m.hasAnyValue) return DeviceLiveResult(online: true, metrics: m);
+    return const DeviceLiveResult(online: true, error: 'تعذّر قراءة تفاصيل الراوتر.');
+  } on _ArcherError catch (e) {
+    return DeviceLiveResult(online: true, error: e.message);
+  } catch (e) {
+    return DeviceLiveResult(online: true, error: 'تعذّر قراءة الراوتر: ${_short(e)}');
+  } finally {
+    client.close(force: true);
+  }
+}
+
+/// يغيّر اسم الواي‑فاي (SSID) و/أو كلمة المرور لراوتر TP-Link Archer (SLP) — النطاقان.
+/// read-modify-write: نقرأ الكتلة 33 لكل نطاق ونعيد كتابتها بتغيير cSsid/cPskSecret فقط
+/// (نحافظ على إعدادات الأمان). التغيير يقطع المتصلين لحظات.
+Future<({bool ok, String? error})> setTplinkArcherWifi({
+  required String host,
+  required String password,
+  required String ssid,
+  String? wifiPassword,
+}) async {
+  final h = _host(host);
+  final client = HttpClient()
+    ..connectionTimeout = _timeout
+    ..badCertificateCallback = (_, _, _) => true;
+  try {
+    final s = await _archerLogin(client, h, password);
+    // الحقول التي يرسلها التطبيق الأصلي عند الحفظ (نحافظ على الأمان كما هو).
+    const keep = [
+      'bEnable',
+      'bBcastSsid',
+      'bSecurityEnable',
+      'uAuthType',
+      'uWEPSecOpt',
+      'uRadiusSecOpt',
+      'uPSKSecOpt',
+      'uRadiusEncryptType',
+      'uPSKEncryptType',
+      'uRadiusIp',
+      'uRadiusPort',
+      'cRadiusSecret',
+      'uKeyType',
+      'uDefaultKey',
+    ];
+    for (final band in ['1', '2']) {
+      final block = await _archerRead(client, h, s, '33|$band,1,0');
+      if (block == null) {
+        return (ok: false, error: 'تعذّر قراءة إعدادات النطاق $band.');
+      }
+      final f = _archerFields(block);
+      String enc(String v) => Uri.encodeComponent(v);
+      final sb = StringBuffer();
+      sb.write('id 33|$band,1,0\r\n');
+      for (final k in keep) {
+        if (f.containsKey(k)) sb.write('$k ${enc(f[k]!)}\r\n');
+      }
+      sb.write('cSsid ${enc(ssid)}\r\n');
+      final pw = (wifiPassword != null && wifiPassword.isNotEmpty)
+          ? wifiPassword
+          : f['cPskSecret'];
+      if (pw != null && pw.isNotEmpty) sb.write('cPskSecret ${enc(pw)}\r\n');
+      sb.write('id 32|$band,0,0\r\nbEnabled 1\r\n');
+      final ok = await _archerWrite(client, h, s, sb.toString());
+      if (!ok) return (ok: false, error: 'تعذّر حفظ إعدادات النطاق $band.');
+      await Future<void>.delayed(const Duration(seconds: 2));
+    }
+    return (ok: true, error: null);
+  } on _ArcherError catch (e) {
+    return (ok: false, error: e.message);
   } catch (e) {
     return (ok: false, error: 'تعذّر تطبيق الإعدادات: ${_short(e)}');
   } finally {
