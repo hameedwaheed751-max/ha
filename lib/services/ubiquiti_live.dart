@@ -55,6 +55,18 @@ Future<({bool ok, String? error})> setMikrotikWireless({
   );
 }
 
+Future<({bool ok, String? error})> setUbiquitiWireless({
+  required String host,
+  required String username,
+  required String password,
+  required Map<String, String> changes,
+}) async {
+  return (
+    ok: false,
+    error: 'تعديل إعدادات الجهاز يعمل على تطبيق الأندرويد وأنت على شبكة الشركة أو VPN.'
+  );
+}
+
 Future<DeviceLiveResult> fetchHuaweiLive({
   required String host,
   required String username,

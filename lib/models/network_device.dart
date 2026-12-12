@@ -324,6 +324,7 @@ class RouterWireless {
     this.txPower,
     this.registeredClients,
     this.status,
+    this.editable = false,
   });
 
   final String interfaceName; // wlan1
@@ -342,6 +343,9 @@ class RouterWireless {
   final String? txPower;
   final int? registeredClients;
   final String? status; // running-ap ...
+
+  /// هل يدعم التطبيق تغيير إعدادات هذه البطاقة حيّاً (MikroTik). UBNT: قراءة فقط حالياً.
+  final bool editable;
 }
 
 /// معلومات نظام راوتر توزيع (MikroTik RouterOS): مورد النظام + المنافذ.

@@ -443,6 +443,103 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
     }
   }
 
+  /// خيارات عرض القناة لأجهزة airOS (أرقام ميغاهرتز) مع إدراج القيمة الحالية.
+  static List<String> _ubntWidthOptions(RouterWireless w) {
+    final list = ['5', '10', '20', '40'];
+    final cur = RegExp(r'\d+').firstMatch(w.channelWidth ?? '')?.group(0);
+    if (cur != null && !list.contains(cur)) list.insert(0, cur);
+    return list;
+  }
+
+  /// حوار تغيير تردّد/عرض قناة جهاز Ubiquiti/airOS بقوائم اختيار. يُطبّق حيّاً
+  /// عبر [setUbiquitiWireless] (نموذج link.cgi + apply.cgi). ⚠️ يقطع المتصلين.
+  Future<void> _editUbiquitiWireless(RouterWireless w) async {
+    final password = await DeviceCredentialsStore.getPassword(_d.id);
+    if (!mounted) return;
+    if (_d.username.isEmpty || password == null || password.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('أضف اسم المستخدم وكلمة مرور الجهاز أولاً (زر «تعديل»).'),
+      ));
+      return;
+    }
+    final freqs = _freqOptions(w);
+    final widths = _ubntWidthOptions(w);
+    final curWidth = RegExp(r'\d+').firstMatch(w.channelWidth ?? '')?.group(0) ?? '20';
+    var freq = (w.frequency != null && freqs.contains(w.frequency))
+        ? w.frequency!
+        : (freqs.isNotEmpty ? freqs.first : '');
+    var width = widths.contains(curWidth) ? curWidth : widths.first;
+
+    Widget dropdown(String label, String value, List<String> items,
+            ValueChanged<String> onCh) =>
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: DropdownButtonFormField<String>(
+            initialValue: items.contains(value) ? value : items.first,
+            isExpanded: true,
+            decoration: InputDecoration(labelText: label),
+            items: items
+                .map((e) => DropdownMenuItem(
+                    value: e,
+                    child: Text(e, textDirection: TextDirection.ltr)))
+                .toList(),
+            onChanged: (v) => onCh(v ?? value),
+          ),
+        );
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: Text('إعدادات اللاسلكي: ${w.interfaceName}'),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              dropdown('التردّد (MHz)', freq, freqs, (v) => setLocal(() => freq = v)),
+              dropdown('عرض القناة (MHz)', width, widths, (v) => setLocal(() => width = v)),
+              const SizedBox(height: 10),
+              Text(
+                '⚠️ تغيير التردّد أو عرض القناة يقطع الوصلة والمتصلين لحظة التطبيق، '
+                'وقد لا ترجع أجهزتهم إن كانت مقفّلة على التردّد القديم.',
+                style: TextStyle(fontSize: 12, color: Theme.of(ctx).colorScheme.error),
+              ),
+            ]),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('تطبيق')),
+          ],
+        ),
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    final changes = <String, String>{};
+    if (freq.isNotEmpty && freq != (w.frequency ?? '')) changes['frequency'] = freq;
+    if (width.isNotEmpty && width != curWidth) changes['channelWidth'] = width;
+    if (changes.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('لا توجد تغييرات.')));
+      return;
+    }
+
+    setState(() => _wifiBusy = true);
+    final res = await setUbiquitiWireless(
+      host: _d.host,
+      username: _d.username,
+      password: password,
+      changes: changes,
+    );
+    if (!mounted) return;
+    setState(() => _wifiBusy = false);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(res.ok
+          ? 'تمّ تطبيق التردّد ✅ (قد ينقطع الاتصال لثوانٍ)'
+          : (res.error ?? 'تعذّر تطبيق الإعدادات.')),
+      backgroundColor: res.ok ? null : Theme.of(context).colorScheme.error,
+      duration: const Duration(seconds: 4),
+    ));
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -763,12 +860,16 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
           row('CCQ', w.overallCcq == null ? null : '${w.overallCcq!.toStringAsFixed(0)}%'),
           row('قوة الإرسال', w.txPower),
           row('الريتات', w.supportedRates.isEmpty ? null : w.supportedRates.join(', ')),
-          if (!kIsWeb) ...[
+          if (!kIsWeb && w.editable) ...[
             const SizedBox(height: 10),
             SizedBox(
               width: double.infinity,
               child: OutlinedButton.icon(
-                onPressed: _wifiBusy ? null : () => _editMikrotikWireless(w),
+                onPressed: _wifiBusy
+                    ? null
+                    : () => _d.vendor == NetworkDeviceVendor.ubiquiti
+                        ? _editUbiquitiWireless(w)
+                        : _editMikrotikWireless(w),
                 icon: const Icon(Icons.tune_rounded, size: 18),
                 label: const Text('تغيير إعدادات اللاسلكي'),
               ),

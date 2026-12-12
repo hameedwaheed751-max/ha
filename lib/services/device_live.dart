@@ -25,13 +25,26 @@ double? _d(Object? v) {
 
 /// يحوّل JSON من status.cgi (Ubiquiti/airMAX) إلى [NetworkDeviceMetrics].
 /// التحليل دفاعي لأن أسماء الحقول تختلف بين الإصدارات.
-NetworkDeviceMetrics parseAirMaxStatus(Map<dynamic, dynamic> json) {
+NetworkDeviceMetrics parseAirMaxStatus(
+  Map<dynamic, dynamic> json, {
+  Object? iflist,
+  Object? sta,
+}) {
   final w = json['wireless'] is Map
       ? json['wireless'] as Map<dynamic, dynamic>
       : const {};
   final ccq = _d(w['ccq']); // 0..1000 في airMAX.
   final dist = _d(w['distance']);
   final essid = w['essid'] is String ? (w['essid'] as String).trim() : null;
+  final clients = parseAirMaxStations(sta);
+  final sys = parseAirMaxSystem(json, iflist: iflist);
+  final hasSys = sys.boardName != null ||
+      sys.version != null ||
+      sys.cpuLoadPct != null ||
+      sys.memTotal != null ||
+      sys.interfaces.isNotEmpty ||
+      sys.wireless.any(
+          (x) => x.ssid != null || x.frequency != null || x.mode != null);
   return NetworkDeviceMetrics(
     ccqPercent: ccq == null ? null : ccq / 10,
     signalDbm: _d(w['signal']),
@@ -41,8 +54,118 @@ NetworkDeviceMetrics parseAirMaxStatus(Map<dynamic, dynamic> json) {
     rxRateMbps: _d(w['rxrate'] ?? w['rx_rate']),
     essid: (essid != null && essid.isNotEmpty) ? essid : null,
     distanceKm: dist == null ? null : dist / 1000,
+    clients: clients.isEmpty ? null : clients,
+    router: hasSys ? sys : null,
     fetchedAt: DateTime.now().millisecondsSinceEpoch,
   );
+}
+
+/// يبني معلومات نظام airOS (اللوحة/الإصدار/المعالج/الذاكرة/التشغيل) + بطاقة
+/// اللاسلكي الواحدة + منافذ الإيثرنت من `status.cgi` و`iflist.cgi`.
+RouterSystemInfo parseAirMaxSystem(Map<dynamic, dynamic> json, {Object? iflist}) {
+  final h = json['host'] is Map ? json['host'] as Map : const {};
+  final up = _d(h['uptime']);
+  return RouterSystemInfo(
+    boardName: _str(h['devmodel'])?.trim() ?? _str(h['hostname']),
+    version: _str(h['fwversion']),
+    cpuLoadPct: _d(h['cpuload']),
+    uptime: up == null ? null : _fmtUptime(up.round()),
+    memFree: _int(h['freeram']),
+    memTotal: _int(h['totalram']),
+    interfaces: parseAirMaxPorts(iflist),
+    wireless: [parseAirMaxWireless(json)],
+  );
+}
+
+/// بطاقة اللاسلكي الواحدة في airMAX: التردّد/القناة/الوضع/النويز/CCQ/قوة الإرسال.
+RouterWireless parseAirMaxWireless(Map<dynamic, dynamic> json) {
+  final w = json['wireless'] is Map ? json['wireless'] as Map : const {};
+  final ccq = _d(w['ccq']); // 0..1000
+  final chan = _int(w['channel']);
+  // frequency يأتي كنص «2467 MHz» → نأخذ الرقم فقط.
+  final freq = _d(w['frequency'])?.round();
+  final cw = _int(w['chanbw'] ?? w['chwidth']);
+  return RouterWireless(
+    interfaceName: _str(w['devname']) ?? 'ath0',
+    ssid: _str(w['essid']),
+    mode: _str(w['mode']),
+    channelWidth: cw == null ? null : '${cw}MHz',
+    frequency: freq?.toString(),
+    band: chan == null ? null : 'قناة $chan',
+    noiseFloorDbm: _d(w['noisef'] ?? w['noise']),
+    overallCcq: ccq == null ? null : ccq / 10,
+    txPower: _d(w['txpower']) == null ? null : '${_d(w['txpower'])!.round()} dBm',
+    registeredClients: _int(w['count']),
+    status: _str(w['opmode']),
+    editable: true, // تغيير التردّد/القناة مدعوم حيّاً (setUbiquitiWireless).
+  );
+}
+
+/// يحوّل `iflist.cgi` إلى قائمة منافذ الإيثرنت الفيزيائية (eth*) فقط.
+List<RouterInterface> parseAirMaxPorts(Object? iflist) {
+  final root = iflist is Map ? iflist['interfaces'] : iflist;
+  final list = root is List ? root : const [];
+  final out = <RouterInterface>[];
+  for (final e in list) {
+    if (e is! Map) continue;
+    final name = _str(e['ifname']) ?? '';
+    if (!name.startsWith('eth')) continue; // منافذ سلكية فقط
+    final st = e['status'] is List && (e['status'] as List).isNotEmpty
+        ? (e['status'] as List).first
+        : null;
+    final plugged = st is Map ? (_int(st['plugged']) ?? 0) == 1 : false;
+    final speed = st is Map ? _int(st['speed']) : null;
+    out.add(RouterInterface(
+      name: name,
+      type: 'ether',
+      running: plugged,
+      linkRate: (plugged && speed != null && speed > 0) ? '${speed}Mbps' : null,
+    ));
+  }
+  return out;
+}
+
+/// يحوّل `sta.cgi` (قائمة المحطّات المتصلة بنقطة airMAX) إلى [ConnectedClient].
+List<ConnectedClient> parseAirMaxStations(Object? sta) {
+  final list = sta is List
+      ? sta
+      : (sta is Map && sta['sta'] is List ? sta['sta'] as List : const []);
+  final out = <ConnectedClient>[];
+  for (final e in list) {
+    if (e is! Map) continue;
+    final mac = _str(e['mac']) ?? '';
+    final ip = _str(e['lastip']) ?? '';
+    final nm = _str(e['name']);
+    final tx = _d(e['tx']);
+    final rx = _d(e['rx']);
+    final up = _d(e['uptime']);
+    out.add(ConnectedClient(
+      name: (nm != null && nm.isNotEmpty) ? nm : (ip.isNotEmpty ? ip : mac),
+      ip: ip,
+      mac: mac,
+      online: true,
+      wifi: true,
+      signalDbm: _d(e['signal']),
+      ccq: _d(e['ccq']),
+      txRate: tx == null ? null : '${tx.round()}Mbps',
+      rxRate: rx == null ? null : '${rx.round()}Mbps',
+      uptime: up == null ? null : _fmtUptime(up.round()),
+    ));
+  }
+  return out;
+}
+
+/// يصيغ ثوانٍ إلى «Xd Yh Zm» مختصر.
+String _fmtUptime(int seconds) {
+  final d = seconds ~/ 86400;
+  final h = (seconds % 86400) ~/ 3600;
+  final m = (seconds % 3600) ~/ 60;
+  final parts = <String>[
+    if (d > 0) '${d}d',
+    if (h > 0) '${h}h',
+    if (m > 0 || (d == 0 && h == 0)) '${m}m',
+  ];
+  return parts.join(' ');
 }
 
 /// يحوّل مدخلة من جدول تسجيل MikroTik (REST: interface/wireless/registration-table)
@@ -244,6 +367,7 @@ List<RouterWireless> parseMikrotikWireless(
       txPower: _str(e['tx-power']) ?? _str(e['tx-power-mode']),
       registeredClients: _int(m['registered-clients']),
       status: _str(m['status']),
+      editable: true,
     ));
   }
   return out;

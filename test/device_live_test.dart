@@ -325,4 +325,97 @@ void main() {
     const e = DeviceLiveResult(online: false, error: 'فشل');
     expect(e.error, 'فشل');
   });
+
+  // ===== airMAX (Ubiquiti airOS XM) — بيانات NanoStation M2 حقيقية =====
+  final airStatus = {
+    'host': {
+      'uptime': 48268,
+      'fwversion': 'v6.3.24',
+      'devmodel': 'NanoStation M2 ',
+      'totalram': 30220288,
+      'freeram': 4812800,
+      'cpuload': 84.0,
+    },
+    'wireless': {
+      'mode': 'ap',
+      'essid': 'Hamwdy',
+      'channel': 12,
+      'frequency': '2467 MHz',
+      'opmode': '11nght20',
+      'txpower': 25,
+      'chanbw': 20,
+      'noisef': -90,
+      'ccq': 921,
+      'count': 4,
+      'devname': 'ath0',
+    },
+  };
+  final airIflist = {
+    'interfaces': [
+      {'ifname': 'ath0', 'status': [{'plugged': 1, 'speed': 130}]},
+      {'ifname': 'br0', 'status': [{'plugged': 1, 'speed': 0}]},
+      {'ifname': 'eth0', 'status': [{'plugged': 1, 'speed': 10, 'duplex': 1}]},
+      {'ifname': 'eth1', 'status': [{'plugged': 0, 'speed': 0}]},
+    ],
+  };
+  final airSta = [
+    {'mac': '74:3F:C2:3D:2A:99', 'name': '', 'lastip': '192.168.1.55',
+     'tx': 117.0, 'rx': 52.0, 'signal': -49, 'ccq': 72, 'uptime': 12330},
+  ];
+
+  test('parseAirMaxSystem reads board/version/cpu/mem + one wireless card', () {
+    final sys = parseAirMaxSystem(airStatus, iflist: airIflist);
+    expect(sys.boardName, 'NanoStation M2');
+    expect(sys.version, 'v6.3.24');
+    expect(sys.cpuLoadPct, 84.0);
+    expect(sys.memTotal, 30220288);
+    expect(sys.uptime, '13h 24m'); // 48268s ≈ 13h 24m
+    expect(sys.wireless, hasLength(1));
+  });
+
+  test('parseAirMaxWireless maps frequency/channel/width/ccq/txpower', () {
+    final w = parseAirMaxWireless(airStatus);
+    expect(w.interfaceName, 'ath0');
+    expect(w.ssid, 'Hamwdy');
+    expect(w.mode, 'ap');
+    expect(w.frequency, '2467');
+    expect(w.band, 'قناة 12');
+    expect(w.channelWidth, '20MHz');
+    expect(w.overallCcq, closeTo(92.1, 0.01)); // 921/10
+    expect(w.txPower, '25 dBm');
+    expect(w.registeredClients, 4);
+    expect(w.editable, isTrue); // تغيير التردّد مدعوم (setUbiquitiWireless)
+  });
+
+  test('parseAirMaxPorts returns only physical eth* ports', () {
+    final ports = parseAirMaxPorts(airIflist);
+    expect(ports.map((p) => p.name), ['eth0', 'eth1']);
+    expect(ports[0].running, isTrue);
+    expect(ports[0].linkRate, '10Mbps');
+    expect(ports[1].running, isFalse);
+    expect(ports[1].linkRate, isNull);
+  });
+
+  test('parseAirMaxStations maps signal/ccq/rates, falls back to IP for name', () {
+    final cs = parseAirMaxStations(airSta);
+    expect(cs, hasLength(1));
+    expect(cs[0].name, '192.168.1.55'); // name فارغ → IP
+    expect(cs[0].mac, '74:3F:C2:3D:2A:99');
+    expect(cs[0].online, isTrue);
+    expect(cs[0].wifi, isTrue);
+    expect(cs[0].signalDbm, -49);
+    expect(cs[0].ccq, 72);
+    expect(cs[0].txRate, '117Mbps');
+    expect(cs[0].rxRate, '52Mbps');
+  });
+
+  test('parseAirMaxStatus attaches router + clients', () {
+    final m = parseAirMaxStatus(airStatus, iflist: airIflist, sta: airSta);
+    expect(m.essid, 'Hamwdy');
+    expect(m.ccqPercent, closeTo(92.1, 0.01));
+    expect(m.router, isNotNull);
+    expect(m.router!.interfaces, hasLength(2));
+    expect(m.clients, hasLength(1));
+    expect(m.hasAnyValue, isTrue);
+  });
 }

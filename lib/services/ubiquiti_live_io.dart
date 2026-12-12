@@ -42,6 +42,25 @@ Future<HttpClientResponse> _get(
   return req.close().timeout(_timeout);
 }
 
+/// GET يرجع JSON مُحلَّلاً، أو null عند أي خطأ/رد غير JSON (قراءة أفضل-جهد).
+Future<Object?> _getJsonSafe(
+  HttpClient c,
+  String url,
+  List<Cookie>? cookies,
+) async {
+  try {
+    final r = await _get(c, url, cookies);
+    if (r.statusCode != 200) {
+      await r.drain<void>();
+      return null;
+    }
+    final body = await r.transform(utf8.decoder).join();
+    return jsonDecode(body);
+  } catch (_) {
+    return null;
+  }
+}
+
 /// اتصال HTTP خام على سوكِت واحد لخوادم هواوي ONT القديمة — يتجاوز تعقيدات
 /// HttpClient في dart (Broken pipe / Connection closed / جسم فارغ) بالتحكّم الكامل
 /// في السوكِت: keep-alive حقيقي (كل الطلبات على نفس السوكِت)، وقراءة الجسم بـ
@@ -338,7 +357,13 @@ Future<DeviceLiveResult> fetchUbiquitiLive({
         );
       }
       if (json is Map) {
-        return DeviceLiveResult(online: true, metrics: parseAirMaxStatus(json));
+        // قراءات إضافية (أفضل-جهد): المنافذ (iflist) والمتصلون (sta).
+        final iflist = await _getJsonSafe(client, '$base/iflist.cgi', cookies);
+        final sta = await _getJsonSafe(client, '$base/sta.cgi', cookies);
+        return DeviceLiveResult(
+          online: true,
+          metrics: parseAirMaxStatus(json, iflist: iflist, sta: sta),
+        );
       }
       return const DeviceLiveResult(online: true, error: 'رد غير متوقع من الجهاز');
     } catch (_) {
@@ -351,6 +376,189 @@ Future<DeviceLiveResult> fetchUbiquitiLive({
     online: false,
     error: 'تعذّر الوصول للجهاز. تأكد أنك على شبكة الشركة أو VPN وأن العنوان صحيح.',
   );
+}
+
+/// GET يرجع نصّ الجسم، أو null عند غير-200/خطأ.
+Future<String?> _getTextSafe(
+  HttpClient c,
+  String url,
+  List<Cookie>? cookies,
+) async {
+  try {
+    final r = await _get(c, url, cookies);
+    if (r.statusCode != 200) {
+      await r.drain<void>();
+      return null;
+    }
+    return await r.transform(utf8.decoder).join();
+  } catch (_) {
+    return null;
+  }
+}
+
+/// يستخرج قيمة حقل من صفحة link.cgi: يجرّب `<input name=.. value=..>` (بأي ترتيب)
+/// ثم متغيّر JS `var name = "..."`.
+String? _airField(String html, String name) {
+  // بعض الحقول مكرّرة (chanbw فارغ ثم =20) → نأخذ أول قيمة غير فارغة.
+  for (final re in [
+    RegExp('name=["\']$name["\'][^>]*value=["\']([^"\']*)["\']'),
+    RegExp('value=["\']([^"\']*)["\'][^>]*name=["\']$name["\']'),
+  ]) {
+    for (final m in re.allMatches(html)) {
+      final g = m.group(1);
+      if (g != null && g.isNotEmpty) return g;
+    }
+  }
+  final v = RegExp('var\\s+$name\\s*=\\s*"?([^";\n]*)"?').firstMatch(html);
+  final g = v?.group(1)?.trim();
+  return (g != null && g.isNotEmpty) ? g : null;
+}
+
+/// يزيل لاحقة عرض القناة من وضع 802.11 (مثل «11nght20» → «11nght») كما يفعل
+/// نموذج airOS عند الإرسال.
+String _airBaseMode(String ieee) => ieee.replaceAll(RegExp(r'\d+$'), '');
+
+/// يشتق حقول الأمان لإرسال نموذج airOS من ملف الإعدادات (cfg.cgi).
+/// يرجع أزواجاً تُدمج في جسم الإرسال (security + wpa_auth/wpa_key عند الحاجة).
+Map<String, String> _airSecurityFields(String cfg) {
+  String val(String key) {
+    final m = RegExp('(?:^|\\s)${RegExp.escape(key)}=([^\\s]*)').firstMatch(cfg);
+    return m?.group(1) ?? '';
+  }
+
+  final status = val('aaa.1.status');
+  final mode = val('aaa.1.wpa.mode'); // 1=wpa, 2=wpa2
+  if (status != 'enabled' || mode.isEmpty) {
+    return {'security': 'none'};
+  }
+  final base = mode == '2' ? 'wpa2' : 'wpa';
+  final pairwise = val('aaa.1.wpa.1.pairwise').toUpperCase();
+  final cipher = pairwise.contains('CCMP')
+      ? 'aes'
+      : pairwise.contains('TKIP')
+          ? 'tkip'
+          : '';
+  final mgmt = val('aaa.1.wpa.key.1.mgmt');
+  return {
+    'security': '$base$cipher',
+    'wpa_auth': mgmt.isEmpty ? 'WPA-PSK' : mgmt,
+    'wpa_key': val('aaa.1.wpa.psk'),
+  };
+}
+
+/// يغيّر تردّد/عرض قناة بطاقة لاسلكي Ubiquiti/airOS XM حيّاً: يسجّل الدخول، يقرأ
+/// cfg.cgi (الأمان) وlink.cgi (رمز + قيم الحقول)، يُرسل نموذج link.cgi كاملاً
+/// (read-modify-write مع تغيير chan_freq فقط) ثم GET /apply.cgi?testmode= للتطبيق.
+/// مؤكّد byte-exact من HAR + اختبار حيّ على NanoStation M2. ⚠️ يقطع الوصلة لحظة التطبيق.
+/// [changes] يدعم 'frequency' (ميغاهرتز) و'channelWidth' (رقم مثل «20»).
+Future<({bool ok, String? error})> setUbiquitiWireless({
+  required String host,
+  required String username,
+  required String password,
+  required Map<String, String> changes,
+}) async {
+  final freq = changes['frequency'];
+  if (freq == null || freq.isEmpty) return (ok: false, error: 'لم يُحدَّد التردّد.');
+  final width = changes['channelWidth'];
+  final h = _host(host);
+
+  for (final scheme in const ['https', 'http']) {
+    final client = HttpClient()..connectionTimeout = _timeout;
+    client.badCertificateCallback = (_, _, _) => true;
+    try {
+      final base = '$scheme://$h';
+      // 1) جلسة + دخول (نفس نموذج fetchUbiquitiLive).
+      final r1 = await _get(client, '$base/');
+      final cookies = <Cookie>[...r1.cookies];
+      await r1.drain<void>();
+      final lb = '----netagent${DateTime.now().millisecondsSinceEpoch}';
+      final loginBytes = utf8.encode(_multipartBody(
+          lb, {'username': username, 'password': password, 'uri': '/'}));
+      final lreq = await client.postUrl(Uri.parse('$base/login.cgi'));
+      lreq.cookies.addAll(cookies);
+      lreq.headers.set(HttpHeaders.contentTypeHeader,
+          'multipart/form-data; boundary=$lb');
+      lreq.headers.set(HttpHeaders.refererHeader, '$base/');
+      lreq.headers.contentLength = loginBytes.length;
+      lreq.add(loginBytes);
+      final lres = await lreq.close().timeout(_timeout);
+      cookies.addAll(lres.cookies);
+      await lres.drain<void>();
+
+      // 2) قراءة الإعدادات (للأمان) وصفحة link.cgi (رمز + قيم).
+      final cfg = await _getTextSafe(client, '$base/cfg.cgi', cookies);
+      final link = await _getTextSafe(client, '$base/link.cgi', cookies);
+      if (cfg == null || link == null) continue; // جرّب البروتوكول التالي
+      // حارس أمني: لا تُطبّق إن رجعت الإعدادات ناقصة (الجهاز منشغل/يعيد التشغيل) —
+      // وإلا قد يُبنى حقل أمان «none» فيُلغى تشفير الواي‑فاي بالخطأ.
+      if (!cfg.contains('aaa.1.status') || !cfg.contains('radio.1.freq')) {
+        return (
+          ok: false,
+          error: 'تعذّرت قراءة إعدادات الجهاز بثبات — قد يكون منشغلاً، أعد المحاولة بعد لحظات.'
+        );
+      }
+      final token = _airField(link, 'token');
+      if (token == null || token.isEmpty) {
+        return (ok: false, error: 'فشل تسجيل الدخول — تحقق من المستخدم/الكلمة.');
+      }
+
+      // 3) بناء مجموعة حقول النموذج (read-modify-write).
+      final cw = width ?? _airField(link, 'chanbw') ?? '20';
+      final fields = <String, String>{
+        'token': token,
+        'ackdistance': _airField(link, 'ackdistance') ?? '600',
+        'wmode': _airField(link, 'oldwmode') ?? 'ap',
+        'oldwmode': _airField(link, 'oldwmode') ?? 'ap',
+        'essid': _airField(link, 'essid') ?? '',
+        'hidessid': _airField(link, 'hidessid') ?? 'disabled',
+        'old_country': _airField(link, 'country') ?? '36',
+        'country': _airField(link, 'country') ?? '36',
+        'ieee_mode': _airBaseMode(_airField(link, 'ieee_mode') ?? ''),
+        'chanbw_select': cw,
+        'chanbw': cw,
+        'chan_freq': freq,
+        'extchannel': '',
+        'scan_channels': '',
+        'antenna_info': _airField(link, 'antenna_info') ?? '',
+        'txpower': _airField(link, 'txpower') ?? '25',
+        'rate_module': _airField(link, 'rate_module') ?? 'atheros',
+        'rate': _airField(link, 'rate') ?? '15',
+        'rate_auto': 'enabled',
+        'mcast_rate': _airField(link, 'mcast_rate') ?? '15',
+        ..._airSecurityFields(cfg),
+      };
+
+      // 4) إرسال النموذج إلى link.cgi.
+      final pb = '----WebKitFormBoundary${DateTime.now().millisecondsSinceEpoch}';
+      final body = utf8.encode(_multipartBody(pb, fields));
+      final preq = await client.postUrl(Uri.parse('$base/link.cgi'));
+      preq.cookies.addAll(cookies);
+      preq.headers.set(HttpHeaders.contentTypeHeader,
+          'multipart/form-data; boundary=$pb');
+      preq.headers.set(HttpHeaders.refererHeader, '$base/link.cgi');
+      preq.headers.contentLength = body.length;
+      preq.add(body);
+      final pres = await preq.close().timeout(_timeout);
+      await pres.drain<void>();
+      if (pres.statusCode != 200) {
+        return (ok: false, error: 'فشل الإرسال (رمز ${pres.statusCode}).');
+      }
+
+      // 5) تطبيق التغيير (testmode فارغ = دائم).
+      final ares = await _get(
+          client,
+          '$base/apply.cgi?testmode=&_=${DateTime.now().millisecondsSinceEpoch}',
+          cookies);
+      await ares.drain<void>();
+      if (ares.statusCode == 200) return (ok: true, error: null);
+      return (ok: false, error: 'فشل التطبيق (رمز ${ares.statusCode}).');
+    } catch (_) {
+      // جرّب البروتوكول التالي.
+    } finally {
+      client.close(force: true);
+    }
+  }
+  return (ok: false, error: 'تعذّر الوصول للجهاز.');
 }
 
 // ======================= MikroTik API الثنائي (منفذ 8728) =======================
