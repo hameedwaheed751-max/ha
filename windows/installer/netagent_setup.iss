@@ -2,7 +2,7 @@
 ; يُترجم بواسطة Inno Setup 6:  ISCC.exe netagent_setup.iss
 
 #define MyAppName "وكيل نت"
-#define MyAppVersion "4.3.7"
+#define MyAppVersion "4.3.8"
 #define MyAppPublisher "NetAgent"
 #define MyAppExeName "untitled.exe"
 ; مجلد مخرجات بناء فلاتر (مصدر الملفات)
