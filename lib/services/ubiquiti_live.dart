@@ -67,6 +67,17 @@ Future<({bool ok, String? error})> setUbiquitiWireless({
   );
 }
 
+Future<({bool ok, String? error})> rebootUbiquiti({
+  required String host,
+  required String username,
+  required String password,
+}) async {
+  return (
+    ok: false,
+    error: 'إعادة التشغيل تعمل على تطبيق الأندرويد وأنت على شبكة الشركة أو VPN.'
+  );
+}
+
 Future<DeviceLiveResult> fetchHuaweiLive({
   required String host,
   required String username,

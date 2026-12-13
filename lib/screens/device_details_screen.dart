@@ -32,6 +32,27 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
   static const _online = Color(0xFF22A447);
   static const _offline = Color(0xFFE53935);
 
+  /// لون قوة الإشارة اللاسلكية (dBm): أخضر ممتاز، أصفر مقبول، أحمر ضعيف.
+  /// عتبات airMAX/واي‑فاي الشائعة: ≥ −65 جيد، −66..−78 متوسّط، < −78 ضعيف.
+  Color _signalColor(BuildContext context, double dbm) {
+    if (dbm >= -65) return _online;
+    if (dbm >= -78) return const Color(0xFFF9A825); // أصفر
+    return _offline;
+  }
+
+  /// يصيغ بايتات إلى وحدة مقروءة (B/KB/MB/GB/TB).
+  String _fmtBytes(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    const units = ['KB', 'MB', 'GB', 'TB'];
+    var v = bytes / 1024.0;
+    var i = 0;
+    while (v >= 1024 && i < units.length - 1) {
+      v /= 1024;
+      i++;
+    }
+    return '${v.toStringAsFixed(v >= 100 ? 0 : 1)} ${units[i]}';
+  }
+
   static const Duration _autoRefreshEvery = Duration(seconds: 5);
 
   bool _loading = false;
@@ -540,6 +561,58 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
     ));
   }
 
+  /// إعادة تشغيل جهاز Ubiquiti عبر [rebootUbiquiti] — بتأكيد مزدوج لأنها
+  /// تقطع كل المتصلين ~دقيقة.
+  Future<void> _rebootUbiquitiDevice() async {
+    final password = await DeviceCredentialsStore.getPassword(_d.id);
+    if (!mounted) return;
+    if (_d.username.isEmpty || password == null || password.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('أضف اسم المستخدم وكلمة مرور الجهاز أولاً (زر «تعديل»).'),
+      ));
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('إعادة تشغيل الجهاز'),
+        content: Text(
+          'سيُعاد تشغيل «${_d.name}» وينقطع كل المتصلين لمدة دقيقة تقريباً.\n'
+          'هل أنت متأكد؟',
+          style: TextStyle(color: Theme.of(ctx).colorScheme.error),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('إلغاء')),
+          FilledButton(
+            style: FilledButton.styleFrom(
+                backgroundColor: Theme.of(ctx).colorScheme.error),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('نعم، أعد التشغيل'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _wifiBusy = true);
+    final res = await rebootUbiquiti(
+      host: _d.host,
+      username: _d.username,
+      password: password,
+    );
+    if (!mounted) return;
+    setState(() => _wifiBusy = false);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(res.ok
+          ? 'أُرسل أمر إعادة التشغيل ✅ (يعود الجهاز خلال دقيقة تقريباً)'
+          : (res.error ?? 'تعذّرت إعادة التشغيل.')),
+      backgroundColor: res.ok ? null : Theme.of(context).colorScheme.error,
+      duration: const Duration(seconds: 4),
+    ));
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -552,6 +625,12 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
             onPressed: _loading ? null : _refresh,
             icon: const Icon(Icons.refresh_rounded),
           ),
+          if (!kIsWeb && _d.vendor == NetworkDeviceVendor.ubiquiti)
+            IconButton(
+              tooltip: 'إعادة تشغيل الجهاز',
+              onPressed: _wifiBusy ? null : _rebootUbiquitiDevice,
+              icon: const Icon(Icons.restart_alt_rounded),
+            ),
           if (widget.onEdit != null)
             IconButton(
               tooltip: 'تعديل',
@@ -726,7 +805,7 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
             Icons.speed_rounded, const Color(0xFF22A447)),
       if (m.signalDbm != null)
         _metricTile('الإشارة', '${m.signalDbm!.toStringAsFixed(0)} dBm',
-            Icons.network_cell_rounded, const Color(0xFF0877F9)),
+            Icons.network_cell_rounded, _signalColor(context, m.signalDbm!)),
       if (m.noiseDbm != null)
         _metricTile('النويز', '${m.noiseDbm!.toStringAsFixed(0)} dBm',
             Icons.graphic_eq_rounded, const Color(0xFFF57C00)),
@@ -782,6 +861,8 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
           if (router.boardName != null) _kv('اللوحة', router.boardName!),
           if (router.version != null) _kv('RouterOS', router.version!),
           if (router.uptime != null) _kv('مدة التشغيل', router.uptime!),
+          if (router.wanType != null) _kv('نوع WAN', router.wanType!),
+          if (router.wanIp != null) _kv('IP العام (WAN)', router.wanIp!),
           const SizedBox(height: 8),
         ],
         if (tiles.isNotEmpty) Wrap(spacing: 8, runSpacing: 8, children: tiles),
@@ -977,6 +1058,12 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
                 Icon(c.wifi ? Icons.wifi_rounded : Icons.lan_rounded,
                     size: 15, color: Theme.of(context).hintColor),
                 const SizedBox(width: 6),
+                // مؤشّر قوة الإشارة الملوّن (أخضر/أصفر/أحمر) للعملاء اللاسلكيين.
+                if (c.signalDbm != null) ...[
+                  Icon(Icons.signal_cellular_alt_rounded,
+                      size: 15, color: _signalColor(context, c.signalDbm!)),
+                  const SizedBox(width: 4),
+                ],
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -988,12 +1075,19 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
                         style: const TextStyle(
                             fontSize: 13, fontWeight: FontWeight.w600),
                       ),
-                      if (c.signalDbm != null || c.txRate != null)
+                      if (c.signalDbm != null ||
+                          c.txRate != null ||
+                          c.leaseRemaining != null ||
+                          c.rxBytes != null ||
+                          c.txBytes != null)
                         Text(
                           [
                             if (c.signalDbm != null) '${c.signalDbm!.toStringAsFixed(0)} dBm',
                             if (c.ccq != null) 'CCQ ${c.ccq!.toStringAsFixed(0)}%',
                             if (c.txRate != null) 'TX ${c.txRate}',
+                            if (c.rxBytes != null || c.txBytes != null)
+                              '⇅ ${_fmtBytes((c.rxBytes ?? 0) + (c.txBytes ?? 0))}',
+                            if (c.leaseRemaining != null) 'DHCP ${c.leaseRemaining}',
                           ].join(' · '),
                           textDirection: TextDirection.ltr,
                           style: TextStyle(fontSize: 11, color: Theme.of(context).hintColor),

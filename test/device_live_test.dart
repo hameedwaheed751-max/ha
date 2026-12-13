@@ -418,26 +418,65 @@ void main() {
       '<tr><td class="str">10:02:B5:CE:F7:C5</td><td class="str">192.168.1.42</td>'
       '<td class="str">00:07:11</td><td class="str">Hamwdy&nbsp;</td></tr></table>';
 
-  test('parseAirMaxLeases maps MAC (upper) to DHCP host name', () {
-    final map = parseAirMaxLeases(airLeases);
-    expect(map['74:3F:C2:3D:2A:99'], 'Galaxy-A02');
-    expect(map['10:02:B5:CE:F7:C5'], 'Hamwdy');
-    expect(map, hasLength(2)); // صف الترويسة مُتجاهَل
+  test('parseAirMaxLeases indexes by IP and MAC with remaining', () {
+    final l = parseAirMaxLeases(airLeases);
+    expect(l.byMac['74:3F:C2:3D:2A:99']!.name, 'Galaxy-A02');
+    expect(l.byMac['74:3F:C2:3D:2A:99']!.remaining, '00:07:26');
+    expect(l.byIp['192.168.1.55']!.name, 'Galaxy-A02'); // المطابقة بالـIP
+    expect(l.byIp['192.168.1.42']!.name, 'Hamwdy');
+    expect(l.byMac, hasLength(2)); // صف الترويسة مُتجاهَل
+  });
+
+  test('parseAirMaxStations matches lease by IP when MAC differs', () {
+    // MAC مختلف (تعشية/مقوّي) لكن lastip يطابق عقد Galaxy-A02 (.55).
+    final cs = parseAirMaxStations(
+      [
+        {'mac': 'AA:BB:CC:DD:EE:FF', 'name': '', 'lastip': '192.168.1.55',
+         'signal': -50},
+      ],
+      leases: parseAirMaxLeases(airLeases),
+    );
+    expect(cs[0].name, 'Galaxy-A02');
+    expect(cs[0].leaseRemaining, '00:07:26');
   });
 
   test('parseAirMaxLeases tolerates empty/garbage input', () {
-    expect(parseAirMaxLeases(null), isEmpty);
-    expect(parseAirMaxLeases(''), isEmpty);
-    expect(parseAirMaxLeases('<html><body>no table</body></html>'), isEmpty);
+    expect(parseAirMaxLeases(null).byMac, isEmpty);
+    expect(parseAirMaxLeases('').byIp, isEmpty);
+    expect(parseAirMaxLeases('<html><body>no table</body></html>').byMac,
+        isEmpty);
   });
 
-  test('parseAirMaxStations prefers DHCP host name over IP', () {
+  test('parseAirMaxStations prefers DHCP host name + lease remaining', () {
     final cs = parseAirMaxStations(airSta,
         leases: parseAirMaxLeases(airLeases));
     expect(cs, hasLength(1));
     expect(cs[0].name, 'Galaxy-A02'); // اسم DHCP بدل الـIP
     expect(cs[0].ip, '192.168.1.55');
     expect(cs[0].signalDbm, -49);
+    expect(cs[0].leaseRemaining, '00:07:26');
+  });
+
+  test('parseAirMaxWan reads PPPoE WAN IP + type', () {
+    final json = {
+      'host': {'netrole': 'router'},
+      'services': {'dhcpc': 0, 'dhcpd': 1, 'pppoe': 1},
+    };
+    final iflist = {
+      'interfaces': [
+        {'ifname': 'ath0', 'ipv4': {'addr': '192.168.1.30'}}, // LAN — يُتجاهَل
+        {'ifname': 'ppp0', 'ipv4': {'addr': '100.65.34.97'}}, // WAN
+      ],
+    };
+    final wan = parseAirMaxWan(json, iflist);
+    expect(wan.type, 'PPPoE');
+    expect(wan.ip, '100.65.34.97');
+  });
+
+  test('parseAirMaxWan returns nothing for a bridge (no WAN service)', () {
+    final wan = parseAirMaxWan({'services': {'pppoe': 0, 'dhcpc': 0}}, null);
+    expect(wan.type, isNull);
+    expect(wan.ip, isNull);
   });
 
   test('parseAirMaxStatus attaches router + clients + DHCP names', () {

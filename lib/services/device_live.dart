@@ -66,6 +66,7 @@ NetworkDeviceMetrics parseAirMaxStatus(
 RouterSystemInfo parseAirMaxSystem(Map<dynamic, dynamic> json, {Object? iflist}) {
   final h = json['host'] is Map ? json['host'] as Map : const {};
   final up = _d(h['uptime']);
+  final wan = parseAirMaxWan(json, iflist);
   return RouterSystemInfo(
     boardName: _str(h['devmodel'])?.trim() ?? _str(h['hostname']),
     version: _str(h['fwversion']),
@@ -73,9 +74,40 @@ RouterSystemInfo parseAirMaxSystem(Map<dynamic, dynamic> json, {Object? iflist})
     uptime: up == null ? null : _fmtUptime(up.round()),
     memFree: _int(h['freeram']),
     memTotal: _int(h['totalram']),
+    wanIp: wan.ip,
+    wanType: wan.type,
     interfaces: parseAirMaxPorts(iflist),
     wireless: [parseAirMaxWireless(json)],
   );
+}
+
+/// يستخرج معلومات وصلة WAN من airOS: النوع من `status.cgi` services
+/// (pppoe/dhcpc)، والـIP العام من `iflist.cgi` (واجهة ppp0 وإلا أي واجهة
+/// غير محلّية تحمل IP عاماً). يرجع (null,null) للأجهزة الجسرية (bridge).
+({String? ip, String? type}) parseAirMaxWan(
+  Map<dynamic, dynamic> json,
+  Object? iflist,
+) {
+  final svc = json['services'] is Map ? json['services'] as Map : const {};
+  final isPppoe = (_int(svc['pppoe']) ?? 0) == 1;
+  final isDhcpc = (_int(svc['dhcpc']) ?? 0) == 1;
+  final type = isPppoe ? 'PPPoE' : (isDhcpc ? 'DHCP' : null);
+  if (type == null) return (ip: null, type: null); // جسر: لا WAN
+  // الـIP العام: ppp0 أولاً (PPPoE)، وإلا أول واجهة WAN سلكية (eth*) تحمل
+  // عنواناً صالحاً. نتجاهّل lo/br والواجهات اللاسلكية (ath/wifi/wlan) = جهة LAN.
+  final root = iflist is Map ? iflist['interfaces'] : iflist;
+  final list = root is List ? root : const [];
+  String? pick;
+  for (final e in list) {
+    if (e is! Map) continue;
+    final name = _str(e['ifname']) ?? '';
+    final ipv4 = e['ipv4'] is Map ? e['ipv4'] as Map : null;
+    final addr = ipv4 == null ? null : _str(ipv4['addr']);
+    if (addr == null || addr.isEmpty || addr == '0.0.0.0') continue;
+    if (name == 'ppp0') return (ip: addr, type: type);
+    if (name.startsWith('eth')) pick ??= addr;
+  }
+  return (ip: pick, type: type);
 }
 
 /// بطاقة اللاسلكي الواحدة في airMAX: التردّد/القناة/الوضع/النويز/CCQ/قوة الإرسال.
@@ -127,9 +159,23 @@ List<RouterInterface> parseAirMaxPorts(Object? iflist) {
 }
 
 /// يحوّل `sta.cgi` (قائمة المحطّات المتصلة بنقطة airMAX) إلى [ConnectedClient].
+/// عقد DHCP واحد: اسم المضيف + المدة المتبقية (نص خام مثل «00:07:26»).
+typedef DhcpLease = ({String name, String? remaining});
+
+/// فهرسا عقود DHCP: بالـIP وبالـMAC. المطابقة بالـIP أوثق لأن MAC في
+/// `sta.cgi` قد يختلف عن MAC في `leases.cgi` (تعشية MAC بالهواتف، أو مقوّي
+/// يعيد كتابة العنوان)، بينما `lastip` يطابق عنوان العقد دائماً.
+typedef AirMaxLeases = ({
+  Map<String, DhcpLease> byIp,
+  Map<String, DhcpLease> byMac,
+});
+
+const AirMaxLeases _emptyLeases = (byIp: {}, byMac: {});
+
+/// يحوّل `sta.cgi` (قائمة المحطّات المتصلة بنقطة airMAX) إلى [ConnectedClient].
 List<ConnectedClient> parseAirMaxStations(
   Object? sta, {
-  Map<String, String> leases = const {},
+  AirMaxLeases leases = _emptyLeases,
 }) {
   final list = sta is List
       ? sta
@@ -140,10 +186,13 @@ List<ConnectedClient> parseAirMaxStations(
     final mac = _str(e['mac']) ?? '';
     final ip = _str(e['lastip']) ?? '';
     final nm = _str(e['name']);
-    final host = leases[mac.toUpperCase()];
+    // المطابقة بالـIP أولاً (أوثق) ثم بالـMAC احتياطياً.
+    final lease = leases.byIp[ip] ?? leases.byMac[mac.toUpperCase()];
+    final host = lease?.name;
     final tx = _d(e['tx']);
     final rx = _d(e['rx']);
     final up = _d(e['uptime']);
+    final stats = e['stats'] is Map ? e['stats'] as Map : const {};
     out.add(ConnectedClient(
       // الأولوية: اسم DHCP (اسم المضيف) ← اسم الجهاز ← الـIP ← الـMAC.
       name: (host != null && host.isNotEmpty)
@@ -160,23 +209,28 @@ List<ConnectedClient> parseAirMaxStations(
       txRate: tx == null ? null : '${tx.round()}Mbps',
       rxRate: rx == null ? null : '${rx.round()}Mbps',
       uptime: up == null ? null : _fmtUptime(up.round()),
+      leaseRemaining: lease?.remaining,
+      rxBytes: _int(stats['rx_bytes']),
+      txBytes: _int(stats['tx_bytes']),
     ));
   }
   return out;
 }
 
 /// يحلّل صفحة عقود DHCP (`leases.cgi` في airOS) → خريطة MAC (أحرف كبيرة) ←
-/// اسم المضيف. أعمدة الجدول: MAC / IP / المدة المتبقية / اسم المضيف.
-/// التحليل متسامح: يلتقط الصفوف عبر خلايا `<td class="str">…</td>` ويتجاهل
+/// (اسم المضيف + المدة المتبقية). أعمدة الجدول: MAC / IP / المدة المتبقية /
+/// اسم المضيف. التحليل متسامح: يلتقط الصفوف عبر خلايا `<td>…</td>` ويتجاهل
 /// الترويسة وأي صف بأقل من أربع خلايا.
-Map<String, String> parseAirMaxLeases(String? html) {
-  final out = <String, String>{};
-  if (html == null || html.isEmpty) return out;
+AirMaxLeases parseAirMaxLeases(String? html) {
+  final byIp = <String, DhcpLease>{};
+  final byMac = <String, DhcpLease>{};
+  if (html == null || html.isEmpty) return (byIp: byIp, byMac: byMac);
   final rowRe = RegExp(r'<tr\b[^>]*>(.*?)</tr>',
       caseSensitive: false, dotAll: true);
   final cellRe = RegExp(r'<td\b[^>]*>(.*?)</td>',
       caseSensitive: false, dotAll: true);
   final macRe = RegExp(r'^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$');
+  final ipRe = RegExp(r'^\d{1,3}(\.\d{1,3}){3}$');
   for (final row in rowRe.allMatches(html)) {
     final cells = cellRe
         .allMatches(row.group(1) ?? '')
@@ -184,11 +238,16 @@ Map<String, String> parseAirMaxLeases(String? html) {
         .toList();
     if (cells.length < 4) continue;
     final mac = cells[0];
+    final ip = cells[1];
+    final remaining = cells[2];
     final host = cells[3];
     if (!macRe.hasMatch(mac)) continue;
-    if (host.isNotEmpty) out[mac.toUpperCase()] = host;
+    if (host.isEmpty) continue;
+    final lease = (name: host, remaining: remaining.isEmpty ? null : remaining);
+    byMac[mac.toUpperCase()] = lease;
+    if (ipRe.hasMatch(ip)) byIp[ip] = lease;
   }
-  return out;
+  return (byIp: byIp, byMac: byMac);
 }
 
 /// يزيل الوسوم ويفكّ كيانات HTML الشائعة ويقلّم المسافات/`&nbsp;`.

@@ -251,6 +251,9 @@ class ConnectedClient {
     this.txRate,
     this.rxRate,
     this.uptime,
+    this.leaseRemaining,
+    this.rxBytes,
+    this.txBytes,
   });
 
   /// اسم المضيف المعروض (HostName)، أو «—» إن لم يُعرف.
@@ -276,6 +279,13 @@ class ConnectedClient {
 
   /// مدة اتصال العميل كنص خام RouterOS، أو null.
   final String? uptime;
+
+  /// المدة المتبقية لعقد DHCP كنص خام (مثل «00:07:26»)، أو null.
+  final String? leaseRemaining;
+
+  /// إجمالي البايتات المستلمة/المرسلة للعميل، أو null.
+  final int? rxBytes;
+  final int? txBytes;
 }
 
 /// منفذ/واجهة في راوتر (MikroTik): حالته والسرعة الحيّة عليه.
@@ -359,6 +369,8 @@ class RouterSystemInfo {
     this.memFree,
     this.memTotal,
     this.voltage,
+    this.wanIp,
+    this.wanType,
     this.interfaces = const [],
     this.wireless = const [],
   });
@@ -370,6 +382,12 @@ class RouterSystemInfo {
   final int? memFree; // بايت
   final int? memTotal; // بايت
   final double? voltage; // فولت
+
+  /// الـIP العام (WAN) للراوتر، أو null إن لم يكن راوتراً/غير معروف.
+  final String? wanIp;
+
+  /// نوع وصلة WAN (مثل «PPPoE»/«DHCP»)، أو null.
+  final String? wanType;
 
   final List<RouterInterface> interfaces;
 

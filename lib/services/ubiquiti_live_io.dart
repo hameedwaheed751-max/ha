@@ -564,6 +564,69 @@ Future<({bool ok, String? error})> setUbiquitiWireless({
   return (ok: false, error: 'تعذّر الوصول للجهاز.');
 }
 
+/// يُعيد تشغيل جهاز Ubiquiti/airOS. البروتوكول مؤكّد byte-exact من صفحة الجهاز
+/// (قراءة فقط، 2026-12-13): دخول → GET `reboot.cgi` (يعطي `token` جديداً) →
+/// POST `reboot.cgi` multipart بالحقل `token`. ⚠️ يقطع كل المتصلين ~دقيقة.
+Future<({bool ok, String? error})> rebootUbiquiti({
+  required String host,
+  required String username,
+  required String password,
+}) async {
+  final h = _host(host);
+  for (final scheme in const ['https', 'http']) {
+    final client = HttpClient()..connectionTimeout = _timeout;
+    client.badCertificateCallback = (_, _, _) => true;
+    try {
+      final base = '$scheme://$h';
+      // 1) جلسة + دخول (نفس نموذج setUbiquitiWireless).
+      final r1 = await _get(client, '$base/');
+      final cookies = <Cookie>[...r1.cookies];
+      await r1.drain<void>();
+      final lb = '----netagent${DateTime.now().millisecondsSinceEpoch}';
+      final loginBytes = utf8.encode(_multipartBody(
+          lb, {'username': username, 'password': password, 'uri': '/'}));
+      final lreq = await client.postUrl(Uri.parse('$base/login.cgi'));
+      lreq.cookies.addAll(cookies);
+      lreq.headers.set(HttpHeaders.contentTypeHeader,
+          'multipart/form-data; boundary=$lb');
+      lreq.headers.set(HttpHeaders.refererHeader, '$base/');
+      lreq.headers.contentLength = loginBytes.length;
+      lreq.add(loginBytes);
+      final lres = await lreq.close().timeout(_timeout);
+      cookies.addAll(lres.cookies);
+      await lres.drain<void>();
+
+      // 2) صفحة تأكيد reboot.cgi → رمز token.
+      final page = await _getTextSafe(client, '$base/reboot.cgi', cookies);
+      if (page == null) continue; // جرّب البروتوكول التالي
+      final token = _airField(page, 'token');
+      if (token == null || token.isEmpty) {
+        return (ok: false, error: 'فشل تسجيل الدخول — تحقق من المستخدم/الكلمة.');
+      }
+
+      // 3) POST reboot.cgi بالرمز → إعادة التشغيل.
+      final pb = '----WebKitFormBoundary${DateTime.now().millisecondsSinceEpoch}';
+      final body = utf8.encode(_multipartBody(pb, {'token': token}));
+      final preq = await client.postUrl(Uri.parse('$base/reboot.cgi'));
+      preq.cookies.addAll(cookies);
+      preq.headers.set(HttpHeaders.contentTypeHeader,
+          'multipart/form-data; boundary=$pb');
+      preq.headers.set(HttpHeaders.refererHeader, '$base/reboot.cgi');
+      preq.headers.contentLength = body.length;
+      preq.add(body);
+      final pres = await preq.close().timeout(_timeout);
+      await pres.drain<void>();
+      if (pres.statusCode == 200) return (ok: true, error: null);
+      return (ok: false, error: 'فشل الإرسال (رمز ${pres.statusCode}).');
+    } catch (_) {
+      // جرّب البروتوكول التالي.
+    } finally {
+      client.close(force: true);
+    }
+  }
+  return (ok: false, error: 'تعذّر الوصول للجهاز.');
+}
+
 // ======================= MikroTik API الثنائي (منفذ 8728) =======================
 // بديل تلقائي لأجهزة RouterOS v6 (التي لا تدعم REST). بروتوكول «جُمَل» من «كلمات»
 // مُطوّلة الترميز، تنتهي كل جملة بكلمة طول صفر. مؤكّد حيّاً على BaseBox 5 (v6.44).
