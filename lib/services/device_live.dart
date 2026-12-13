@@ -357,6 +357,81 @@ String? _str(Object? v) {
 
 bool _truthy(Object? v) => v == true || '${v ?? ''}'.trim().toLowerCase() == 'true';
 
+// ======================= Tenda (خادم GoAhead، goform JSON) =======================
+// مؤكّد حيّاً على راوتر Tenda PPPoE (فِرموير V12.02.01.73، 2026-12-13). القراءة من
+// `getHomePageInfo?modules=systemInfo,wifiBasicCfg,wifiEn,lanCfg,onlineList`.
+
+/// يحوّل ردّ Tenda `getHomePageInfo` المدموج إلى [NetworkDeviceMetrics]
+/// (نظام + WAN + بطاقة لاسلكي + الأجهزة المتصلة).
+NetworkDeviceMetrics parseTendaHome(Map<dynamic, dynamic> json) {
+  final sys = json['systemInfo'] is Map ? json['systemInfo'] as Map : const {};
+  final wifi =
+      json['wifiBasicCfg'] is Map ? json['wifiBasicCfg'] as Map : const {};
+  final wifiEn = json['wifiEn'] is Map ? json['wifiEn'] as Map : const {};
+  final clients = parseTendaClients(json['onlineList']);
+
+  final wanType = _str(sys['wanType']);
+  final wanUp = _d(sys['wanConnectTime']);
+  final wireless = <RouterWireless>[];
+  final ssid = _str(wifi['wifiSSID']);
+  if (ssid != null || wifi.isNotEmpty || wifiEn.isNotEmpty) {
+    wireless.add(RouterWireless(
+      interfaceName: 'wifi',
+      ssid: ssid,
+      status: _truthy(wifiEn['wifiEn']) ? 'مفعّل' : 'معطّل',
+      mode: _str(wifi['wifiSecurityMode']),
+    ));
+  }
+
+  final hasSys = _str(sys['softVersion']) != null ||
+      _str(sys['statusWanIP']) != null ||
+      wanType != null ||
+      wireless.isNotEmpty;
+  final sysInfo = RouterSystemInfo(
+    boardName: 'Tenda',
+    version: _str(sys['softVersion']),
+    uptime: wanUp == null ? null : _fmtUptime(wanUp.round()),
+    wanIp: _str(sys['statusWanIP']),
+    wanType: wanType?.toUpperCase(),
+    wireless: wireless,
+  );
+
+  return NetworkDeviceMetrics(
+    essid: ssid,
+    clients: clients.isEmpty ? null : clients,
+    router: hasSys ? sysInfo : null,
+    fetchedAt: DateTime.now().millisecondsSinceEpoch,
+  );
+}
+
+/// يحوّل `onlineList` (أجهزة Tenda المتصلة) إلى [ConnectedClient].
+/// الاسم من qosListHostname (إن كان «Unknown» يرجع للـIP)، النوع wifi/wires،
+/// والسرعة الحيّة (KB/s) من qosListDownSpeed/UpSpeed.
+List<ConnectedClient> parseTendaClients(Object? onlineList) {
+  final list = onlineList is List ? onlineList : const [];
+  final out = <ConnectedClient>[];
+  for (final e in list) {
+    if (e is! Map) continue;
+    final name = _str(e['qosListHostname']);
+    final ip = _str(e['qosListIP']) ?? '';
+    final mac = _str(e['qosListMac']) ?? '';
+    final type = _str(e['qosListConnectType'])?.toLowerCase() ?? '';
+    final down = _d(e['qosListDownSpeed']);
+    final up = _d(e['qosListUpSpeed']);
+    final isUnknown = name == null || name.toLowerCase() == 'unknown';
+    out.add(ConnectedClient(
+      name: !isUnknown ? name : (ip.isNotEmpty ? ip : mac),
+      ip: ip,
+      mac: mac,
+      online: true,
+      wifi: type.startsWith('wifi'),
+      rxRate: down == null ? null : '${down.toStringAsFixed(0)} KB/s',
+      txRate: up == null ? null : '${up.toStringAsFixed(0)} KB/s',
+    ));
+  }
+  return out;
+}
+
 /// يحوّل /rest/interface إلى قائمة [RouterInterface]. [rates] (اختياري) خريطة
 /// اسم‑المنفذ → ردّ monitor-traffic لإضافة السرعة الحيّة.
 List<RouterInterface> parseMikrotikInterfaces(

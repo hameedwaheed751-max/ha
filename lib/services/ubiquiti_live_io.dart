@@ -1218,6 +1218,63 @@ Future<DeviceLiveResult> fetchMimosaLive({
 /// المتكرّرة بلا إعادة دخول. الجلسة مرتبطة بالكوكي فتعمل على أيّ اتصال.
 final Map<String, ({String sid, String base})> _hwSessions = {};
 
+/// قراءة جهاز Tenda (خادم GoAhead، فِرموير V12+). مؤكّد حيّاً 2026-12-13 على
+/// راوتر Tenda PPPoE. يُستعمل السوكِت الخام [_HwConn] لأن ردّ GoAhead
+/// (HTTP/1.0، بلا Content-Length على بعض الردود) يُفشل HttpClient في dart
+/// («Connection closed before full header»). الوصفة (مستخرَجة من JS الجهاز):
+///   POST /login/Auth  جسم  password=base64(الكلمة)  → Set-Cookie: ecos_pw=…
+///   GET /goform/getHomePageInfo?modules=systemInfo,wifiBasicCfg,wifiEn,lanCfg,onlineList
+///     بكوكي ecos_pw → JSON. اسم المستخدم يُتجاهَل (Tenda بكلمة مرور فقط).
+Future<DeviceLiveResult> fetchTendaLive({
+  required String host,
+  required String username,
+  required String password,
+}) async {
+  final h = _host(host);
+  _HwConn? conn;
+  try {
+    conn = await _HwConn.open(Uri.parse('http://$h'));
+    final base = 'http://$h';
+    // 1) دخول: password=base64(الكلمة) (urlencoded).
+    final pwB64 = base64Encode(utf8.encode(password));
+    final loginBody = 'password=${Uri.encodeQueryComponent(pwB64)}';
+    final lr = await conn.send('POST', '/login/Auth',
+        referer: '$base/login.html', reqBody: loginBody);
+    // استخرج كوكي الجلسة ecos_pw من Set-Cookie.
+    String? cookie;
+    for (final sc in lr.setCookie) {
+      final first = sc.split(';').first.trim();
+      if (first.toLowerCase().startsWith('ecos_pw=')) cookie = first;
+    }
+    if (cookie == null) {
+      return const DeviceLiveResult(
+        online: true,
+        error: 'فشل تسجيل الدخول — تحقّق من كلمة مرور الجهاز.',
+      );
+    }
+    // 2) قراءة الصفحة الرئيسية (وحدات متعددة في طلب واحد).
+    const modules =
+        'systemInfo,wifiBasicCfg,wifiEn,lanCfg,onlineList';
+    final dr = await conn.send('GET',
+        '/goform/getHomePageInfo?modules=$modules',
+        referer: '$base/index.html', cookie: cookie);
+    if (dr.status != 200 || dr.body.trim().isEmpty) {
+      return DeviceLiveResult(
+          online: true, error: 'رد غير متوقع من الجهاز (${dr.status}).');
+    }
+    final json = jsonDecode(dr.body);
+    if (json is! Map) {
+      return const DeviceLiveResult(
+          online: true, error: 'رد غير متوقع من الجهاز.');
+    }
+    return DeviceLiveResult(online: true, metrics: parseTendaHome(json));
+  } catch (e) {
+    return DeviceLiveResult(online: false, error: 'تعذّر الوصول للجهاز: ${_short(e)}');
+  } finally {
+    conn?.close();
+  }
+}
+
 Future<DeviceLiveResult> fetchHuaweiLive({
   required String host,
   required String username,

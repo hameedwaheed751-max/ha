@@ -78,6 +78,17 @@ Future<({bool ok, String? error})> rebootUbiquiti({
   );
 }
 
+Future<DeviceLiveResult> fetchTendaLive({
+  required String host,
+  required String username,
+  required String password,
+}) async {
+  return const DeviceLiveResult(
+    online: false,
+    error: 'قراءة أجهزة Tenda تعمل على تطبيق الأندرويد وأنت على شبكة الشركة أو VPN.',
+  );
+}
+
 Future<DeviceLiveResult> fetchHuaweiLive({
   required String host,
   required String username,

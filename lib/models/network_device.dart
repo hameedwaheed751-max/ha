@@ -37,6 +37,7 @@ enum NetworkDeviceVendor {
   cisco,
   tplink,
   huawei,
+  tenda,
   other;
 
   String get label => switch (this) {
@@ -46,6 +47,7 @@ enum NetworkDeviceVendor {
         NetworkDeviceVendor.cisco => 'Cisco',
         NetworkDeviceVendor.tplink => 'TP-Link',
         NetworkDeviceVendor.huawei => 'Huawei',
+        NetworkDeviceVendor.tenda => 'Tenda',
         NetworkDeviceVendor.other => 'أخرى',
       };
 
@@ -56,7 +58,8 @@ enum NetworkDeviceVendor {
       this == NetworkDeviceVendor.mikrotik ||
       this == NetworkDeviceVendor.mimosa ||
       this == NetworkDeviceVendor.huawei ||
-      this == NetworkDeviceVendor.tplink;
+      this == NetworkDeviceVendor.tplink ||
+      this == NetworkDeviceVendor.tenda;
 
   static NetworkDeviceVendor fromKey(Object? value) {
     final key = '${value ?? ''}'.trim();

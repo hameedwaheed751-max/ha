@@ -98,8 +98,11 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
     String? hint;
     var needsCreds = false;
     final password = await DeviceCredentialsStore.getPassword(_d.id);
-    final hasCreds =
-        _d.username.isNotEmpty && password != null && password.isNotEmpty;
+    // Tenda يدخل بكلمة المرور فقط (بلا اسم مستخدم)؛ بقية الماركات تتطلّب الاثنين.
+    final hasPw = password != null && password.isNotEmpty;
+    final hasCreds = _d.vendor == NetworkDeviceVendor.tenda
+        ? hasPw
+        : (_d.username.isNotEmpty && hasPw);
     DeviceLiveResult result;
     if (_d.vendor == NetworkDeviceVendor.ubiquiti && hasCreds) {
       result = await fetchUbiquitiLive(
@@ -131,6 +134,12 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
         username: _d.username,
         password: password,
       );
+    } else if (_d.vendor == NetworkDeviceVendor.tenda && hasCreds) {
+      result = await fetchTendaLive(
+        host: _d.host,
+        username: _d.username,
+        password: password,
+      );
     } else {
       result = await checkDeviceOnline(host: _d.host, port: _d.port);
       if (_d.vendor.supportsMetrics && !hasCreds) {
@@ -140,7 +149,7 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
             'تُحفظ على هذا الجهاز فقط ولا تُرفع للسحابة.';
       } else if (!_d.vendor.supportsMetrics) {
         hint =
-            'قراءة التفاصيل مدعومة حالياً لماركات Ubiquiti و MikroTik و Mimosa و Huawei.';
+            'قراءة التفاصيل مدعومة حالياً لماركات Ubiquiti و MikroTik و Mimosa و Huawei و TP-Link و Tenda.';
       }
     }
     _busy = false;

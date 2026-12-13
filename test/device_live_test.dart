@@ -490,4 +490,64 @@ void main() {
     expect(m.clients![0].name, 'Galaxy-A02');
     expect(m.hasAnyValue, isTrue);
   });
+
+  // ===== Tenda (خادم GoAhead goform) — بيانات راوتر حقيقي V12.02.01.73 =====
+  final tendaHome = {
+    'systemInfo': {
+      'wanType': 'pppoe',
+      'statusWanIP': '100.65.50.69',
+      'lanIP': '192.168.0.1',
+      'softVersion': 'V12.02.01.73_multi',
+      'wanConnectTime': '398419',
+    },
+    'wifiBasicCfg': {
+      'wifiHideSSID': 'false',
+      'wifiSSID': 'Jafer',
+      'wifiSecurityMode': 'wpa&wpa2',
+      'wifiPwd': '10101010',
+    },
+    'wifiEn': {'wifiEn': 'true'},
+    'onlineList': [
+      {
+        'qosListHostname': 'Unknown',
+        'qosListIP': '192.168.0.100',
+        'qosListConnectType': 'wifi',
+        'qosListMac': 'c0:d2:f3:dd:4f:76',
+        'qosListDownSpeed': '13.00',
+        'qosListUpSpeed': '8.00',
+      },
+      {
+        'qosListHostname': 'TL-WR845N',
+        'qosListIP': '192.168.0.101',
+        'qosListConnectType': 'wires',
+        'qosListMac': 'a8:6e:84:9a:80:23',
+        'qosListDownSpeed': '0.00',
+        'qosListUpSpeed': '0.00',
+      },
+    ],
+  };
+
+  test('parseTendaClients maps name/type/speed, Unknown falls back to IP', () {
+    final cs = parseTendaClients(tendaHome['onlineList']);
+    expect(cs, hasLength(2));
+    expect(cs[0].name, '192.168.0.100'); // Unknown → IP
+    expect(cs[0].wifi, isTrue);
+    expect(cs[0].rxRate, '13 KB/s');
+    expect(cs[1].name, 'TL-WR845N');
+    expect(cs[1].wifi, isFalse); // wires = سلكي
+  });
+
+  test('parseTendaHome builds system + WAN + wireless + clients', () {
+    final m = parseTendaHome(tendaHome);
+    expect(m.essid, 'Jafer');
+    expect(m.router, isNotNull);
+    expect(m.router!.boardName, 'Tenda');
+    expect(m.router!.version, 'V12.02.01.73_multi');
+    expect(m.router!.wanType, 'PPPOE');
+    expect(m.router!.wanIp, '100.65.50.69');
+    expect(m.router!.wireless, hasLength(1));
+    expect(m.router!.wireless[0].ssid, 'Jafer');
+    expect(m.clients, hasLength(2));
+    expect(m.hasAnyValue, isTrue);
+  });
 }
