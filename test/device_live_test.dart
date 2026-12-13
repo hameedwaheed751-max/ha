@@ -409,13 +409,46 @@ void main() {
     expect(cs[0].rxRate, '52Mbps');
   });
 
-  test('parseAirMaxStatus attaches router + clients', () {
-    final m = parseAirMaxStatus(airStatus, iflist: airIflist, sta: airSta);
+  // صفحة عقود DHCP الحقيقية من leases.cgi (NanoStation M2).
+  const airLeases = '<table class="listhead sortable"><tr>'
+      '<th>MAC Address </th><th>IP Address </th>'
+      '<th>Remaining Lease </th><th>Host Name </th></tr>'
+      '<tr><td class="str">74:3F:C2:3D:2A:99</td><td class="str">192.168.1.55</td>'
+      '<td class="str">00:07:26</td><td class="str">Galaxy-A02&nbsp;</td></tr>'
+      '<tr><td class="str">10:02:B5:CE:F7:C5</td><td class="str">192.168.1.42</td>'
+      '<td class="str">00:07:11</td><td class="str">Hamwdy&nbsp;</td></tr></table>';
+
+  test('parseAirMaxLeases maps MAC (upper) to DHCP host name', () {
+    final map = parseAirMaxLeases(airLeases);
+    expect(map['74:3F:C2:3D:2A:99'], 'Galaxy-A02');
+    expect(map['10:02:B5:CE:F7:C5'], 'Hamwdy');
+    expect(map, hasLength(2)); // صف الترويسة مُتجاهَل
+  });
+
+  test('parseAirMaxLeases tolerates empty/garbage input', () {
+    expect(parseAirMaxLeases(null), isEmpty);
+    expect(parseAirMaxLeases(''), isEmpty);
+    expect(parseAirMaxLeases('<html><body>no table</body></html>'), isEmpty);
+  });
+
+  test('parseAirMaxStations prefers DHCP host name over IP', () {
+    final cs = parseAirMaxStations(airSta,
+        leases: parseAirMaxLeases(airLeases));
+    expect(cs, hasLength(1));
+    expect(cs[0].name, 'Galaxy-A02'); // اسم DHCP بدل الـIP
+    expect(cs[0].ip, '192.168.1.55');
+    expect(cs[0].signalDbm, -49);
+  });
+
+  test('parseAirMaxStatus attaches router + clients + DHCP names', () {
+    final m = parseAirMaxStatus(airStatus,
+        iflist: airIflist, sta: airSta, leases: airLeases);
     expect(m.essid, 'Hamwdy');
     expect(m.ccqPercent, closeTo(92.1, 0.01));
     expect(m.router, isNotNull);
     expect(m.router!.interfaces, hasLength(2));
     expect(m.clients, hasLength(1));
+    expect(m.clients![0].name, 'Galaxy-A02');
     expect(m.hasAnyValue, isTrue);
   });
 }

@@ -29,6 +29,7 @@ NetworkDeviceMetrics parseAirMaxStatus(
   Map<dynamic, dynamic> json, {
   Object? iflist,
   Object? sta,
+  String? leases,
 }) {
   final w = json['wireless'] is Map
       ? json['wireless'] as Map<dynamic, dynamic>
@@ -36,7 +37,7 @@ NetworkDeviceMetrics parseAirMaxStatus(
   final ccq = _d(w['ccq']); // 0..1000 في airMAX.
   final dist = _d(w['distance']);
   final essid = w['essid'] is String ? (w['essid'] as String).trim() : null;
-  final clients = parseAirMaxStations(sta);
+  final clients = parseAirMaxStations(sta, leases: parseAirMaxLeases(leases));
   final sys = parseAirMaxSystem(json, iflist: iflist);
   final hasSys = sys.boardName != null ||
       sys.version != null ||
@@ -126,7 +127,10 @@ List<RouterInterface> parseAirMaxPorts(Object? iflist) {
 }
 
 /// يحوّل `sta.cgi` (قائمة المحطّات المتصلة بنقطة airMAX) إلى [ConnectedClient].
-List<ConnectedClient> parseAirMaxStations(Object? sta) {
+List<ConnectedClient> parseAirMaxStations(
+  Object? sta, {
+  Map<String, String> leases = const {},
+}) {
   final list = sta is List
       ? sta
       : (sta is Map && sta['sta'] is List ? sta['sta'] as List : const []);
@@ -136,11 +140,17 @@ List<ConnectedClient> parseAirMaxStations(Object? sta) {
     final mac = _str(e['mac']) ?? '';
     final ip = _str(e['lastip']) ?? '';
     final nm = _str(e['name']);
+    final host = leases[mac.toUpperCase()];
     final tx = _d(e['tx']);
     final rx = _d(e['rx']);
     final up = _d(e['uptime']);
     out.add(ConnectedClient(
-      name: (nm != null && nm.isNotEmpty) ? nm : (ip.isNotEmpty ? ip : mac),
+      // الأولوية: اسم DHCP (اسم المضيف) ← اسم الجهاز ← الـIP ← الـMAC.
+      name: (host != null && host.isNotEmpty)
+          ? host
+          : (nm != null && nm.isNotEmpty)
+              ? nm
+              : (ip.isNotEmpty ? ip : mac),
       ip: ip,
       mac: mac,
       online: true,
@@ -153,6 +163,45 @@ List<ConnectedClient> parseAirMaxStations(Object? sta) {
     ));
   }
   return out;
+}
+
+/// يحلّل صفحة عقود DHCP (`leases.cgi` في airOS) → خريطة MAC (أحرف كبيرة) ←
+/// اسم المضيف. أعمدة الجدول: MAC / IP / المدة المتبقية / اسم المضيف.
+/// التحليل متسامح: يلتقط الصفوف عبر خلايا `<td class="str">…</td>` ويتجاهل
+/// الترويسة وأي صف بأقل من أربع خلايا.
+Map<String, String> parseAirMaxLeases(String? html) {
+  final out = <String, String>{};
+  if (html == null || html.isEmpty) return out;
+  final rowRe = RegExp(r'<tr\b[^>]*>(.*?)</tr>',
+      caseSensitive: false, dotAll: true);
+  final cellRe = RegExp(r'<td\b[^>]*>(.*?)</td>',
+      caseSensitive: false, dotAll: true);
+  final macRe = RegExp(r'^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$');
+  for (final row in rowRe.allMatches(html)) {
+    final cells = cellRe
+        .allMatches(row.group(1) ?? '')
+        .map((m) => _stripHtml(m.group(1) ?? ''))
+        .toList();
+    if (cells.length < 4) continue;
+    final mac = cells[0];
+    final host = cells[3];
+    if (!macRe.hasMatch(mac)) continue;
+    if (host.isNotEmpty) out[mac.toUpperCase()] = host;
+  }
+  return out;
+}
+
+/// يزيل الوسوم ويفكّ كيانات HTML الشائعة ويقلّم المسافات/`&nbsp;`.
+String _stripHtml(String s) {
+  var t = s.replaceAll(RegExp(r'<[^>]*>'), '');
+  t = t
+      .replaceAll('&nbsp;', ' ')
+      .replaceAll('&amp;', '&')
+      .replaceAll('&lt;', '<')
+      .replaceAll('&gt;', '>')
+      .replaceAll('&quot;', '"')
+      .replaceAll('&#39;', "'");
+  return t.trim();
 }
 
 /// يصيغ ثوانٍ إلى «Xd Yh Zm» مختصر.

@@ -357,12 +357,15 @@ Future<DeviceLiveResult> fetchUbiquitiLive({
         );
       }
       if (json is Map) {
-        // قراءات إضافية (أفضل-جهد): المنافذ (iflist) والمتصلون (sta).
+        // قراءات إضافية (أفضل-جهد): المنافذ (iflist)، المتصلون (sta)،
+        // وأسماء المضيفين من عقود DHCP (leases.cgi) لدمجها مع المتصلين حسب MAC.
         final iflist = await _getJsonSafe(client, '$base/iflist.cgi', cookies);
         final sta = await _getJsonSafe(client, '$base/sta.cgi', cookies);
+        final leases = await _getTextSafe(client, '$base/leases.cgi', cookies);
         return DeviceLiveResult(
           online: true,
-          metrics: parseAirMaxStatus(json, iflist: iflist, sta: sta),
+          metrics:
+              parseAirMaxStatus(json, iflist: iflist, sta: sta, leases: leases),
         );
       }
       return const DeviceLiveResult(online: true, error: 'رد غير متوقع من الجهاز');
