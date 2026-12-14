@@ -830,6 +830,17 @@ test('the agent master account from office settings reaches the subscriber', asy
   });
 });
 
+test('the agent master QR from office settings reaches the subscriber', async () => {
+  const { app, db } = setup();
+  await withServer(app, async (call) => {
+    const sub = await linkAccount(call);
+    assert.equal(sub.agent.master_qr, '');
+    await db.set('agents/agent-a/settings/masterQr', ' 00020101021226QIPAY-7012 ');
+    const me = await call('GET', '/me', { account: 'acc-1' });
+    assert.equal(me.json.data.subscriptions[0].agent.master_qr, '00020101021226QIPAY-7012');
+  });
+});
+
 // --- حذف الحساب (شرط Google Play): الحساب وروابطه وأجهزته وإشعاراته ---
 
 test('deleting the account removes links, devices and notifications, cancels open requests, and deletes the sign-in', async () => {

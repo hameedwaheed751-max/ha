@@ -222,6 +222,8 @@ function createSubscriberPortal({
       address: text(settings?.officeAddress),
       // حساب الماستر الذي يكتبه الوكيل في «إعدادات المكتب» ليدفع عليه مشتركوه.
       master_account: text(settings?.masterAccount, 60),
+      // محتوى باركود الماستر (نصّ يقرؤه وكيل نت من صورة الوكيل)، يرسمه مشترك نت.
+      master_qr: text(settings?.masterQr, 1000),
       show_debt: portalSettings?.showDebt === true,
       allow_package_change: portalSettings?.allowPackageChange === true,
       lastSasSync: isoOrNull(settings?.lastSasSync),
