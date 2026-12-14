@@ -43,7 +43,7 @@ function seed() {
   };
 }
 
-function setup({ eligible = () => true, withAuth = true, accountAdmin, notifyAgent } = {}) {
+function setup({ eligible = () => true, withAuth = true, accountAdmin, notifyAgent, sports } = {}) {
   const db = new MemoryDb(seed());
   let clock = START;
   const portal = createSubscriberPortal({
@@ -68,7 +68,7 @@ function setup({ eligible = () => true, withAuth = true, accountAdmin, notifyAge
           ? { accountId: req.headers['x-account'], phone: req.headers['x-phone'] || '' }
           : null
     : null;
-  app.use('/api/v1', createSubscriberPortalRouter({ portal, requireAgent, authenticateSubscriber }));
+  app.use('/api/v1', createSubscriberPortalRouter({ portal, requireAgent, authenticateSubscriber, sports }));
   return { db, app, portal, advance: (ms) => { clock += ms; } };
 }
 
@@ -1037,5 +1037,59 @@ test('the old settings call with only show_debt still works', async () => {
     assert.deepEqual(res.json.data, { show_debt: true, allow_package_change: false });
     const bad = await call('PUT', '/agent/portal-settings', { agent: 'agent-a', body: {} });
     assert.equal(bad.json.error, 'validation_failed');
+  });
+});
+
+// --- الرياضة (مباريات الدوريات الأوروبية) ---
+
+test('sports routes need a subscriber sign-in', async () => {
+  const sports = { matches: async () => [], standings: async () => [] };
+  const { app } = setup({ sports });
+  await withServer(app, async (call) => {
+    assert.equal((await call('GET', '/subscriber/sports/matches')).status, 401);
+    assert.equal((await call('GET', '/subscriber/sports/standings/PL')).status, 401);
+  });
+});
+
+test('sports routes return the feed data', async () => {
+  const match = { id: 1, competition: 'PL', status: 'TIMED' };
+  const row = { position: 1, points: 33 };
+  const asked = [];
+  const sports = {
+    matches: async () => [match],
+    standings: async (code) => { asked.push(code); return [row]; },
+  };
+  const { app } = setup({ sports });
+  await withServer(app, async (call) => {
+    const m = await call('GET', '/subscriber/sports/matches', { account: 'acc-1' });
+    assert.equal(m.status, 200);
+    assert.deepEqual(m.json.data, { matches: [match] });
+    const s = await call('GET', '/subscriber/sports/standings/pd', { account: 'acc-1' });
+    assert.equal(s.status, 200);
+    assert.deepEqual(s.json.data, { competition: 'PD', table: [row] });
+    assert.deepEqual(asked, ['PD']);
+  });
+});
+
+test('sports errors keep their status and code', async () => {
+  const { SportsError } = require('./sports_feed');
+  const sports = {
+    matches: async () => { throw new SportsError(503, 'sports_unavailable'); },
+    standings: async () => { throw new SportsError(404, 'unknown_competition'); },
+  };
+  const { app } = setup({ sports });
+  await withServer(app, async (call) => {
+    const m = await call('GET', '/subscriber/sports/matches', { account: 'acc-1' });
+    assert.deepEqual([m.status, m.json.error], [503, 'sports_unavailable']);
+    const s = await call('GET', '/subscriber/sports/standings/XYZ', { account: 'acc-1' });
+    assert.deepEqual([s.status, s.json.error], [404, 'unknown_competition']);
+  });
+});
+
+test('without a sports feed the routes say sports_unavailable', async () => {
+  const { app } = setup();
+  await withServer(app, async (call) => {
+    const m = await call('GET', '/subscriber/sports/matches', { account: 'acc-1' });
+    assert.deepEqual([m.status, m.json.error], [503, 'sports_unavailable']);
   });
 });

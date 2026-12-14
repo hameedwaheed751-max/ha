@@ -1005,3 +1005,13 @@ test('agent device routes register and unregister for eligible agents only', asy
     temp.cleanup();
   }
 });
+
+test('loadConfig reads the football-data token (empty by default)', () => {
+  const store = createTempStore();
+  try {
+    assert.equal(testConfig(store.filePath).footballDataToken, '');
+    assert.equal(testConfig(store.filePath, { FOOTBALL_DATA_TOKEN: ' abc ' }).footballDataToken, 'abc');
+  } finally {
+    store.cleanup();
+  }
+});

@@ -278,6 +278,8 @@ function loadConfig(env = process.env) {
     maxImageBytes,
     imageRateLimit,
     adminUid,
+    // مفتاح football-data.org (الخطة المجانية) لقسم الرياضة في مشترك نت. فارغ = القسم مطفأ.
+    footballDataToken: String(env.FOOTBALL_DATA_TOKEN || '').trim(),
     allowedOrigins: new Set(allowedOrigins),
     expiryScheduler: {
       enabled: String(env.EXPIRY_SCHEDULER_ENABLED || '').trim() === 'true',
@@ -549,6 +551,7 @@ function createApp({
   subscriberPortal,
   authenticateSubscriber,
   agentNotifier,
+  sportsFeed = null,
 }) {
   const app = express();
   const sender = wahaSender || createWahaSender({ config, fetchImpl, idempotencyStore });
@@ -869,6 +872,7 @@ function createApp({
         // التحقق من الدعوة بلا حساب: حد واحد مشترك يجعل تخمين الرموز غير عملي.
         publicRateLimit: createRateLimiter({ max: 30, windowMs: 10 * 60 * 1000, key: () => 'invitation-validate' }),
         accountRateLimit: createRateLimiter({ max: 120, windowMs: 60 * 1000 }),
+        sports: sportsFeed,
       }),
     );
   }
@@ -1060,6 +1064,12 @@ function start() {
     subscriberPortal,
     authenticateSubscriber,
     agentNotifier,
+    sportsFeed: (() => {
+      const { createSportsFeed } = require('./sports_feed');
+      const feed = createSportsFeed({ token: config.footballDataToken });
+      console.log(`Sports feed ${feed.enabled ? 'enabled' : 'disabled (FOOTBALL_DATA_TOKEN not set)'}`);
+      return feed;
+    })(),
   });
   // Docker publishes only a loopback-bound host port in the local pilot compose file.
   const server = app.listen(config.port, '0.0.0.0', () => {
