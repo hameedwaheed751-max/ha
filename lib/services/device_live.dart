@@ -743,3 +743,19 @@ List<String> huaweiBaseUrls(String host) {
   }
   return ['https://$h:80', 'http://$h', 'https://$h'];
 }
+
+/// رمز الدخول المُضمَّن في صفحة دخول هواوي: `GetRandCnt(){ return '…'; }`.
+final huaweiCntPattern =
+    RegExp(r"GetRandCnt\(\)\s*\{\s*return\s*'([0-9a-fA-F]+)'");
+
+/// هل رفض راوتر هواوي كلمة المرور فعلاً؟ — صفحة الدخول حقيقية (فيها رمز cnt)
+/// و`login.cgi` ردّ بلا كوكي sid. عندها **نتوقّف** ولا نجرّب بقية الروابط:
+/// كل رابط إضافي = محاولة فاشلة أخرى تقرّب الراوتر من قفل مكافحة التخمين.
+/// أمّا إن لم تكن الصفحة صفحة دخول هواوي (تحويل/خطأ) أو لم يردّ login.cgi
+/// فالرابط نفسه غير صالح ونجرّب التالي.
+bool huaweiPasswordRejected({
+  required String loginPage,
+  required int loginStatus,
+  required bool gotSid,
+}) =>
+    !gotSid && loginStatus > 0 && huaweiCntPattern.hasMatch(loginPage);

@@ -1304,6 +1304,7 @@ Future<DeviceLiveResult> fetchHuaweiLive({
   var loginStatus = 0;
   var loginLen = 0;
   var sidMark = 'لا'; // هل حصلنا على كوكي الجلسة sid؟
+  var lastPage = ''; // صفحة الدخول الأخيرة (لمعرفة رفض كلمة المرور).
 
   // يسجّل الدخول بالوصفة الدقيقة المستخرَجة من JS صفحة الجهاز (HS8546V) والمؤكّدة
   // ضدّ الجهاز الفعلي:
@@ -1316,8 +1317,8 @@ Future<DeviceLiveResult> fetchHuaweiLive({
   Future<String?> doLogin(_HwConn c, String base) async {
     final pg = await c.send('GET', '/', referer: '$base/');
     pgLen = pg.body.length;
-    final m = RegExp(r"GetRandCnt\(\)\s*\{\s*return\s*'([0-9a-fA-F]+)'")
-        .firstMatch(pg.body);
+    lastPage = pg.body;
+    final m = huaweiCntPattern.firstMatch(pg.body);
     final cnt = m?.group(1) ?? '';
     cntLen = cnt.length;
     const initCookie = 'Cookie=body:Language:english:id=-1';
@@ -1426,6 +1427,11 @@ Future<DeviceLiveResult> fetchHuaweiLive({
       if (sid == null) {
         trail.add('[$tag] pg=ط$pgLen cnt=$cntLen '
             'login=$loginStatus(ط$loginLen) sid=$sidMark — فشل الدخول');
+        // الراوتر رفض كلمة المرور: لا نجرّب بقية الروابط (قفل التخمين).
+        if (huaweiPasswordRejected(
+            loginPage: lastPage, loginStatus: loginStatus, gotSid: false)) {
+          break;
+        }
         continue;
       }
 
@@ -1473,10 +1479,7 @@ Future<({String sid, String base})?> _huaweiLogin(
     try {
       c = await _HwConn.open(uri);
       final pg = await c.send('GET', '/', referer: '$base/');
-      final cnt = RegExp(r"GetRandCnt\(\)\s*\{\s*return\s*'([0-9a-fA-F]+)'")
-              .firstMatch(pg.body)
-              ?.group(1) ??
-          '';
+      final cnt = huaweiCntPattern.firstMatch(pg.body)?.group(1) ?? '';
       final login = await c.send('POST', '/login.cgi',
           referer: '$base/',
           reqBody: 'UserName=${Uri.encodeQueryComponent(username)}'
@@ -1488,6 +1491,11 @@ Future<({String sid, String base})?> _huaweiLogin(
         if (sc.contains('sid=')) {
           return (sid: sc.split(';').first.trim(), base: base);
         }
+      }
+      // الراوتر رفض كلمة المرور: لا نجرّب بقية الروابط (قفل التخمين).
+      if (huaweiPasswordRejected(
+          loginPage: pg.body, loginStatus: login.status, gotSid: false)) {
+        return null;
       }
     } catch (_) {
       c?.close();

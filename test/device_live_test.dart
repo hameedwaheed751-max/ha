@@ -550,4 +550,39 @@ void main() {
     expect(m.clients, hasLength(2));
     expect(m.hasAnyValue, isTrue);
   });
+
+  group('huaweiPasswordRejected (تفادي قفل التخمين)', () {
+    const loginPage =
+        "<script>function GetRandCnt() { return '3f2a9c'; }</script>";
+
+    test('صفحة دخول هواوي حقيقية + ردّ login.cgi بلا sid = كلمة مرور مرفوضة', () {
+      expect(
+          huaweiPasswordRejected(
+              loginPage: loginPage, loginStatus: 200, gotSid: false),
+          isTrue);
+    });
+
+    test('النجاح (sid) ليس رفضاً', () {
+      expect(
+          huaweiPasswordRejected(
+              loginPage: loginPage, loginStatus: 200, gotSid: true),
+          isFalse);
+    });
+
+    test('صفحة ليست صفحة دخول هواوي (بلا رمز cnt) → جرّب الرابط التالي', () {
+      expect(
+          huaweiPasswordRejected(
+              loginPage: '<html>redirect</html>',
+              loginStatus: 200,
+              gotSid: false),
+          isFalse);
+    });
+
+    test('لا ردّ من login.cgi (status 0) ليس رفضاً', () {
+      expect(
+          huaweiPasswordRejected(
+              loginPage: loginPage, loginStatus: 0, gotSid: false),
+          isFalse);
+    });
+  });
 }
