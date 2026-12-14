@@ -1,11 +1,13 @@
 import 'dart:convert';
-import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:file_saver/file_saver.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 import '../models.dart';
 import '../services/backup_restore_service.dart';
+import '../services/qr_decode.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -209,6 +211,102 @@ class _SettingsScreenState extends State<SettingsScreen> {
     setState(() => AppStore.officeLogoBase64 = base64Encode(bytes));
   }
 
+  // يختار الوكيل صورة باركود الماستر (لقطة شاشة من تطبيق كي كارد مثلاً)،
+  // فنقرأ محتواه ونحفظه نصاً؛ مشترك نت يرسمه من جديد للمشترك.
+  Future<void> pickMasterQr() async {
+    final file = await ImagePicker().pickImage(
+      source: ImageSource.gallery,
+      maxWidth: 1600,
+    );
+    if (file == null) return;
+    final bytes = await file.readAsBytes();
+    final text = await compute(decodeQrFromImageBytes, bytes);
+    if (!mounted) return;
+    if (text == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('لم نجد باركوداً في الصورة. اختر لقطة واضحة للباركود.'),
+        ),
+      );
+      return;
+    }
+    setState(() => AppStore.masterQr = text);
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('تمت قراءة الباركود. اضغط «حفظ» ليظهر لمشتركيك.'),
+      ),
+    );
+  }
+
+  Widget _masterQrSection() {
+    if (AppStore.masterQr.isEmpty) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          OutlinedButton.icon(
+            key: const Key('master-qr-attach'),
+            onPressed: pickMasterQr,
+            icon: const Icon(Icons.qr_code_2_rounded),
+            label: const Text('إرفاق باركود الماستر'),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'اختر صورة باركود الماستر من معرض هاتفك (لقطة شاشة واضحة). '
+            'يظهر لمشتركيك ليدفعوا عبره.',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ],
+      );
+    }
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          children: [
+            const Text(
+              'باركود الماستر',
+              style: TextStyle(fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 8),
+            ColoredBox(
+              color: Colors.white,
+              child: Padding(
+                padding: const EdgeInsets.all(8),
+                child: QrImageView(
+                  data: AppStore.masterQr,
+                  size: 180,
+                  backgroundColor: Colors.white,
+                ),
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'يظهر لمشتركيك في مشترك نت بعد الحفظ.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                TextButton.icon(
+                  key: const Key('master-qr-change'),
+                  onPressed: pickMasterQr,
+                  icon: const Icon(Icons.swap_horiz_rounded),
+                  label: const Text('تغيير'),
+                ),
+                TextButton.icon(
+                  key: const Key('master-qr-remove'),
+                  onPressed: () => setState(() => AppStore.masterQr = ''),
+                  icon: const Icon(Icons.delete_rounded),
+                  label: const Text('حذف الباركود'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => Directionality(
     textDirection: TextDirection.rtl,
@@ -264,6 +362,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               counterText: '',
             ),
           ),
+          const SizedBox(height: 12),
+          _masterQrSection(),
           const SizedBox(height: 22),
           _sectionTitle('تفاصيل الإيصال', Icons.receipt_long_rounded),
           const SizedBox(height: 12),

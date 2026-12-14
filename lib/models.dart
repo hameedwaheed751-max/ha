@@ -1686,6 +1686,8 @@ class AppStore {
 
   /// حساب الماستر للوكيل، يظهر للمشترك في تطبيق مشترك نت ضمن «مزوّد الخدمة».
   static String masterAccount = '';
+  /// محتوى باركود الماستر (نصّ مقروء من صورة الوكيل)، يرسمه مشترك نت.
+  static String masterQr = '';
   static String officeLogoBase64 = '';
   static String receiptFooter = '';
   static String sasUsername = '';
@@ -1956,6 +1958,10 @@ class AppStore {
           if (settings['masterAccount'] != null) {
             masterAccount = settings['masterAccount'].toString();
             await p.setString('masterAccount', masterAccount);
+          }
+          if (settings['masterQr'] != null) {
+            masterQr = settings['masterQr'].toString();
+            await p.setString('masterQr', masterQr);
           }
           if (settings['officeLogoBase64'] != null) {
             officeLogoBase64 = settings['officeLogoBase64'].toString();
@@ -2325,6 +2331,7 @@ class AppStore {
     officePhone = '';
     officeAddress = '';
     masterAccount = '';
+    masterQr = '';
     officeLogoBase64 = '';
     receiptFooter = '';
     balance = 0;
@@ -2366,6 +2373,7 @@ class AppStore {
       'officePhone',
       'officeAddress',
       'masterAccount',
+      'masterQr',
       'officeLogoBase64',
       'receiptFooter',
       'balance',
@@ -2503,6 +2511,7 @@ class AppStore {
     officePhone = p.getString('officePhone') ?? '';
     officeAddress = p.getString('officeAddress') ?? '';
     masterAccount = p.getString('masterAccount') ?? '';
+    masterQr = p.getString('masterQr') ?? '';
     officeLogoBase64 = p.getString('officeLogoBase64') ?? '';
     receiptFooter = p.getString('receiptFooter') ?? '';
     balance = p.getDouble('balance') ?? 0;
@@ -3206,6 +3215,7 @@ class AppStore {
     await p.setString('officePhone', officePhone);
     await p.setString('officeAddress', officeAddress);
     await p.setString('masterAccount', masterAccount);
+    await p.setString('masterQr', masterQr);
     await p.setString('officeLogoBase64', officeLogoBase64);
     await p.setString('receiptFooter', receiptFooter);
     await p.setDouble('balance', balance);
@@ -3295,6 +3305,7 @@ class AppStore {
         'settings/officePhone': officePhone,
         'settings/officeAddress': officeAddress,
         'settings/masterAccount': masterAccount,
+        'settings/masterQr': masterQr,
         'settings/officeLogoBase64': officeLogoBase64,
         'settings/receiptFooter': receiptFooter,
         'settings/balance': balance,
@@ -3395,6 +3406,10 @@ class AppStore {
               if (settings['masterAccount'] != null) {
                 masterAccount = settings['masterAccount'].toString();
                 await p.setString('masterAccount', masterAccount);
+              }
+              if (settings['masterQr'] != null) {
+                masterQr = settings['masterQr'].toString();
+                await p.setString('masterQr', masterQr);
               }
               if (settings['officeLogoBase64'] != null) {
                 officeLogoBase64 = settings['officeLogoBase64'].toString();
