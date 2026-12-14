@@ -128,10 +128,15 @@ function createSportsFeed({ token, fetchImpl = fetch, now = Date.now, timeoutMs 
 
   async function matches() {
     if (!enabled) throw unavailable();
+    // المفتاح يحمل يوم بغداد: بعد منتصف الليل تتحرك النافذة (أمس/اليوم/غداً) فوراً.
+    const today = baghdadDayStart(now());
+    const name = `matches:${today}`;
+    for (const k of cache.keys()) {
+      if (k.startsWith('matches:') && k !== name && !cache.get(k).inflight) cache.delete(k);
+    }
     return cached(
-      'matches',
+      name,
       async () => {
-        const today = baghdadDayStart(now());
         const from = today - DAY;
         const to = today + 2 * DAY;
         const query = new URLSearchParams({

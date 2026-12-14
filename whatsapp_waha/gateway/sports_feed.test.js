@@ -240,3 +240,14 @@ test('with nothing cached, a failure also blocks retries for a minute', async ()
   assert.deepEqual(await feed.matches(), []);
   assert.equal(calls.length, 2);
 });
+
+test('the matches window moves at Baghdad midnight even inside the cache time', async () => {
+  // 23:50 بغداد.
+  const clock = { t: Date.parse('2026-12-14T20:50:00Z') };
+  const { feed, calls } = feedWith([{ body: { matches: [] } }, { body: { matches: [] } }], clock);
+  await feed.matches();
+  clock.t += 20 * MIN; // 00:10 بغداد، اليوم التالي
+  await feed.matches();
+  assert.equal(calls.length, 2);
+  assert.equal(new URL(calls[1].url).searchParams.get('dateFrom'), '2026-12-13');
+});
