@@ -1163,3 +1163,13 @@ test('prediction errors keep status and code, and no module is 503', async () =>
     assert.deepEqual([r.status, r.json.error], [503, 'predictions_unavailable']);
   });
 });
+
+test('displayFirstName hides phone numbers and usernames', () => {
+  const { displayFirstName } = require('./subscriber_portal');
+  assert.equal(displayFirstName('علي حسن'), 'علي');
+  assert.equal(displayFirstName('07701234567'), 'مشترك');
+  assert.equal(displayFirstName('ali_sas 2'), 'مشترك');
+  assert.equal(displayFirstName('+964 770'), 'مشترك');
+  assert.equal(displayFirstName('  '), 'مشترك');
+  assert.equal(displayFirstName(null), 'مشترك');
+});

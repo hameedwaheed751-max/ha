@@ -179,3 +179,64 @@ test('settle يحذف الأسابيع الأقدم من 5 أسابيع', async 
   assert.equal(await db.get(`subscriberPortal/predictionMatches/${WEEK}`), null);
   assert.equal(await db.get(`subscriberPortal/predictionWeeks/${WEEK}`), null);
 });
+
+// يحاكي Firebase: لا يحفظ الحقول الفارغة ويعيد المفاتيح مرتّبة.
+function firebaseLike(db) {
+  const strip = (v) => {
+    if (v === null || typeof v !== 'object') return v;
+    const out = {};
+    for (const k of Object.keys(v).sort()) {
+      const x = strip(v[k]);
+      if (x !== null && x !== undefined) out[k] = x;
+    }
+    return Object.keys(out).length ? out : null;
+  };
+  const counts = { updates: 0, gets: {} };
+  return {
+    counts,
+    get: async (path) => {
+      counts.gets[path] = (counts.gets[path] || 0) + 1;
+      return strip(await db.get(path));
+    },
+    set: (p, v) => db.set(p, v),
+    update: (p, patch) => {
+      counts.updates += 1;
+      return db.update(p, patch);
+    },
+    transaction: (p, fn) => db.transaction(p, fn),
+  };
+}
+
+test('settle لا يكتب شيئاً إن لم تتغيّر المباريات (Firebase يحذف القيم الفارغة)', async () => {
+  const fb = firebaseLike(new MemoryDb());
+  const sports = { matches: async () => [match(1)] };
+  let clock = NOW;
+  const p = createPredictions({ db: fb, sports, now: () => clock });
+  await p.submit(ali, 1, { home: 1, away: 0 });
+  const before = fb.counts.updates;
+  await p.settle();
+  clock += 10 * MIN;
+  await p.settle();
+  assert.equal(fb.counts.updates, before);
+});
+
+test('board يخزّن الترتيب دقيقة ويقيّد التسوية، والتوقّع الجديد يلغي التخزين', async () => {
+  const fb = firebaseLike(new MemoryDb());
+  const sports = { matches: async () => [match(1), match(2)] };
+  let clock = NOW;
+  const p = createPredictions({ db: fb, sports, now: () => clock });
+  await p.submit(ali, 1, { home: 1, away: 0 });
+  const net = `subscriberPortal/predictions/${WEEK}/agent-a`;
+  const weeks = 'subscriberPortal/predictionWeeks';
+  await p.board(ali);
+  await p.board(sara);
+  assert.equal(fb.counts.gets[net], 1);
+  assert.equal(fb.counts.gets[weeks], 1);
+  await p.submit(sara, 2, { home: 0, away: 0 });
+  const b = await p.board(sara);
+  assert.equal(fb.counts.gets[net], 2);
+  assert.equal(b.leaderboard.length, 2);
+  clock += 6 * MIN;
+  await p.board(ali);
+  assert.equal(fb.counts.gets[weeks], 2);
+});

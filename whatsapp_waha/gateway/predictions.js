@@ -17,6 +17,8 @@ const MAX_GOALS = 20;
 const OPEN = new Set(['SCHEDULED', 'TIMED']);
 const FINAL = new Set(['FINISHED', 'AWARDED']);
 const MATCH_ID = /^\d{1,12}$/;
+const NETWORK_TTL = MIN;
+const SETTLE_EVERY = 5 * MIN;
 
 class PredictionError extends Error {
   constructor(status, code) {
@@ -79,6 +81,23 @@ function createPredictions({ db, sports, now = Date.now }) {
 
   const isOpen = (m) => OPEN.has(m.status) && now() < Date.parse(m.utc_date);
 
+  // Firebase لا يحفظ القيم الفارغة ويرتّب المفاتيح: نقارن الحقول التي تتغيّر فقط.
+  const changed = (old, next) => old.status !== next.status || old.utc_date !== next.utc_date
+    || (old.score?.home ?? null) !== next.score.home || (old.score?.away ?? null) !== next.score.away;
+
+  // ترتيب الشبكة مخزّن دقيقة (يُلغى عند أي توقّع جديد)، والتسوية مرة كل 5 دقائق.
+  const networkCache = new Map();
+  let lastSettle = -Infinity;
+  async function networkOf(week, agentUid) {
+    const key = `${week}/${agentUid}`;
+    const hit = networkCache.get(key);
+    if (hit && now() < hit.expires) return hit.value;
+    const value = await db.get(paths.network(week, agentUid));
+    networkCache.set(key, { value, expires: now() + NETWORK_TTL });
+    for (const [k, v] of networkCache) if (now() >= v.expires) networkCache.delete(k);
+    return value;
+  }
+
   async function submit(member, matchId, body) {
     const id = String(matchId ?? '');
     if (!MATCH_ID.test(id)) throw new PredictionError(404, 'unknown_match');
@@ -98,6 +117,7 @@ function createPredictions({ db, sports, now = Date.now }) {
       [`predictionMatches/${week}/${id}`]: stored(m),
       [`predictionWeeks/${week}`]: true,
     });
+    networkCache.delete(`${week}/${member.agentUid}`);
     return { match_id: m.id, home, away };
   }
 
@@ -120,7 +140,7 @@ function createPredictions({ db, sports, now = Date.now }) {
         const old = saved[String(m.id)];
         if (!old) continue;
         const next = stored(m);
-        if (JSON.stringify(old) !== JSON.stringify(next)) patch[`predictionMatches/${week}/${m.id}`] = next;
+        if (changed(old, next)) patch[`predictionMatches/${week}/${m.id}`] = next;
       }
     }
     if (Object.keys(patch).length) await db.update(PORTAL, patch);
@@ -128,10 +148,13 @@ function createPredictions({ db, sports, now = Date.now }) {
 
   async function board(member) {
     const list = await feed();
-    if (list) await settle(list);
+    if (list && now() - lastSettle >= SETTLE_EVERY) {
+      lastSettle = now();
+      await settle(list);
+    }
     const week = weekOf(now());
     const [network, saved] = await Promise.all([
-      db.get(paths.network(week, member.agentUid)),
+      networkOf(week, member.agentUid),
       db.get(paths.matches(week)),
     ]);
     const known = { ...(saved || {}) };

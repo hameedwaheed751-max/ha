@@ -57,6 +57,13 @@ function accountPhoneFromToken(decoded) {
   return match ? match[1] : '';
 }
 
+// الاسم الأول للترتيب. رقم هاتف أو اسم مستخدم لاتيني (يكتبه الوكيل أحياناً بدل الاسم) لا يظهر.
+function displayFirstName(value) {
+  const first = String(value || '').trim().split(/\s+/)[0] || '';
+  if (!first || /[0-9_@+]/.test(first) || !/[\u0600-\u06FF]/.test(first)) return 'مشترك';
+  return first.slice(0, 20);
+}
+
 function normalizeCode(value) {
   return String(value || '').toUpperCase().replace(/[\s-]/g, '');
 }
@@ -479,8 +486,7 @@ function createSubscriberPortal({
   // للترتيب: صاحب الشبكة والاسم الأول فقط (لا رقم ولا اسم مستخدم).
   async function predictionMember(accountId, subscriptionId) {
     const { link, subscription } = await subscriptionFor(accountId, subscriptionId);
-    const first = String(subscription.subscriber_name || '').trim().split(/\s+/)[0] || 'مشترك';
-    return { accountId, agentUid: link.agentUid, name: first.slice(0, 20) };
+    return { accountId, agentUid: link.agentUid, name: displayFirstName(subscription.subscriber_name) };
   }
 
   async function me(identity) {
@@ -1537,6 +1543,7 @@ module.exports = {
   createSubscriberPortal,
   createSubscriberPortalRouter,
   normalizeCode,
+  displayFirstName,
   accountPhoneFromToken,
   sanitizeSummary,
   PortalError,
