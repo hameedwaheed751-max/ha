@@ -38,6 +38,14 @@ function weekOf(ms) {
 
 const sign = (n) => Math.sign(n);
 
+// «بـ3 نقاط»، «بنقطة واحدة»، «بنقطتين»، «بـ12 نقطة».
+function withPoints(n) {
+  if (n === 1) return 'بنقطة واحدة';
+  if (n === 2) return 'بنقطتين';
+  const r = n % 100;
+  return r >= 3 && r <= 10 ? `بـ${n} نقاط` : `بـ${n} نقطة`;
+}
+
 function pointsFor(pick, score) {
   if (pick.home === score.home && pick.away === score.away) return 3;
   return sign(pick.home - pick.away) === sign(score.home - score.away) ? 1 : 0;
@@ -268,6 +276,10 @@ function createPredictions({ db, sports, now = Date.now, notify = null }) {
     return r.committed;
   }
 
+  // ما أُرسل في هذه العملية: لا نعيد المعاملات كل نصف ساعة.
+  let weeklyDone = null;
+  const reminded = { date: '', ids: new Set() };
+
   async function runNotices() {
     if (!notify) return 0;
     let sent = 0;
@@ -281,8 +293,8 @@ function createPredictions({ db, sports, now = Date.now, notify = null }) {
 
     // نتيجة الأسبوع الماضي: يوم السبت بعد العاشرة صباحاً.
     const week = weekOf(now());
-    if (baghdadDate() === week && hour >= 10) {
-      const prev = new Date(Date.parse(`${week}T00:00:00Z`) - 7 * DAY).toISOString().slice(0, 10);
+    const prev = new Date(Date.parse(`${week}T00:00:00Z`) - 7 * DAY).toISOString().slice(0, 10);
+    if (baghdadDate() === week && hour >= 10 && weeklyDone !== prev) {
       const saved = await db.get(paths.matches(prev));
       const known = knownFor(prev, saved, null);
       for (const agentUid of new Set(active.map(([, p]) => p.agentUid))) {
@@ -291,11 +303,14 @@ function createPredictions({ db, sports, now = Date.now, notify = null }) {
           if (!(await once(r.accountId, 'week', prev))) continue;
           await notify(r.accountId, {
             title: '🏆 انتهى أسبوع التوقّعات',
-            body: `مرتبتك في شبكتك: #${r.rank} من ${rows.length} بـ ${r.points} نقطة. أسبوع جديد بدأ، توقّع الآن!`,
+            body: r.points > 0
+              ? `مرتبتك في شبكتك: #${r.rank} من ${rows.length} ${withPoints(r.points)}. أسبوع جديد بدأ، توقّع الآن!`
+              : 'شاركت في توقّعات الأسبوع الماضي. أسبوع جديد بدأ، جرّب حظك مرة أخرى!',
           });
           sent += 1;
         }
       }
+      weeklyDone = prev;
     }
 
     // تذكير قبل المباراة: مرة يومياً، من 9 صباحاً إلى 11 ليلاً.
@@ -304,13 +319,18 @@ function createPredictions({ db, sports, now = Date.now, notify = null }) {
       const soon = (list || []).filter((m) => isOpen(m) && Date.parse(m.utc_date) - now() <= REMIND_AHEAD);
       if (soon.length) {
         const today = baghdadDate();
+        if (reminded.date !== today) Object.assign(reminded, { date: today, ids: new Set() });
+        // من لعب هذا الأسبوع أو الماضي فقط (لا من ترك منذ أسابيع).
         for (const [accountId, p] of active) {
+          if (p.week < prev || reminded.ids.has(accountId)) continue;
           let missing = false;
           for (const m of soon) {
             const net = await networkOf(weekOf(Date.parse(m.utc_date)), p.agentUid);
             if (!net?.[accountId]?.picks?.[String(m.id)]) missing = true;
           }
-          if (!missing || !(await once(accountId, 'remind', today))) continue;
+          if (!missing) continue;
+          reminded.ids.add(accountId);
+          if (!(await once(accountId, 'remind', today))) continue;
           await notify(accountId, {
             title: '⚽ مباراة بعد قليل',
             body: 'مباريات اليوم تبدأ قريباً. ضع توقّعك قبل البداية واكسب النقاط!',

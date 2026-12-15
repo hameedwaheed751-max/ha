@@ -320,3 +320,44 @@ test('runNotices يرسل نتيجة الأسبوع الماضي يوم السب
     ['acc-sara', '🏆 انتهى أسبوع التوقّعات'],
   ]);
 });
+
+test('runNotices لا يذكّر من لم يلعب هذا الأسبوع أو الماضي', async () => {
+  const DAY = 24 * HOUR;
+  const { p, sent, feed, advance } = withNotify([match(1, { at: NOW - 14 * DAY + HOUR })], NOW - 14 * DAY);
+  await p.submit(ali, 1, { home: 1, away: 0 });
+  advance(14 * DAY);
+  feed.list = [match(2, { at: NOW + 90 * MIN })];
+  await p.runNotices();
+  assert.deepEqual(sent, []);
+});
+
+test('نتيجة الأسبوع بعربية صحيحة، ولا تُعاد المعاملات بعد الإرسال', async () => {
+  const lastFriday = Date.parse('2026-12-11T17:00:00Z');
+  const db = new MemoryDb();
+  let tx = 0;
+  const counted = Object.create(db);
+  counted.transaction = (path, fn) => { tx += 1; return db.transaction(path, fn); };
+  let clock = lastFriday - 2 * HOUR;
+  const feed = { list: [match(5, { at: lastFriday })] };
+  const bodies = {};
+  const p = createPredictions({
+    db: counted,
+    sports: { matches: async () => JSON.parse(JSON.stringify(feed.list)) },
+    now: () => clock,
+    notify: async (id, msg) => { bodies[id] = msg.body; },
+  });
+  await p.submit(ali, 5, { home: 2, away: 1 }); // 3
+  await p.submit(sara, 5, { home: 0, away: 1 }); // 0
+  clock += 4 * HOUR;
+  feed.list = [match(5, { at: lastFriday, status: 'FINISHED', home: 2, away: 1 })];
+  await p.settle();
+  clock = Date.parse('2026-12-12T08:00:00Z');
+  feed.list = [];
+  await p.runNotices();
+  assert.match(bodies['acc-ali'], /#1 من 2 بـ3 نقاط/);
+  assert.match(bodies['acc-sara'], /^شاركت في توقّعات الأسبوع الماضي/);
+  const after = tx;
+  clock += 30 * MIN;
+  await p.runNotices();
+  assert.equal(tx, after);
+});
