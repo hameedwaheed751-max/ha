@@ -209,8 +209,14 @@ function createPredictions({ db, sports, now = Date.now, notify = null }) {
       db.get(paths.network(prev, agentUid)),
       db.get(paths.matches(prev)),
     ]);
-    const top = rankRows(network, knownFor(prev, saved, list))[0];
-    const value = top && top.points > 0 ? { name: top.name, points: top.points } : null;
+    // بالتعادل على الأول: «علي وسارة» (حتى ثلاثة أسماء، ثم «و N آخرين»).
+    const tops = rankRows(network, knownFor(prev, saved, list)).filter((r) => r.rank === 1);
+    let value = null;
+    if (tops.length && tops[0].points > 0) {
+      const names = tops.slice(0, 3).map((r) => r.name).join(' و');
+      const more = tops.length - 3;
+      value = { name: more > 0 ? `${names} و${more} آخرين` : names, points: tops[0].points };
+    }
     lastWeekCache.set(key, { value, expires: now() + 10 * MIN });
     for (const [k, v] of lastWeekCache) if (now() >= v.expires) lastWeekCache.delete(k);
     return value;
