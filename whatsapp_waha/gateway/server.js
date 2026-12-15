@@ -1071,10 +1071,18 @@ function start() {
   // توقّع النتيجة: يحتاج قاعدة «مشترك نت» وخدمة الرياضة معاً.
   let predictions = null;
   if (portalDb && sportsFeed.enabled) {
-    predictions = require('./predictions').createPredictions({ db: portalDb, sports: sportsFeed });
+    predictions = require('./predictions').createPredictions({
+      db: portalDb,
+      sports: sportsFeed,
+      notify: subscriberPortal.notifyFun,
+    });
     const settle = () => predictions.settle()
+      .then(() => predictions.runNotices())
+      .then((n) => n && console.log(`Prediction notices sent: ${n}`))
       .catch((e) => console.error('Predictions settle failed:', e?.message || e));
-    setInterval(settle, 60 * 60 * 1000).unref();
+    // كل نصف ساعة (التذكير قبل ساعتين من البداية)، وأول مرة بعد دقيقتين.
+    setTimeout(settle, 2 * 60 * 1000).unref();
+    setInterval(settle, 30 * 60 * 1000).unref();
     console.log('Predictions enabled');
   }
   const app = createApp({

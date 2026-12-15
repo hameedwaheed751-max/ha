@@ -1324,6 +1324,14 @@ function createSubscriberPortal({
     me,
     home,
     predictionMember,
+    // إشعارات ركن الترفيه: تفتح الركن عند اللمس. لا ترمي أبداً.
+    notifyFun: async (accountId, { title, body }) => {
+      try {
+        await notify(accountId, { kind: 'system', title, body, target: { kind: 'fun', id: '' } });
+      } catch (error) {
+        console.error('fun notice failed:', error?.message || error);
+      }
+    },
     subscription: async (accountId, id) => (await subscriptionFor(accountId, id)).subscription,
     packages,
     financeSummary,

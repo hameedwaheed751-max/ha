@@ -62,7 +62,8 @@ function stored(m) {
   };
 }
 
-function createPredictions({ db, sports, now = Date.now }) {
+// notify(accountId, {title, body}): إشعار داخل التطبيق + فوري (لا يرمي).
+function createPredictions({ db, sports, now = Date.now, notify = null }) {
   const paths = {
     network: (week, agentUid) => `${PORTAL}/predictions/${week}/${agentUid}`,
     picks: (week, agentUid, accountId) => `${PORTAL}/predictions/${week}/${agentUid}/${accountId}/picks`,
@@ -116,6 +117,8 @@ function createPredictions({ db, sports, now = Date.now }) {
       [`${base}/picks/${id}`]: { home, away, at: new Date(now()).toISOString() },
       [`predictionMatches/${week}/${id}`]: stored(m),
       [`predictionWeeks/${week}`]: true,
+      // فهرس صغير للتذكيرات: من يلعب، وفي أي شبكة.
+      [`predictionPlayers/${member.accountId}`]: { agentUid: member.agentUid, week: weekOf(now()) },
     });
     networkCache.delete(`${week}/${member.agentUid}`);
     return { match_id: m.id, home, away };
@@ -253,7 +256,73 @@ function createPredictions({ db, sports, now = Date.now }) {
     };
   }
 
-  return { board, submit, settle: () => settle() };
+  // --- التذكيرات ---
+  const REMIND_AHEAD = 2 * 60 * MIN;
+  const baghdadHour = () => new Date(now() + BAGHDAD_OFFSET).getUTCHours();
+  const baghdadDate = () => new Date(now() + BAGHDAD_OFFSET).toISOString().slice(0, 10);
+
+  // مرة واحدة لكل مفتاح: يعيد true إن لم يُرسل من قبل.
+  async function once(accountId, slot, value) {
+    const r = await db.transaction(`${PORTAL}/predictionNotices/${accountId}/${slot}`, (current) =>
+      (current === value ? undefined : value));
+    return r.committed;
+  }
+
+  async function runNotices() {
+    if (!notify) return 0;
+    let sent = 0;
+    const players = Object.entries((await db.get(`${PORTAL}/predictionPlayers`)) || {});
+    const oldest = new Date(Date.parse(weekOf(now())) - KEEP_WEEKS * 7 * DAY).toISOString().slice(0, 10);
+    const stale = {};
+    for (const [accountId, p] of players) if (!p?.week || p.week < oldest) stale[`predictionPlayers/${accountId}`] = null;
+    if (Object.keys(stale).length) await db.update(PORTAL, stale);
+    const active = players.filter(([id]) => !stale[`predictionPlayers/${id}`]);
+    const hour = baghdadHour();
+
+    // نتيجة الأسبوع الماضي: يوم السبت بعد العاشرة صباحاً.
+    const week = weekOf(now());
+    if (baghdadDate() === week && hour >= 10) {
+      const prev = new Date(Date.parse(`${week}T00:00:00Z`) - 7 * DAY).toISOString().slice(0, 10);
+      const saved = await db.get(paths.matches(prev));
+      const known = knownFor(prev, saved, null);
+      for (const agentUid of new Set(active.map(([, p]) => p.agentUid))) {
+        const rows = rankRows(await db.get(paths.network(prev, agentUid)), known);
+        for (const r of rows) {
+          if (!(await once(r.accountId, 'week', prev))) continue;
+          await notify(r.accountId, {
+            title: '🏆 انتهى أسبوع التوقّعات',
+            body: `مرتبتك في شبكتك: #${r.rank} من ${rows.length} بـ ${r.points} نقطة. أسبوع جديد بدأ، توقّع الآن!`,
+          });
+          sent += 1;
+        }
+      }
+    }
+
+    // تذكير قبل المباراة: مرة يومياً، من 9 صباحاً إلى 11 ليلاً.
+    if (hour >= 9 && hour < 23) {
+      const list = await feed();
+      const soon = (list || []).filter((m) => isOpen(m) && Date.parse(m.utc_date) - now() <= REMIND_AHEAD);
+      if (soon.length) {
+        const today = baghdadDate();
+        for (const [accountId, p] of active) {
+          let missing = false;
+          for (const m of soon) {
+            const net = await networkOf(weekOf(Date.parse(m.utc_date)), p.agentUid);
+            if (!net?.[accountId]?.picks?.[String(m.id)]) missing = true;
+          }
+          if (!missing || !(await once(accountId, 'remind', today))) continue;
+          await notify(accountId, {
+            title: '⚽ مباراة بعد قليل',
+            body: 'مباريات اليوم تبدأ قريباً. ضع توقّعك قبل البداية واكسب النقاط!',
+          });
+          sent += 1;
+        }
+      }
+    }
+    return sent;
+  }
+
+  return { board, submit, settle: () => settle(), runNotices };
 }
 
 module.exports = { createPredictions, PredictionError, weekOf, pointsFor };

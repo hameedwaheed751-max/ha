@@ -265,3 +265,58 @@ test('board بلا فائز للأسبوع الماضي إن لم يكسب أح�
   const b = await p.board(ali);
   assert.equal(b.last_week, null);
 });
+
+function withNotify(list, start = NOW) {
+  const db = new MemoryDb();
+  let clock = start;
+  const feed = { list };
+  const sent = [];
+  const p = createPredictions({
+    db,
+    sports: { matches: async () => JSON.parse(JSON.stringify(feed.list)) },
+    now: () => clock,
+    notify: async (accountId, msg) => { sent.push([accountId, msg.title]); },
+  });
+  return { p, db, feed, sent, advance: (ms) => { clock += ms; } };
+}
+
+test('runNotices يذكّر مرة يومياً من توقّع سابقاً ولم يتوقّع مباراة قريبة', async () => {
+  // مباراة 1 بعد 30 ساعة (للتسجيل)، ومباراة 2 بعد ساعة ونصف.
+  const { p, sent, feed } = withNotify([match(1, { at: NOW + 30 * HOUR }), match(2, { at: NOW + 90 * MIN })]);
+  await p.submit(ali, 1, { home: 1, away: 0 });
+  await p.submit(sara, 1, { home: 1, away: 0 });
+  await p.submit(sara, 2, { home: 0, away: 0 });
+  await p.runNotices();
+  assert.deepEqual(sent, [['acc-ali', '⚽ مباراة بعد قليل']]);
+  await p.runNotices();
+  // مباراة جديدة قريبة: سارة لم تتوقّعها فتُذكَّر، وعلي ذُكّر اليوم فلا يتكرر.
+  feed.list.push(match(3, { at: NOW + 100 * MIN }));
+  await p.runNotices();
+  assert.deepEqual(sent, [['acc-ali', '⚽ مباراة بعد قليل'], ['acc-sara', '⚽ مباراة بعد قليل']]);
+});
+
+test('runNotices لا يذكّر إن لم تكن مباراة خلال ساعتين', async () => {
+  const { p, sent } = withNotify([match(1, { at: NOW + 5 * HOUR })]);
+  await p.submit(ali, 1, { home: 1, away: 0 });
+  await p.runNotices();
+  assert.deepEqual(sent, []);
+});
+
+test('runNotices يرسل نتيجة الأسبوع الماضي يوم السبت مرة واحدة', async () => {
+  const lastFriday = Date.parse('2026-12-11T17:00:00Z');
+  const { p, sent, feed, advance } = withNotify([match(5, { at: lastFriday })], lastFriday - 2 * HOUR);
+  await p.submit(ali, 5, { home: 2, away: 1 });
+  await p.submit(sara, 5, { home: 1, away: 1 });
+  advance(4 * HOUR);
+  feed.list = [match(5, { at: lastFriday, status: 'FINISHED', home: 2, away: 1 })];
+  await p.settle();
+  // السبت 12 كانون الأول 11:00 بغداد.
+  advance(Date.parse('2026-12-12T08:00:00Z') - (lastFriday + 2 * HOUR));
+  feed.list = [];
+  await p.runNotices();
+  await p.runNotices();
+  assert.deepEqual(sent.sort(), [
+    ['acc-ali', '🏆 انتهى أسبوع التوقّعات'],
+    ['acc-sara', '🏆 انتهى أسبوع التوقّعات'],
+  ]);
+});

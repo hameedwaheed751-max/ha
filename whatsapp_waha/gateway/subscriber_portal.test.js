@@ -1183,3 +1183,12 @@ test('displayFirstName keeps compound first names', () => {
   assert.equal(displayFirstName('عبد'), 'عبد');
   assert.equal(displayFirstName('عبد 0770'), 'عبد');
 });
+
+test('notifyFun stores an in-app notice that opens the fun corner', async () => {
+  const { portal, db } = setup();
+  await portal.notifyFun('acc-1', { title: 'T', body: 'B' });
+  const list = Object.values((await db.get('subscriberPortal/notifications/acc-1')) || {});
+  assert.equal(list.length, 1);
+  assert.equal(list[0].title, 'T');
+  assert.deepEqual(list[0].target, { kind: 'fun', id: '' });
+});
