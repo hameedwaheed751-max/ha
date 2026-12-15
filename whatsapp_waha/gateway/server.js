@@ -552,6 +552,7 @@ function createApp({
   authenticateSubscriber,
   agentNotifier,
   sportsFeed = null,
+  weatherFeed = null,
 }) {
   const app = express();
   const sender = wahaSender || createWahaSender({ config, fetchImpl, idempotencyStore });
@@ -873,6 +874,7 @@ function createApp({
         publicRateLimit: createRateLimiter({ max: 30, windowMs: 10 * 60 * 1000, key: () => 'invitation-validate' }),
         accountRateLimit: createRateLimiter({ max: 120, windowMs: 60 * 1000 }),
         sports: sportsFeed,
+        weather: weatherFeed,
       }),
     );
   }
@@ -1070,6 +1072,7 @@ function start() {
       console.log(`Sports feed ${feed.enabled ? 'enabled' : 'disabled (FOOTBALL_DATA_TOKEN not set)'}`);
       return feed;
     })(),
+    weatherFeed: require('./weather_feed').createWeatherFeed(),
   });
   // Docker publishes only a loopback-bound host port in the local pilot compose file.
   const server = app.listen(config.port, '0.0.0.0', () => {

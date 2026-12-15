@@ -6,6 +6,7 @@
 
 const crypto = require('node:crypto');
 const { SportsError } = require('./sports_feed');
+const { WeatherError } = require('./weather_feed');
 const express = require('express');
 
 const PORTAL = 'subscriberPortal';
@@ -1346,6 +1347,7 @@ function createSubscriberPortalRouter({
   publicRateLimit = (_req, _res, next) => next(),
   accountRateLimit = (_req, _res, next) => next(),
   sports = null,
+  weather = null,
 }) {
   const router = express.Router();
 
@@ -1354,7 +1356,7 @@ function createSubscriberPortalRouter({
       const data = await fn(req);
       res.status(200).json({ success: true, data: data === undefined ? null : data });
     } catch (error) {
-      if (error instanceof PortalError || error instanceof SportsError) {
+      if (error instanceof PortalError || error instanceof SportsError || error instanceof WeatherError) {
         return res.status(error.status).json({ success: false, error: error.code });
       }
       const requestId = crypto.randomBytes(6).toString('hex');
@@ -1462,6 +1464,12 @@ function createSubscriberPortalRouter({
   router.get('/subscriber/renewals/:id', ...sub, handle((req) => portal.getRenewal(account(req), req.params.id)));
   router.post('/subscriber/renewals/:id/cancel', ...sub, handle((req) =>
     portal.cancelRenewal(account(req), req.params.id)));
+  // الطقس: محافظات العراق من MET Norway (مخزّن مؤقتاً في weather_feed).
+  router.get('/subscriber/weather/:code', ...sub, handle(async (req) => {
+    if (!weather) throw new WeatherError(503, 'weather_unavailable');
+    return weather.forecast(String(req.params.code || '').toLowerCase());
+  }));
+
   // الرياضة: مباريات الدوريات الأوروبية وترتيبها (مخزّنة مؤقتاً في sports_feed).
   const sportsFeed = () => {
     if (!sports) throw new SportsError(503, 'sports_unavailable');

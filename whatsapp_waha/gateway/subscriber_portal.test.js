@@ -43,7 +43,7 @@ function seed() {
   };
 }
 
-function setup({ eligible = () => true, withAuth = true, accountAdmin, notifyAgent, sports } = {}) {
+function setup({ eligible = () => true, withAuth = true, accountAdmin, notifyAgent, sports, weather } = {}) {
   const db = new MemoryDb(seed());
   let clock = START;
   const portal = createSubscriberPortal({
@@ -68,7 +68,7 @@ function setup({ eligible = () => true, withAuth = true, accountAdmin, notifyAge
           ? { accountId: req.headers['x-account'], phone: req.headers['x-phone'] || '' }
           : null
     : null;
-  app.use('/api/v1', createSubscriberPortalRouter({ portal, requireAgent, authenticateSubscriber, sports }));
+  app.use('/api/v1', createSubscriberPortalRouter({ portal, requireAgent, authenticateSubscriber, sports, weather }));
   return { db, app, portal, advance: (ms) => { clock += ms; } };
 }
 
@@ -1091,5 +1091,35 @@ test('without a sports feed the routes say sports_unavailable', async () => {
   await withServer(app, async (call) => {
     const m = await call('GET', '/subscriber/sports/matches', { account: 'acc-1' });
     assert.deepEqual([m.status, m.json.error], [503, 'sports_unavailable']);
+  });
+});
+
+// --- الطقس (MET Norway عبر السيرفر) ---
+
+test('weather route needs sign-in and returns the forecast', async () => {
+  const asked = [];
+  const weather = { forecast: async (code) => { asked.push(code); return { governorate: code }; } };
+  const { app } = setup({ weather });
+  await withServer(app, async (call) => {
+    assert.equal((await call('GET', '/subscriber/weather/baghdad')).status, 401);
+    const r = await call('GET', '/subscriber/weather/BASRA', { account: 'acc-1' });
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.json.data, { governorate: 'basra' });
+    assert.deepEqual(asked, ['basra']);
+  });
+});
+
+test('weather errors keep status and code, and no feed is 503', async () => {
+  const { WeatherError } = require('./weather_feed');
+  const weather = { forecast: async () => { throw new WeatherError(404, 'unknown_governorate'); } };
+  const { app } = setup({ weather });
+  await withServer(app, async (call) => {
+    const r = await call('GET', '/subscriber/weather/paris', { account: 'acc-1' });
+    assert.deepEqual([r.status, r.json.error], [404, 'unknown_governorate']);
+  });
+  const { app: bare } = setup();
+  await withServer(bare, async (call) => {
+    const r = await call('GET', '/subscriber/weather/baghdad', { account: 'acc-1' });
+    assert.deepEqual([r.status, r.json.error], [503, 'weather_unavailable']);
   });
 });
