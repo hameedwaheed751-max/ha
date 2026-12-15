@@ -553,6 +553,7 @@ function createApp({
   agentNotifier,
   sportsFeed = null,
   weatherFeed = null,
+  predictions = null,
 }) {
   const app = express();
   const sender = wahaSender || createWahaSender({ config, fetchImpl, idempotencyStore });
@@ -875,6 +876,7 @@ function createApp({
         accountRateLimit: createRateLimiter({ max: 120, windowMs: 60 * 1000 }),
         sports: sportsFeed,
         weather: weatherFeed,
+        predictions,
       }),
     );
   }
@@ -999,6 +1001,7 @@ function start() {
       subscriptionEndMs((await database.ref(`agents/${uid}/subscription`).once('value')).val()),
     isEligible: authorizeAccount,
   });
+  let portalDb = null;
   let subscriberPortal;
   let authenticateSubscriber;
   if (config.subscriberPortal.enabled) {
@@ -1026,8 +1029,9 @@ function start() {
         });
       }
     }
+    portalDb = firebaseDb(database);
     subscriberPortal = createSubscriberPortal({
-      db: firebaseDb(database),
+      db: portalDb,
       pepper: portalConfig.pepper,
       // الوكيل المنتهي لا يستقبل طلبات تجديد ولا تذكيرات (نفس قاعدة R1).
       isAgentEligible: authorizeAccount,
@@ -1058,6 +1062,21 @@ function start() {
     setTimeout(runNotices, 60 * 1000).unref();
     setInterval(runNotices, 60 * 60 * 1000).unref();
   }
+  const sportsFeed = (() => {
+    const { createSportsFeed } = require('./sports_feed');
+    const feed = createSportsFeed({ token: config.footballDataToken });
+    console.log(`Sports feed ${feed.enabled ? 'enabled' : 'disabled (FOOTBALL_DATA_TOKEN not set)'}`);
+    return feed;
+  })();
+  // توقّع النتيجة: يحتاج قاعدة «مشترك نت» وخدمة الرياضة معاً.
+  let predictions = null;
+  if (portalDb && sportsFeed.enabled) {
+    predictions = require('./predictions').createPredictions({ db: portalDb, sports: sportsFeed });
+    const settle = () => predictions.settle()
+      .catch((e) => console.error('Predictions settle failed:', e?.message || e));
+    setInterval(settle, 60 * 60 * 1000).unref();
+    console.log('Predictions enabled');
+  }
   const app = createApp({
     config,
     verifyIdToken,
@@ -1066,12 +1085,8 @@ function start() {
     subscriberPortal,
     authenticateSubscriber,
     agentNotifier,
-    sportsFeed: (() => {
-      const { createSportsFeed } = require('./sports_feed');
-      const feed = createSportsFeed({ token: config.footballDataToken });
-      console.log(`Sports feed ${feed.enabled ? 'enabled' : 'disabled (FOOTBALL_DATA_TOKEN not set)'}`);
-      return feed;
-    })(),
+    sportsFeed,
+    predictions,
     weatherFeed: require('./weather_feed').createWeatherFeed(),
   });
   // Docker publishes only a loopback-bound host port in the local pilot compose file.

@@ -1,0 +1,203 @@
+'use strict';
+
+// توقّع النتيجة في ركن الترفيه لـ«مشترك نت».
+// يتحقق من وقت البداية ونتيجة المباراة من sports_feed فقط (لا من التطبيق)، ويحفظ
+// أرقاماً صغيرة تحت subscriberPortal/. الترتيب أسبوعي (السبت→الجمعة بتوقيت بغداد)
+// بين مشتركي صاحب الشبكة نفسه، بالاسم الأول فقط.
+
+const { SportsError } = require('./sports_feed');
+
+const PORTAL = 'subscriberPortal';
+const MIN = 60 * 1000;
+const DAY = 24 * 60 * MIN;
+const BAGHDAD_OFFSET = 3 * 60 * MIN;
+const KEEP_WEEKS = 5;
+const TOP = 20;
+const MAX_GOALS = 20;
+const OPEN = new Set(['SCHEDULED', 'TIMED']);
+const FINAL = new Set(['FINISHED', 'AWARDED']);
+const MATCH_ID = /^\d{1,12}$/;
+
+class PredictionError extends Error {
+  constructor(status, code) {
+    super(code);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+// تاريخ سبت الأسبوع (بتوقيت بغداد) الذي يقع فيه الوقت المعطى.
+function weekOf(ms) {
+  const local = Math.floor((ms + BAGHDAD_OFFSET) / DAY) * DAY;
+  const day = new Date(local).getUTCDay(); // 6 = السبت
+  const back = (day + 1) % 7;
+  return new Date(local - back * DAY).toISOString().slice(0, 10);
+}
+
+const sign = (n) => Math.sign(n);
+
+function pointsFor(pick, score) {
+  if (pick.home === score.home && pick.away === score.away) return 3;
+  return sign(pick.home - pick.away) === sign(score.home - score.away) ? 1 : 0;
+}
+
+const goals = (v) => Number.isInteger(v) && v >= 0 && v <= MAX_GOALS;
+
+function isFinal(m) {
+  return Boolean(m) && FINAL.has(m.status)
+    && Number.isInteger(m.score?.home) && Number.isInteger(m.score?.away);
+}
+
+function stored(m) {
+  return {
+    id: m.id,
+    competition: m.competition,
+    utc_date: m.utc_date,
+    status: m.status,
+    home: m.home,
+    away: m.away,
+    score: { home: m.score?.home ?? null, away: m.score?.away ?? null },
+  };
+}
+
+function createPredictions({ db, sports, now = Date.now }) {
+  const paths = {
+    network: (week, agentUid) => `${PORTAL}/predictions/${week}/${agentUid}`,
+    picks: (week, agentUid, accountId) => `${PORTAL}/predictions/${week}/${agentUid}/${accountId}/picks`,
+    matches: (week) => `${PORTAL}/predictionMatches/${week}`,
+    weeks: () => `${PORTAL}/predictionWeeks`,
+  };
+
+  async function feed() {
+    try {
+      return await sports.matches();
+    } catch (error) {
+      if (error instanceof SportsError) return null;
+      throw error;
+    }
+  }
+
+  const isOpen = (m) => OPEN.has(m.status) && now() < Date.parse(m.utc_date);
+
+  async function submit(member, matchId, body) {
+    const id = String(matchId ?? '');
+    if (!MATCH_ID.test(id)) throw new PredictionError(404, 'unknown_match');
+    const home = body?.home;
+    const away = body?.away;
+    if (!goals(home) || !goals(away)) throw new PredictionError(400, 'validation_failed');
+    const list = await feed();
+    if (!list) throw new PredictionError(503, 'sports_unavailable');
+    const m = list.find((x) => String(x.id) === id);
+    if (!m) throw new PredictionError(404, 'unknown_match');
+    if (!isOpen(m)) throw new PredictionError(409, 'prediction_closed');
+    const week = weekOf(Date.parse(m.utc_date));
+    const base = `predictions/${week}/${member.agentUid}/${member.accountId}`;
+    await db.update(PORTAL, {
+      [`${base}/name`]: member.name,
+      [`${base}/picks/${id}`]: { home, away, at: new Date(now()).toISOString() },
+      [`predictionMatches/${week}/${id}`]: stored(m),
+      [`predictionWeeks/${week}`]: true,
+    });
+    return { match_id: m.id, home, away };
+  }
+
+  // يحفظ ما تغيّر من حالة المباريات المتوقَّعة، ويحذف الأسابيع القديمة.
+  async function settle(list) {
+    const current = list === undefined ? await feed() : list;
+    const weeks = Object.keys((await db.get(paths.weeks())) || {});
+    const oldest = new Date(Date.parse(weekOf(now())) - KEEP_WEEKS * 7 * DAY).toISOString().slice(0, 10);
+    const patch = {};
+    for (const week of weeks) {
+      if (week < oldest) {
+        patch[`predictions/${week}`] = null;
+        patch[`predictionMatches/${week}`] = null;
+        patch[`predictionWeeks/${week}`] = null;
+        continue;
+      }
+      if (!current) continue;
+      const saved = (await db.get(paths.matches(week))) || {};
+      for (const m of current) {
+        const old = saved[String(m.id)];
+        if (!old) continue;
+        const next = stored(m);
+        if (JSON.stringify(old) !== JSON.stringify(next)) patch[`predictionMatches/${week}/${m.id}`] = next;
+      }
+    }
+    if (Object.keys(patch).length) await db.update(PORTAL, patch);
+  }
+
+  async function board(member) {
+    const list = await feed();
+    if (list) await settle(list);
+    const week = weekOf(now());
+    const [network, saved] = await Promise.all([
+      db.get(paths.network(week, member.agentUid)),
+      db.get(paths.matches(week)),
+    ]);
+    const known = { ...(saved || {}) };
+    for (const m of list || []) {
+      if (known[String(m.id)] || weekOf(Date.parse(m.utc_date)) === week) known[String(m.id)] = stored(m);
+    }
+
+    const rows = Object.entries(network || {}).map(([accountId, entry]) => {
+      let points = 0;
+      let exact = 0;
+      for (const [id, pick] of Object.entries(entry?.picks || {})) {
+        const m = known[id];
+        if (!isFinal(m)) continue;
+        const p = pointsFor(pick, m.score);
+        points += p;
+        if (p === 3) exact += 1;
+      }
+      const name = typeof entry?.name === 'string' && entry.name.trim() ? entry.name.trim() : 'مشترك';
+      return { accountId, name, points, exact };
+    });
+    rows.sort((a, b) => b.points - a.points || b.exact - a.exact || (a.accountId < b.accountId ? -1 : 1));
+    let rank = 0;
+    rows.forEach((r, i) => {
+      if (i === 0 || r.points !== rows[i - 1].points) rank = i + 1;
+      r.rank = rank;
+    });
+    const mine = rows.find((r) => r.accountId === member.accountId);
+
+    // توقّعاتي في كل أسبوع تظهر مبارياته في القائمة (النافذة قد تعبر السبت).
+    // + مباريات الأسبوع التي توقّعتها وخرجت من النافذة (أو كل المحفوظ إن تعطّلت الخدمة).
+    const inFeed = new Set((list || []).map((m) => String(m.id)));
+    const shown = [
+      ...(list || []),
+      ...Object.values(saved || {}).filter((m) =>
+        !inFeed.has(String(m.id)) && network?.[member.accountId]?.picks?.[String(m.id)]),
+    ].sort((a, b) => Date.parse(a.utc_date) - Date.parse(b.utc_date));
+    const picksByWeek = {};
+    for (const w of new Set(shown.map((m) => weekOf(Date.parse(m.utc_date))))) {
+      picksByWeek[w] = w === week
+        ? network?.[member.accountId]?.picks || {}
+        : (await db.get(paths.picks(w, member.agentUid, member.accountId))) || {};
+    }
+    const matches = shown.map((m) => {
+      const pick = picksByWeek[weekOf(Date.parse(m.utc_date))][String(m.id)] || null;
+      return {
+        ...m,
+        pick: pick ? { home: pick.home, away: pick.away } : null,
+        points: pick && isFinal(m) ? pointsFor(pick, m.score) : null,
+        open: Boolean(list) && isOpen(m),
+      };
+    });
+
+    return {
+      week,
+      matches,
+      me: { points: mine ? mine.points : 0, rank: mine ? mine.rank : null },
+      leaderboard: rows.slice(0, TOP).map((r) => ({
+        rank: r.rank,
+        name: r.name,
+        points: r.points,
+        me: r.accountId === member.accountId,
+      })),
+    };
+  }
+
+  return { board, submit, settle: () => settle() };
+}
+
+module.exports = { createPredictions, PredictionError, weekOf, pointsFor };

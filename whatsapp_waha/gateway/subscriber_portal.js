@@ -7,6 +7,7 @@
 const crypto = require('node:crypto');
 const { SportsError } = require('./sports_feed');
 const { WeatherError } = require('./weather_feed');
+const { PredictionError } = require('./predictions');
 const express = require('express');
 
 const PORTAL = 'subscriberPortal';
@@ -473,6 +474,13 @@ function createSubscriberPortal({
     const loaded = await loadSubscription(link);
     if (!loaded) fail(404, 'subscription_not_found');
     return { link, ...loaded };
+  }
+
+  // للترتيب: صاحب الشبكة والاسم الأول فقط (لا رقم ولا اسم مستخدم).
+  async function predictionMember(accountId, subscriptionId) {
+    const { link, subscription } = await subscriptionFor(accountId, subscriptionId);
+    const first = String(subscription.subscriber_name || '').trim().split(/\s+/)[0] || 'مشترك';
+    return { accountId, agentUid: link.agentUid, name: first.slice(0, 20) };
   }
 
   async function me(identity) {
@@ -1303,6 +1311,7 @@ function createSubscriberPortal({
     linkExisting,
     me,
     home,
+    predictionMember,
     subscription: async (accountId, id) => (await subscriptionFor(accountId, id)).subscription,
     packages,
     financeSummary,
@@ -1348,6 +1357,7 @@ function createSubscriberPortalRouter({
   accountRateLimit = (_req, _res, next) => next(),
   sports = null,
   weather = null,
+  predictions = null,
 }) {
   const router = express.Router();
 
@@ -1356,7 +1366,8 @@ function createSubscriberPortalRouter({
       const data = await fn(req);
       res.status(200).json({ success: true, data: data === undefined ? null : data });
     } catch (error) {
-      if (error instanceof PortalError || error instanceof SportsError || error instanceof WeatherError) {
+      if (error instanceof PortalError || error instanceof SportsError || error instanceof WeatherError
+        || error instanceof PredictionError) {
         return res.status(error.status).json({ success: false, error: error.code });
       }
       const requestId = crypto.randomBytes(6).toString('hex');
@@ -1468,6 +1479,21 @@ function createSubscriberPortalRouter({
   router.get('/subscriber/weather/:code', ...sub, handle(async (req) => {
     if (!weather) throw new WeatherError(503, 'weather_unavailable');
     return weather.forecast(String(req.params.code || '').toLowerCase());
+  }));
+
+  // توقّع النتيجة: الترتيب الأسبوعي بين مشتركي صاحب الشبكة نفسه.
+  const predictionsOf = () => {
+    if (!predictions) throw new PredictionError(503, 'predictions_unavailable');
+    return predictions;
+  };
+  router.get('/subscriber/predictions', ...sub, handle(async (req) => {
+    const module = predictionsOf();
+    return module.board(await portal.predictionMember(account(req), subscriptionId(req)));
+  }));
+  router.put('/subscriber/predictions/:matchId', ...sub, handle(async (req) => {
+    const module = predictionsOf();
+    const member = await portal.predictionMember(account(req), subscriptionId(req));
+    return module.submit(member, req.params.matchId, { home: req.body?.home, away: req.body?.away });
   }));
 
   // الرياضة: مباريات الدوريات الأوروبية وترتيبها (مخزّنة مؤقتاً في sports_feed).

@@ -43,7 +43,7 @@ function seed() {
   };
 }
 
-function setup({ eligible = () => true, withAuth = true, accountAdmin, notifyAgent, sports, weather } = {}) {
+function setup({ eligible = () => true, withAuth = true, accountAdmin, notifyAgent, sports, weather, predictions } = {}) {
   const db = new MemoryDb(seed());
   let clock = START;
   const portal = createSubscriberPortal({
@@ -68,7 +68,7 @@ function setup({ eligible = () => true, withAuth = true, accountAdmin, notifyAge
           ? { accountId: req.headers['x-account'], phone: req.headers['x-phone'] || '' }
           : null
     : null;
-  app.use('/api/v1', createSubscriberPortalRouter({ portal, requireAgent, authenticateSubscriber, sports, weather }));
+  app.use('/api/v1', createSubscriberPortalRouter({ portal, requireAgent, authenticateSubscriber, sports, weather, predictions }));
   return { db, app, portal, advance: (ms) => { clock += ms; } };
 }
 
@@ -1121,5 +1121,45 @@ test('weather errors keep status and code, and no feed is 503', async () => {
   await withServer(bare, async (call) => {
     const r = await call('GET', '/subscriber/weather/baghdad', { account: 'acc-1' });
     assert.deepEqual([r.status, r.json.error], [503, 'weather_unavailable']);
+  });
+});
+
+test('predictions routes use the first name and the network owner', async () => {
+  const seen = [];
+  const predictions = {
+    board: async (member) => { seen.push(['board', member]); return { week: 'w' }; },
+    submit: async (member, id, body) => { seen.push(['submit', member, id, body]); return { match_id: Number(id) }; },
+  };
+  const { app } = setup({ predictions });
+  await withServer(app, async (call) => {
+    assert.equal((await call('GET', '/subscriber/predictions')).status, 401);
+    assert.equal((await call('GET', '/subscriber/predictions', { account: 'acc-none' })).status, 404);
+    await linkAccount(call, 'acc-1');
+    const b = await call('GET', '/subscriber/predictions', { account: 'acc-1' });
+    assert.equal(b.status, 200, JSON.stringify(b.json));
+    const s = await call('PUT', '/subscriber/predictions/42', { account: 'acc-1', body: { home: 2, away: 1 } });
+    assert.equal(s.status, 200, JSON.stringify(s.json));
+  });
+  const member = { accountId: 'acc-1', agentUid: 'agent-a', name: 'علي' };
+  assert.deepEqual(seen, [['board', member], ['submit', member, '42', { home: 2, away: 1 }]]);
+});
+
+test('prediction errors keep status and code, and no module is 503', async () => {
+  const { PredictionError } = require('./predictions');
+  const predictions = {
+    board: async () => ({}),
+    submit: async () => { throw new PredictionError(409, 'prediction_closed'); },
+  };
+  const { app } = setup({ predictions });
+  await withServer(app, async (call) => {
+    await linkAccount(call, 'acc-1');
+    const r = await call('PUT', '/subscriber/predictions/1', { account: 'acc-1', body: { home: 0, away: 0 } });
+    assert.deepEqual([r.status, r.json.error], [409, 'prediction_closed']);
+  });
+  const bare = setup();
+  await withServer(bare.app, async (call) => {
+    await linkAccount(call, 'acc-1');
+    const r = await call('GET', '/subscriber/predictions', { account: 'acc-1' });
+    assert.deepEqual([r.status, r.json.error], [503, 'predictions_unavailable']);
   });
 });
