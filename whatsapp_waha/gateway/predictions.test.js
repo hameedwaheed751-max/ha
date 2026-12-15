@@ -240,3 +240,28 @@ test('board يخزّن الترتيب دقيقة ويقيّد التسوية، �
   await p.board(ali);
   assert.equal(fb.counts.gets[weeks], 2);
 });
+
+test('board يعرض فائز الأسبوع الماضي في الشبكة', async () => {
+  const DAY = 24 * HOUR;
+  // الجمعة 11 كانون الأول 20:00 بغداد: الأسبوع السابق (سبت 5 كانون الأول).
+  const lastFriday = Date.parse('2026-12-11T17:00:00Z');
+  const { p, feed, advance } = setup([match(5, { at: lastFriday })]);
+  advance(lastFriday - NOW - DAY); // قبل المباراة بيوم
+  await p.submit(ali, 5, { home: 2, away: 1 });
+  await p.submit(sara, 5, { home: 1, away: 0 });
+  await p.submit(other, 5, { home: 2, away: 1 });
+  advance(DAY + 3 * HOUR);
+  feed.list = [match(5, { at: lastFriday, status: 'FINISHED', home: 2, away: 1 })];
+  await p.settle();
+  advance(NOW - lastFriday - 3 * HOUR); // عُدنا إلى الأربعاء
+  feed.list = [];
+  const b = await p.board(sara);
+  assert.equal(b.week, WEEK);
+  assert.deepEqual(b.last_week, { name: 'علي', points: 3 });
+});
+
+test('board بلا فائز للأسبوع الماضي إن لم يكسب أحد نقطة', async () => {
+  const { p } = setup();
+  const b = await p.board(ali);
+  assert.equal(b.last_week, null);
+});

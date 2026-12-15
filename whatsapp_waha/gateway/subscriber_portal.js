@@ -58,10 +58,16 @@ function accountPhoneFromToken(decoded) {
 }
 
 // الاسم الأول للترتيب. رقم هاتف أو اسم مستخدم لاتيني (يكتبه الوكيل أحياناً بدل الاسم) لا يظهر.
+// «عبد» و«أبو» و«أم» تبقى مع الكلمة التالية: «عبد الرحمن»، «أبو علي».
+const NAME_PREFIXES = new Set(['عبد', 'أبو', 'ابو', 'أم', 'ام']);
+const nameWord = (w) => Boolean(w) && !/[0-9_@+]/.test(w) && /[\u0600-\u06FF]/.test(w);
+
 function displayFirstName(value) {
-  const first = String(value || '').trim().split(/\s+/)[0] || '';
-  if (!first || /[0-9_@+]/.test(first) || !/[\u0600-\u06FF]/.test(first)) return 'مشترك';
-  return first.slice(0, 20);
+  const words = String(value || '').trim().split(/\s+/);
+  const first = words[0] || '';
+  if (!nameWord(first)) return 'مشترك';
+  const name = NAME_PREFIXES.has(first) && nameWord(words[1]) ? `${first} ${words[1]}` : first;
+  return name.slice(0, 24);
 }
 
 function normalizeCode(value) {

@@ -1173,3 +1173,13 @@ test('displayFirstName hides phone numbers and usernames', () => {
   assert.equal(displayFirstName('  '), 'مشترك');
   assert.equal(displayFirstName(null), 'مشترك');
 });
+
+test('displayFirstName keeps compound first names', () => {
+  const { displayFirstName } = require('./subscriber_portal');
+  assert.equal(displayFirstName('عبد الرحمن علي'), 'عبد الرحمن');
+  assert.equal(displayFirstName('أبو علي الكرادي'), 'أبو علي');
+  assert.equal(displayFirstName('ابو حسين'), 'ابو حسين');
+  assert.equal(displayFirstName('أم زينب'), 'أم زينب');
+  assert.equal(displayFirstName('عبد'), 'عبد');
+  assert.equal(displayFirstName('عبد 0770'), 'عبد');
+});

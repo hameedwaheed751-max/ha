@@ -157,11 +157,55 @@ function createPredictions({ db, sports, now = Date.now }) {
       networkOf(week, member.agentUid),
       db.get(paths.matches(week)),
     ]);
+    const rows = rankRows(network, knownFor(week, saved, list));
+    const mine = rows.find((r) => r.accountId === member.accountId);
+    const lastWeek = await lastWeekWinner(week, member.agentUid, list);
+
+    // توقّعاتي في كل أسبوع تظهر مبارياته في القائمة (النافذة قد تعبر السبت).
+    // + مباريات الأسبوع التي توقّعتها وخرجت من النافذة (أو كل المحفوظ إن تعطّلت الخدمة).
+    const inFeed = new Set((list || []).map((m) => String(m.id)));
+    const shown = [
+      ...(list || []),
+      ...Object.values(saved || {}).filter((m) =>
+        !inFeed.has(String(m.id)) && network?.[member.accountId]?.picks?.[String(m.id)]),
+    ].sort((a, b) => Date.parse(a.utc_date) - Date.parse(b.utc_date));
+    const picksByWeek = {};
+    for (const w of new Set(shown.map((m) => weekOf(Date.parse(m.utc_date))))) {
+      picksByWeek[w] = w === week
+        ? network?.[member.accountId]?.picks || {}
+        : (await db.get(paths.picks(w, member.agentUid, member.accountId))) || {};
+    }
+    return respond({ week, rows, mine, lastWeek, shown, picksByWeek, list, member });
+  }
+
+  // نتائج الأسبوع: المحفوظ، وفوقه أحدث حالة من الخدمة لمباريات هذا الأسبوع.
+  function knownFor(week, saved, list) {
     const known = { ...(saved || {}) };
     for (const m of list || []) {
       if (known[String(m.id)] || weekOf(Date.parse(m.utc_date)) === week) known[String(m.id)] = stored(m);
     }
+    return known;
+  }
 
+  // فائز الأسبوع الماضي في الشبكة (يتغيّر نادراً: مخزّن 10 دقائق).
+  const lastWeekCache = new Map();
+  async function lastWeekWinner(week, agentUid, list) {
+    const prev = new Date(Date.parse(`${week}T00:00:00Z`) - 7 * DAY).toISOString().slice(0, 10);
+    const key = `${prev}/${agentUid}`;
+    const hit = lastWeekCache.get(key);
+    if (hit && now() < hit.expires) return hit.value;
+    const [network, saved] = await Promise.all([
+      db.get(paths.network(prev, agentUid)),
+      db.get(paths.matches(prev)),
+    ]);
+    const top = rankRows(network, knownFor(prev, saved, list))[0];
+    const value = top && top.points > 0 ? { name: top.name, points: top.points } : null;
+    lastWeekCache.set(key, { value, expires: now() + 10 * MIN });
+    for (const [k, v] of lastWeekCache) if (now() >= v.expires) lastWeekCache.delete(k);
+    return value;
+  }
+
+  function rankRows(network, known) {
     const rows = Object.entries(network || {}).map(([accountId, entry]) => {
       let points = 0;
       let exact = 0;
@@ -181,22 +225,10 @@ function createPredictions({ db, sports, now = Date.now }) {
       if (i === 0 || r.points !== rows[i - 1].points) rank = i + 1;
       r.rank = rank;
     });
-    const mine = rows.find((r) => r.accountId === member.accountId);
+    return rows;
+  }
 
-    // توقّعاتي في كل أسبوع تظهر مبارياته في القائمة (النافذة قد تعبر السبت).
-    // + مباريات الأسبوع التي توقّعتها وخرجت من النافذة (أو كل المحفوظ إن تعطّلت الخدمة).
-    const inFeed = new Set((list || []).map((m) => String(m.id)));
-    const shown = [
-      ...(list || []),
-      ...Object.values(saved || {}).filter((m) =>
-        !inFeed.has(String(m.id)) && network?.[member.accountId]?.picks?.[String(m.id)]),
-    ].sort((a, b) => Date.parse(a.utc_date) - Date.parse(b.utc_date));
-    const picksByWeek = {};
-    for (const w of new Set(shown.map((m) => weekOf(Date.parse(m.utc_date))))) {
-      picksByWeek[w] = w === week
-        ? network?.[member.accountId]?.picks || {}
-        : (await db.get(paths.picks(w, member.agentUid, member.accountId))) || {};
-    }
+  function respond({ week, rows, mine, lastWeek, shown, picksByWeek, list, member }) {
     const matches = shown.map((m) => {
       const pick = picksByWeek[weekOf(Date.parse(m.utc_date))][String(m.id)] || null;
       return {
@@ -217,6 +249,7 @@ function createPredictions({ db, sports, now = Date.now }) {
         points: r.points,
         me: r.accountId === member.accountId,
       })),
+      last_week: lastWeek,
     };
   }
 
