@@ -361,3 +361,19 @@ test('نتيجة الأسبوع بعربية صحيحة، ولا تُعاد ال
   await p.runNotices();
   assert.equal(tx, after);
 });
+
+test('فائز الأسبوع الماضي بالتعادل يذكر الفائزين معاً', async () => {
+  const DAY = 24 * HOUR;
+  const lastFriday = Date.parse('2026-12-11T17:00:00Z');
+  const { p, feed, advance } = setup([match(5, { at: lastFriday })]);
+  advance(lastFriday - NOW - DAY);
+  await p.submit(ali, 5, { home: 2, away: 1 });
+  await p.submit(sara, 5, { home: 2, away: 1 });
+  advance(DAY + 3 * HOUR);
+  feed.list = [match(5, { at: lastFriday, status: 'FINISHED', home: 2, away: 1 })];
+  await p.settle();
+  advance(NOW - lastFriday - 3 * HOUR);
+  feed.list = [];
+  const b = await p.board(ali);
+  assert.deepEqual(b.last_week, { name: 'علي وسارة', points: 3 });
+});
