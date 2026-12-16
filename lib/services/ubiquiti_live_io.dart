@@ -2267,3 +2267,91 @@ Future<DeviceLiveResult> checkDeviceOnline({
   }
   return const DeviceLiveResult(online: false);
 }
+
+// ======================= إعادة تشغيل الراوتر (هواوي، TP-Link كلاسيكي) =======================
+
+const _rebootUnsupported =
+    'هذا الطراز لا يقبل إعادة التشغيل من التطبيق بعد. أعد تشغيله من زر الطاقة.';
+
+/// يعيد تشغيل راوتر هواوي (ONT) عبر set.cgi ResetBoard برمز الجلسة نفسه الذي
+/// يستعمله تغيير الواي‑فاي. انقطاع الاتصال بعد الإرسال يعني غالباً أن الإعادة بدأت.
+Future<({bool ok, String? error})> rebootHuawei({
+  required String host,
+  required String username,
+  required String password,
+}) async {
+  final session = await _huaweiLogin(host, username, password);
+  if (session == null) {
+    return (ok: false, error: 'تعذّر تسجيل الدخول للراوتر (تحقّق من كلمة المرور).');
+  }
+  final wlan = await _huaweiReadWlan(session.base, session.sid);
+  if (wlan == null) return (ok: false, error: 'تعذّر قراءة رمز الجلسة من الراوتر.');
+  const urls = [
+    '/html/ssmp/devmanage/set.cgi?x=InternetGatewayDevice.X_HW_DEBUG.SMP.DM.ResetBoard'
+        '&RequestFile=html/ssmp/devmanage/cfgfile.asp',
+    '/html/ssmp/accoutcfg/set.cgi?x=InternetGatewayDevice.X_HW_DEBUG.SMP.DM.ResetBoard'
+        '&RequestFile=html/ssmp/accoutcfg/ontmngt.asp',
+  ];
+  for (final url in urls) {
+    _HwConn? c;
+    var sent = false;
+    try {
+      c = await _HwConn.open(Uri.parse(session.base));
+      sent = true;
+      final r = await c.send('POST', url,
+          referer: '${session.base}/index.asp',
+          reqBody: 'x.X_HW_Token=${Uri.encodeQueryComponent(wlan.token)}',
+          cookie: session.sid);
+      c.close();
+      if (r.status == 200) {
+        _hwSessions.remove(host);
+        return (ok: true, error: null);
+      }
+    } catch (_) {
+      c?.close();
+      if (sent) {
+        _hwSessions.remove(host);
+        return (ok: true, error: null);
+      }
+      return (ok: false, error: 'تعذّر الوصول للراوتر.');
+    }
+  }
+  return (ok: false, error: _rebootUnsupported);
+}
+
+/// يعيد تشغيل راوتر TP-Link كلاسيكي (SysRebootRpm). طرازات Archer الحديثة غير مدعومة بعد.
+Future<({bool ok, String? error})> rebootTplink({
+  required String host,
+  required String username,
+  required String password,
+}) async {
+  final h = _host(host);
+  if (await _tplIsArcher(h)) return (ok: false, error: _rebootUnsupported);
+  final user = username.trim().isEmpty ? 'admin' : username.trim();
+  final client = HttpClient()
+    ..connectionTimeout = _timeout
+    ..badCertificateCallback = (_, _, _) => true;
+  try {
+    final s = await _tplinkLogin(client, h, user, password);
+    if (s == null) {
+      return (ok: false, error: 'تعذّر تسجيل الدخول للراوتر (تحقّق من كلمة المرور).');
+    }
+    final page = 'http://$h/${s.token}/userRpm/SysRebootRpm.htm';
+    final req = await client.getUrl(Uri.parse('$page?Reboot=Reboot'));
+    req.followRedirects = false;
+    req.headers.set('Cookie', s.cookie);
+    req.headers.set('Referer', page);
+    try {
+      final resp = await req.close().timeout(_timeout);
+      await resp.drain<void>();
+      if (resp.statusCode >= 400) return (ok: false, error: _rebootUnsupported);
+    } catch (_) {
+      // انقطع الاتصال بعد الطلب: الراوتر بدأ إعادة التشغيل.
+    }
+    return (ok: true, error: null);
+  } catch (_) {
+    return (ok: false, error: 'تعذّر الوصول للراوتر.');
+  } finally {
+    client.close(force: true);
+  }
+}

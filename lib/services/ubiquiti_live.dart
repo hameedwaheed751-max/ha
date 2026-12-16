@@ -145,3 +145,25 @@ Future<DeviceLiveResult> checkDeviceOnline({
 }) async {
   return const DeviceLiveResult(online: false, error: 'غير مدعوم على الويب');
 }
+
+Future<({bool ok, String? error})> rebootHuawei({
+  required String host,
+  required String username,
+  required String password,
+}) async {
+  return (
+    ok: false,
+    error: 'إعادة تشغيل الجهاز تعمل على تطبيق الأندرويد وأنت على نفس الشبكة.'
+  );
+}
+
+Future<({bool ok, String? error})> rebootTplink({
+  required String host,
+  required String username,
+  required String password,
+}) async {
+  return (
+    ok: false,
+    error: 'إعادة تشغيل الجهاز تعمل على تطبيق الأندرويد وأنت على نفس الشبكة.'
+  );
+}
