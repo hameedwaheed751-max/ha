@@ -693,7 +693,7 @@ function createSubscriberPortal({
   }
 
   // --- تذكير انتهاء الاشتراك للمشتركين المربوطين ---
-  // مرة قبل الانتهاء بثلاثة أيام ومرة عند الانتهاء، لكل فترة اشتراك. الوكيل المنتهي
+  // مرة قبل الانتهاء بثلاثة أيام، ومرة في اليوم الأخير، ومرة عند الانتهاء، لكل فترة اشتراك. الوكيل المنتهي
   // لا تُرسل تذكيرات مشتركيه حتى يجدد (قرار المالك 2026-11-14).
   async function runExpiryNotices() {
     let sent = 0;
@@ -710,15 +710,26 @@ function createSubscriberPortal({
           if (Number.isNaN(end)) continue;
           const left = end - now();
           let kind = null;
-          if (left > 0 && left <= 3 * DAY) kind = 'expirySoon';
-          else if (left <= 0 && left > -DAY) kind = 'expired';
+          let stage = null;
+          if (left > 0 && left <= DAY) [kind, stage] = ['expirySoon', 'lastDay'];
+          else if (left > 0 && left <= 3 * DAY) [kind, stage] = ['expirySoon', 'expirySoon'];
+          else if (left <= 0 && left > -DAY) [kind, stage] = ['expired', 'expired'];
           if (!kind) continue;
-          const key = shortHash(`notice/${linkId}/${subscription.end_date}/${kind}`);
+          const key = shortHash(`notice/${linkId}/${subscription.end_date}/${stage}`);
           const claim = await db.transaction(paths.noticeSent(record.accountId, key), (current) =>
             current ? undefined : iso(),
           );
           if (!claim.committed) continue;
-          await notify(record.accountId, kind === 'expirySoon'
+          await notify(record.accountId, stage === 'lastDay'
+            ? {
+                kind,
+                title: 'اشتراكك ينتهي خلال يوم',
+                body: `ينتهي اشتراك ${subscription.package_name} خلال أقل من يوم. اطلب التجديد من التطبيق.`,
+                important: true,
+                subscriptionId: linkId,
+                target: { kind: 'subscription', id: linkId },
+              }
+            : kind === 'expirySoon'
             ? {
                 kind,
                 title: 'اشتراكك ينتهي قريباً',
