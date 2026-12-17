@@ -665,6 +665,45 @@ test('expiry reminders go out once at three days and once at expiry, never for a
   });
 });
 
+test('a last-day reminder goes out once inside the final day, after the three-day one', async () => {
+  const accountAdmin = fakeAccountAdmin();
+  const { app, portal, advance } = setup({ accountAdmin });
+  await withServer(app, async (call) => {
+    await linkAccount(call);
+    await call('POST', '/subscriber/devices', {
+      account: 'acc-1',
+      body: { token: 'token-aaaaaaaaaaaaaaaaaaaaaaaa' },
+    });
+    advance(14 * 24 * HOUR); // يومان متبقيان
+    assert.equal(await portal.runExpiryNotices(), 1);
+    advance(30 * HOUR); // أقل من يوم متبقٍ
+    assert.equal(await portal.runExpiryNotices(), 1);
+    assert.equal(await portal.runExpiryNotices(), 0, 'not twice');
+    advance(18 * HOUR); // انتهى
+    assert.equal(await portal.runExpiryNotices(), 1);
+    assert.deepEqual(accountAdmin.pushes.map((p) => p.title),
+      ['اشتراكك ينتهي قريباً', 'اشتراكك ينتهي خلال يوم', 'انتهى اشتراكك']);
+    assert.deepEqual(accountAdmin.pushes.map((p) => p.data.kind), ['expirySoon', 'expirySoon', 'expired']);
+  });
+});
+
+test('a subscriber first seen inside the final day gets only the last-day reminder', async () => {
+  const accountAdmin = fakeAccountAdmin();
+  const { app, portal, advance } = setup({ accountAdmin });
+  await withServer(app, async (call) => {
+    await linkAccount(call);
+    await call('POST', '/subscriber/devices', {
+      account: 'acc-1',
+      body: { token: 'token-aaaaaaaaaaaaaaaaaaaaaaaa' },
+    });
+    advance(14 * 24 * HOUR + 30 * HOUR);
+    assert.equal(await portal.runExpiryNotices(), 1);
+    assert.equal(await portal.runExpiryNotices(), 0);
+    assert.deepEqual(accountAdmin.pushes.map((p) => p.title), ['اشتراكك ينتهي خلال يوم']);
+  });
+});
+
+
 // --- فك الارتباط: يغلق الطلب المفتوح، ويُشعر المشترك، ويحدث تلقائياً عند حذف المشترك ---
 
 test('unlinking cancels the open request, releases it for a later link, and tells the subscriber', async () => {
