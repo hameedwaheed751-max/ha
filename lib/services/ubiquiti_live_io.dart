@@ -1726,6 +1726,150 @@ List<ConnectedClient> _parseTplinkDhcp(String body) {
   return out;
 }
 
+// ============ TP-Link كلاسيكي بكلمة مرور فقط (TL-WR940N/845N بإصدارات حديثة) ============
+// الوصفة من صفحات الجهاز نفسه (login/tpEncrypt.js) ومؤكّدة على جهاز حقيقي (2026-12-17):
+// POST login/getRsa.json ← {seq, rsa:{nn, mm}}. ثم مفتاح AES عشوائي (16 رقماً) وiv مثله،
+// data = AES-CBC(JSON {name:"admin", password}) base64،
+// sign = RSA PKCS#1 لـ "key=K&iv=I&h=md5(admin+password)&s=(seq+طول data)" بقطع 53 بايت،
+// POST login/login.json بجسم "JSONDATA: {sign, data}\n" ← {valid, sessionId}.
+// الصفحات تحت /<sessionId>/userRpm/ بكوكي Authorization=<seq>، ومصفوفاتها مشفّرة بنفس AES
+// داخل <SCRIPT data-name="X">var X="base64"</SCRIPT>، وبعد الفك هي نفس مصفوفات الكلاسيكي.
+
+class _TplRsaSession {
+  const _TplRsaSession(this.cookie, this.token, this.key, this.iv);
+  final String cookie, token, key, iv;
+}
+
+class _TplWrongPassword implements Exception {
+  const _TplWrongPassword();
+}
+
+Future<String> _tplPost(HttpClient client, String url, String host, String body) async {
+  final req = await client.postUrl(Uri.parse(url));
+  req.headers.set('Content-Type', 'application/json; charset=UTF-8');
+  req.headers.set('Referer', 'http://$host/');
+  // خادم الراوتر لا يفهم الإرسال المجزّأ (chunked): الطول صريحاً.
+  final bytes = utf8.encode(body);
+  req.contentLength = bytes.length;
+  req.add(bytes);
+  final resp = await req.close().timeout(_timeout);
+  final text = await resp.transform(utf8.decoder).join();
+  if (resp.statusCode != 200) throw HttpException('HTTP ${resp.statusCode}');
+  return text;
+}
+
+/// RSA لسلسلة طويلة بقطع 53 بايت، وكل قطعة بطول المفتاح كاملاً (أصفار في البداية).
+String _tplRsaSign(String str, BigInt n, BigInt e) {
+  final width = ((n.bitLength + 7) >> 3) * 2;
+  final sb = StringBuffer();
+  for (var pos = 0; pos < str.length; pos += 53) {
+    final end = pos + 53 <= str.length ? pos + 53 : str.length;
+    sb.write(_slpRsaBlock(str.substring(pos, end), n, e).padLeft(width, '0'));
+  }
+  return sb.toString();
+}
+
+/// {seq, n, e} إن كان الراوتر يستخدم دخول getRsa.json، وإلا null.
+Future<({int seq, BigInt n, BigInt e})?> _tplRsaKey(HttpClient client, String host) async {
+  try {
+    final j = jsonDecode(await _tplPost(client, 'http://$host/login/getRsa.json', host, ''));
+    final rsa = j is Map ? j['rsa'] : null;
+    final seq = j is Map ? int.tryParse('${j['seq']}') : null;
+    if (rsa is! Map || seq == null) return null;
+    return (
+      seq: seq,
+      n: BigInt.parse('${rsa['nn']}', radix: 16),
+      e: BigInt.parse('${rsa['mm']}', radix: 16),
+    );
+  } catch (_) {
+    return null;
+  }
+}
+
+/// هل يستخدم هذا الراوتر دخول «كلمة المرور فقط» المشفّر (getRsa.json)؟
+Future<bool> tplinkHasRsaLogin(String host) async {
+  final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+  try {
+    return await _tplRsaKey(client, _host(host)) != null;
+  } finally {
+    client.close(force: true);
+  }
+}
+
+/// يرمي _TplWrongPassword إن رفض الراوتر كلمة المرور، وnull إن لم يكن من هذا النوع.
+Future<_TplRsaSession?> _tplinkRsaLogin(HttpClient client, String host, String password) async {
+  final k = await _tplRsaKey(client, host);
+  if (k == null) return null;
+  final key = _slp16();
+  final iv = _slp16();
+  final data = _slpAesEnc(key, iv, jsonEncode({'name': 'admin', 'password': password}));
+  final hash = _md5hex('admin$password');
+  final sign = _tplRsaSign('key=$key&iv=$iv&h=$hash&s=${k.seq + data.length}', k.n, k.e);
+  final reply = jsonDecode(await _tplPost(client, 'http://$host/login/login.json', host,
+      'JSONDATA: ${jsonEncode({'sign': sign, 'data': data})}\n'));
+  if (reply is! Map || reply['valid'] != true) throw const _TplWrongPassword();
+  final token = '${reply['sessionId'] ?? ''}';
+  if (token.isEmpty) throw const _TplWrongPassword();
+  return _TplRsaSession('Authorization=${k.seq}', token, key, iv);
+}
+
+/// يفك مصفوفات الصفحة المشفّرة ويضيفها نصاً عادياً بعدها، فتقرأها محلّلات الكلاسيكي.
+String _tplDecryptEmbedded(String body, String key, String iv) {
+  final sb = StringBuffer(body);
+  final re = RegExp(r'data-name="(\w+)"[^>]*>\s*var\s+\w+\s*=\s*"([^"]*)"');
+  for (final m in re.allMatches(body)) {
+    try {
+      sb
+        ..write('\n')
+        ..write(_slpAesDec(key, iv, m.group(2)!));
+    } catch (_) {}
+  }
+  return sb.toString();
+}
+
+/// يقرأ اسم الواي‑فاي والأجهزة المتصلة من TP-Link كلاسيكي بدخول «كلمة المرور فقط».
+Future<DeviceLiveResult> fetchTplinkRsaLive({required String host, required String password}) async {
+  final h = _host(host);
+  final client = HttpClient()..connectionTimeout = _timeout;
+  try {
+    final _TplRsaSession? s;
+    try {
+      s = await _tplinkRsaLogin(client, h, password);
+    } on _TplWrongPassword {
+      return const DeviceLiveResult(
+          online: true, error: 'كلمة المرور غير صحيحة، أو أن أحداً داخل إلى صفحة الراوتر الآن.');
+    }
+    if (s == null) {
+      return const DeviceLiveResult(online: true, error: 'تعذّر تسجيل الدخول للراوتر (الطراز غير مدعوم).');
+    }
+    Future<String> page(String name) async =>
+        _tplDecryptEmbedded(await _tplGet(client, h, s!.cookie, s.token, name), s.key, s.iv);
+    final wlanPara = _tplArray(await page('WlanNetworkRpm.htm'), 'wlanPara');
+    final ssid = (wlanPara != null && wlanPara.length > 3) ? wlanPara[3] : null;
+    var clients = const <ConnectedClient>[];
+    try {
+      clients = _parseTplinkDhcp(await page('AssignedIpAddrListRpm.htm'));
+    } catch (_) {}
+    // خروج الجلسة كي لا يُقفل الراوتر أمام صاحبه (يسمح بمدير واحد).
+    try {
+      await _tplGet(client, h, s.cookie, s.token, 'LogoutRpm.htm');
+    } catch (_) {}
+    final m = NetworkDeviceMetrics(
+      essid: (ssid != null && ssid.isNotEmpty) ? ssid : null,
+      clients: clients.isEmpty ? null : clients,
+      fetchedAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    if (m.hasAnyValue) return DeviceLiveResult(online: true, metrics: m);
+    return const DeviceLiveResult(online: true, error: 'تعذّر قراءة تفاصيل الراوتر.');
+  } catch (e) {
+    return DeviceLiveResult(online: true, error: 'تعذّر قراءة الراوتر: ${_short(e)}');
+  } finally {
+    client.close(force: true);
+  }
+}
+
+const _tplRsaNoWrite = 'تغيير الواي فاي من التطبيق غير مدعوم لهذا الإصدار من الراوتر بعد.';
+
 /// يقرأ اسم الواي‑فاي والأجهزة المتصلة من راوتر TP-Link.
 /// يكشف تلقائياً نوع Archer الحديث (SLP على :8443) ويوجّه إليه؛ وإلا الكلاسيكي.
 Future<DeviceLiveResult> fetchTplinkLive({
@@ -1737,6 +1881,7 @@ Future<DeviceLiveResult> fetchTplinkLive({
   if (await _tplIsArcher(h)) {
     return fetchTplinkArcherLive(host: h, password: password);
   }
+  if (await tplinkHasRsaLogin(h)) return fetchTplinkRsaLive(host: h, password: password);
   final user = username.trim().isEmpty ? 'admin' : username.trim();
   final client = HttpClient()
     ..connectionTimeout = _timeout
@@ -1848,6 +1993,7 @@ Future<({bool ok, String? error})> setTplinkWifi({
     return setTplinkArcherWifi(
         host: h, password: password, ssid: ssid, wifiPassword: wifiPassword);
   }
+  if (await tplinkHasRsaLogin(h)) return (ok: false, error: _tplRsaNoWrite);
   final user = username.trim().isEmpty ? 'admin' : username.trim();
   final client = HttpClient()
     ..connectionTimeout = _timeout
@@ -2122,21 +2268,42 @@ List<ConnectedClient> _archerHosts(String block) {
 }
 
 /// يكشف إن كان الراوتر من نوع Archer الحديث (يحوّل إلى :8443) عبر طلب تحويل سريع.
-Future<bool> _tplIsArcher(String host) async {
+Future<bool> _tplIsArcher(String host) => tplinkLooksArcher(host);
+
+/// راوتر TP-Link بكلمة مرور فقط (Archer SLP)؟ الصفحة الرئيسية تحوّل إلى :8443
+/// بترويسة أو بسكربت، وإلا نجرّب منفذ 8443 نفسه: الكلاسيكي لا يفتحه.
+/// المنفذان قابلان للتغيير للاختبار فقط.
+Future<bool> tplinkLooksArcher(String host, {int webPort = 80, int archerPort = 8443}) async {
   final c = HttpClient()
     ..connectionTimeout = const Duration(seconds: 5)
     ..badCertificateCallback = (_, _, _) => true;
   try {
-    final req = await c.getUrl(Uri.parse('http://$host/'));
+    final req = await c.getUrl(Uri.parse('http://$host:$webPort/'));
     req.followRedirects = false;
     final resp = await req.close().timeout(const Duration(seconds: 5));
     final loc = resp.headers.value('location') ?? '';
-    await resp.drain<void>();
-    return loc.contains(':8443');
+    if (loc.contains(':8443')) {
+      await resp.drain<void>();
+      return true;
+    }
+    // أول 16 ك.ب تكفي لسكربت التحويل.
+    final bytes = <int>[];
+    await for (final chunk in resp.timeout(const Duration(seconds: 5))) {
+      bytes.addAll(chunk);
+      if (bytes.length > 16384) break;
+    }
+    if (utf8.decode(bytes, allowMalformed: true).contains(':8443')) return true;
   } catch (_) {
-    return false;
+    // الصفحة الرئيسية لم تُجب: نكمل بفحص المنفذ.
   } finally {
     c.close(force: true);
+  }
+  try {
+    final s = await Socket.connect(host, archerPort, timeout: const Duration(seconds: 3));
+    s.destroy();
+    return true;
+  } catch (_) {
+    return false;
   }
 }
 
@@ -2326,7 +2493,7 @@ Future<({bool ok, String? error})> rebootTplink({
   required String password,
 }) async {
   final h = _host(host);
-  if (await _tplIsArcher(h)) return (ok: false, error: _rebootUnsupported);
+  if (await _tplIsArcher(h) || await tplinkHasRsaLogin(h)) return (ok: false, error: _rebootUnsupported);
   final user = username.trim().isEmpty ? 'admin' : username.trim();
   final client = HttpClient()
     ..connectionTimeout = _timeout
