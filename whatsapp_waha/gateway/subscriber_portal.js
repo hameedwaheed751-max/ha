@@ -8,6 +8,7 @@ const crypto = require('node:crypto');
 const { SportsError } = require('./sports_feed');
 const { WeatherError } = require('./weather_feed');
 const { PredictionError } = require('./predictions');
+const { ChallengeError } = require('./fun_challenges');
 const express = require('express');
 
 const PORTAL = 'subscriberPortal';
@@ -1389,6 +1390,7 @@ function createSubscriberPortalRouter({
   sports = null,
   weather = null,
   predictions = null,
+  challenges = null,
 }) {
   const router = express.Router();
 
@@ -1398,7 +1400,7 @@ function createSubscriberPortalRouter({
       res.status(200).json({ success: true, data: data === undefined ? null : data });
     } catch (error) {
       if (error instanceof PortalError || error instanceof SportsError || error instanceof WeatherError
-        || error instanceof PredictionError) {
+        || error instanceof PredictionError || error instanceof ChallengeError) {
         return res.status(error.status).json({ success: false, error: error.code });
       }
       const requestId = crypto.randomBytes(6).toString('hex');
@@ -1525,6 +1527,32 @@ function createSubscriberPortalRouter({
     const module = predictionsOf();
     const member = await portal.predictionMember(account(req), subscriptionId(req));
     return module.submit(member, req.params.matchId, { home: req.body?.home, away: req.body?.away });
+  }));
+
+  // «تحدَّ صديقاً»: أي مشترك مربوط، بالاسم الأول فقط.
+  const challengesOf = () => {
+    if (!challenges) throw new ChallengeError(503, 'challenges_unavailable');
+    return challenges;
+  };
+  const challenger = async (req) => {
+    const m = await portal.predictionMember(account(req), subscriptionId(req));
+    return { accountId: m.accountId, name: m.name };
+  };
+  router.post('/subscriber/challenges', ...sub, handle(async (req) => {
+    const module = challengesOf();
+    return module.create(await challenger(req), { questions: req.body?.questions, score: req.body?.score });
+  }));
+  router.get('/subscriber/challenges', ...sub, handle(async (req) => {
+    const module = challengesOf();
+    return { challenges: await module.mine(await challenger(req)) };
+  }));
+  router.get('/subscriber/challenges/:code', ...sub, handle(async (req) => {
+    const module = challengesOf();
+    return module.lookup(await challenger(req), req.params.code);
+  }));
+  router.post('/subscriber/challenges/:code/answer', ...sub, handle(async (req) => {
+    const module = challengesOf();
+    return module.answer(await challenger(req), req.params.code, { score: req.body?.score });
   }));
 
   // الرياضة: مباريات الدوريات الأوروبية وترتيبها (مخزّنة مؤقتاً في sports_feed).
