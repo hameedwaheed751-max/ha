@@ -9,6 +9,7 @@ const { SportsError } = require('./sports_feed');
 const { WeatherError } = require('./weather_feed');
 const { PredictionError } = require('./predictions');
 const { ChallengeError } = require('./fun_challenges');
+const { DominoError } = require('./fun_domino');
 const express = require('express');
 
 const PORTAL = 'subscriberPortal';
@@ -1344,6 +1345,14 @@ function createSubscriberPortal({
         console.error('fun notice failed:', error?.message || error);
       }
     },
+    // إشعار فوري فقط لركن الترفيه (دور الدومينو): لا يُحفظ في صندوق الإشعارات. لا يرمي.
+    pushFun: async (accountId, { title, body }) => {
+      await pushToDevices(accountId, {
+        title,
+        body,
+        data: { kind: 'system', notification_id: '', subscription_id: '', target_kind: 'fun', target_id: '' },
+      });
+    },
     subscription: async (accountId, id) => (await subscriptionFor(accountId, id)).subscription,
     packages,
     financeSummary,
@@ -1391,6 +1400,7 @@ function createSubscriberPortalRouter({
   weather = null,
   predictions = null,
   challenges = null,
+  domino = null,
 }) {
   const router = express.Router();
 
@@ -1400,7 +1410,8 @@ function createSubscriberPortalRouter({
       res.status(200).json({ success: true, data: data === undefined ? null : data });
     } catch (error) {
       if (error instanceof PortalError || error instanceof SportsError || error instanceof WeatherError
-        || error instanceof PredictionError || error instanceof ChallengeError) {
+        || error instanceof PredictionError || error instanceof ChallengeError
+        || error instanceof DominoError) {
         return res.status(error.status).json({ success: false, error: error.code });
       }
       const requestId = crypto.randomBytes(6).toString('hex');
@@ -1554,6 +1565,26 @@ function createSubscriberPortalRouter({
     const module = challengesOf();
     return module.answer(await challenger(req), req.params.code, { score: req.body?.score });
   }));
+
+  // «دومينو مع صديق»: جولة بالأدوار، والسيرفر يحمل الأحجار.
+  const dominoOf = () => {
+    if (!domino) throw new DominoError(503, 'games_unavailable');
+    return domino;
+  };
+  router.post('/subscriber/domino', ...sub, handle(async (req) => dominoOf().create(await challenger(req))));
+  router.get('/subscriber/domino', ...sub, handle(async (req) => dominoOf().mine(await challenger(req))));
+  router.get('/subscriber/domino/:code', ...sub, handle(async (req) =>
+    dominoOf().view(await challenger(req), req.params.code)));
+  router.post('/subscriber/domino/:code/join', ...sub, handle(async (req) =>
+    dominoOf().join(await challenger(req), req.params.code)));
+  router.post('/subscriber/domino/:code/move', ...sub, handle(async (req) => {
+    const b = req.body || {};
+    return dominoOf().move(await challenger(req), req.params.code, {
+      action: b.action, tile: b.tile, end: b.end, version: b.version,
+    });
+  }));
+  router.post('/subscriber/domino/:code/resign', ...sub, handle(async (req) =>
+    dominoOf().resign(await challenger(req), req.params.code)));
 
   // الرياضة: مباريات الدوريات الأوروبية وترتيبها (مخزّنة مؤقتاً في sports_feed).
   const sportsFeed = () => {

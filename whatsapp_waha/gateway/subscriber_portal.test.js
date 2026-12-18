@@ -43,7 +43,7 @@ function seed() {
   };
 }
 
-function setup({ eligible = () => true, withAuth = true, accountAdmin, notifyAgent, sports, weather, predictions, challenges } = {}) {
+function setup({ eligible = () => true, withAuth = true, accountAdmin, notifyAgent, sports, weather, predictions, challenges, domino } = {}) {
   const db = new MemoryDb(seed());
   let clock = START;
   const portal = createSubscriberPortal({
@@ -68,7 +68,7 @@ function setup({ eligible = () => true, withAuth = true, accountAdmin, notifyAge
           ? { accountId: req.headers['x-account'], phone: req.headers['x-phone'] || '' }
           : null
     : null;
-  app.use('/api/v1', createSubscriberPortalRouter({ portal, requireAgent, authenticateSubscriber, sports, weather, predictions, challenges }));
+  app.use('/api/v1', createSubscriberPortalRouter({ portal, requireAgent, authenticateSubscriber, sports, weather, predictions, challenges, domino }));
   return { db, app, portal, advance: (ms) => { clock += ms; } };
 }
 
@@ -1279,5 +1279,69 @@ test('challenge errors keep status and code, and no module is 503', async () => 
     await linkAccount(call, 'acc-1');
     const r = await call('GET', '/subscriber/challenges', { account: 'acc-1' });
     assert.deepEqual([r.status, r.json.error], [503, 'challenges_unavailable']);
+  });
+});
+
+test('pushFun pushes to devices without storing an in-app notice', async () => {
+  const accountAdmin = fakeAccountAdmin();
+  const { portal, db } = setup({ accountAdmin });
+  await portal.registerDevice('acc-1', { token: 't'.repeat(30), platform: 'android' });
+  await portal.pushFun('acc-1', { title: 'T', body: 'B' });
+  assert.equal(accountAdmin.pushes.length, 1);
+  assert.equal(accountAdmin.pushes[0].title, 'T');
+  assert.equal(accountAdmin.pushes[0].data.target_kind, 'fun');
+  assert.equal(await db.get('subscriberPortal/notifications/acc-1'), null);
+});
+
+test('domino routes pass the first-name member, the code and the body', async () => {
+  const seen = [];
+  const domino = {
+    create: async (m) => { seen.push(['create', m]); return { code: 'ABCDEF' }; },
+    mine: async (m) => { seen.push(['mine', m]); return { games: [] }; },
+    view: async (m, code) => { seen.push(['view', m, code]); return { code }; },
+    join: async (m, code) => { seen.push(['join', m, code]); return { code }; },
+    move: async (m, code, body) => { seen.push(['move', m, code, body]); return { version: 2 }; },
+    resign: async (m, code) => { seen.push(['resign', m, code]); return { state: 'over' }; },
+  };
+  const { app } = setup({ domino });
+  await withServer(app, async (call) => {
+    assert.equal((await call('GET', '/subscriber/domino')).status, 401);
+    await linkAccount(call, 'acc-1');
+    const c = await call('POST', '/subscriber/domino', { account: 'acc-1', body: {} });
+    assert.equal(c.status, 200, JSON.stringify(c.json));
+    assert.deepEqual(c.json.data, { code: 'ABCDEF' });
+    assert.deepEqual((await call('GET', '/subscriber/domino', { account: 'acc-1' })).json.data, { games: [] });
+    assert.equal((await call('GET', '/subscriber/domino/abcdef', { account: 'acc-1' })).status, 200);
+    assert.equal((await call('POST', '/subscriber/domino/abcdef/join', { account: 'acc-1', body: {} })).status, 200);
+    const body = { action: 'play', tile: [3, 5], end: 'left', version: 1, extra: 'x' };
+    const m = await call('POST', '/subscriber/domino/abcdef/move', { account: 'acc-1', body });
+    assert.deepEqual(m.json.data, { version: 2 });
+    assert.equal((await call('POST', '/subscriber/domino/abcdef/resign', { account: 'acc-1', body: {} })).status, 200);
+  });
+  const member = { accountId: 'acc-1', name: 'علي' };
+  assert.deepEqual(seen, [
+    ['create', member],
+    ['mine', member],
+    ['view', member, 'abcdef'],
+    ['join', member, 'abcdef'],
+    ['move', member, 'abcdef', { action: 'play', tile: [3, 5], end: 'left', version: 1 }],
+    ['resign', member, 'abcdef'],
+  ]);
+});
+
+test('domino errors keep status and code, and no module is 503', async () => {
+  const { DominoError } = require('./fun_domino');
+  const domino = { view: async () => { throw new DominoError(409, 'stale_game'); } };
+  const { app } = setup({ domino });
+  await withServer(app, async (call) => {
+    await linkAccount(call, 'acc-1');
+    const r = await call('GET', '/subscriber/domino/ABCDEF', { account: 'acc-1' });
+    assert.deepEqual([r.status, r.json.error], [409, 'stale_game']);
+  });
+  const bare = setup();
+  await withServer(bare.app, async (call) => {
+    await linkAccount(call, 'acc-1');
+    const r = await call('GET', '/subscriber/domino', { account: 'acc-1' });
+    assert.deepEqual([r.status, r.json.error], [503, 'games_unavailable']);
   });
 });
