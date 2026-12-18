@@ -1868,6 +1868,414 @@ Future<DeviceLiveResult> fetchTplinkRsaLive({required String host, required Stri
   }
 }
 
+// ============ TP-Link بنظام cgi_gdpr (TL-WR845N وأمثاله، صفحة «كلمة المرور فقط») ============
+// مؤكّد على جهاز حقيقي (2026-12-18) ومن صفحات الجهاز نفسه (js/lib.js وjs/tpEncrypt.js):
+// POST /cgi?8 "[/cgi/getParm#0,0,0,0,0,0#0,0,0,0,0,0]0,0\r\n" ← var nn، var ee، var seq.
+// مفتاح AES ‏16 رقماً وiv مثله (CBC/PKCS7، base64). الطلبات إلى /cgi_gdpr بجسم
+// "sign=S\r\ndata=D\r\n"، وS = RSA بلا حشو بقطع 64 بايتاً (أصفار في آخر القطعة) وكل قطعة 128 حرف hex:
+//   الدخول: "key=K&iv=I&h=md5(admin+pw)&s=(seq+طول D)"، وغيره: "h=...&s=...".
+// الدخول يرجع كوكي JSESSIONID. **الجلسة مربوطة باتصال TCP الدخول**: كل الطلبات بعدها على الاتصال
+// نفسه (keep-alive) ومعها الكوكي، وبعد GET / وإلا يرد الراوتر 500. لذلك عميل HTTP صغير على Socket واحد.
+
+/// اتصال HTTP/1.1 واحد يبقى مفتوحاً، ويحفظ الكوكي من الردود.
+class _OneConnection {
+  _OneConnection._(this._socket, this._host) {
+    _socket.listen((d) {
+      _buf.add(d);
+      _wake?.call();
+    }, onDone: () {
+      _closed = true;
+      _wake?.call();
+    }, onError: (_) {
+      _closed = true;
+      _wake?.call();
+    });
+  }
+
+  static Future<_OneConnection> open(String host) async {
+    final i = host.lastIndexOf(':');
+    final name = i > 0 ? host.substring(0, i) : host;
+    final port = i > 0 ? int.tryParse(host.substring(i + 1)) ?? 80 : 80;
+    return _OneConnection._(await Socket.connect(name, port, timeout: _timeout), host);
+  }
+
+  final Socket _socket;
+  final String _host;
+  final _buf = BytesBuilder();
+  void Function()? _wake;
+  bool _closed = false;
+  String cookie = '';
+
+  Future<({int status, String body})> send(String method, String path, {String body = '', String referer = ''}) async {
+    final bytes = utf8.encode(body);
+    final head = StringBuffer()
+      ..write('$method $path HTTP/1.1\r\n')
+      ..write('Host: $_host\r\n')
+      ..write('Accept: */*\r\n')
+      ..write('Content-Type: text/plain\r\n')
+      ..write('Origin: http://$_host\r\n')
+      ..write('Referer: http://$_host/$referer\r\n');
+    if (cookie.isNotEmpty) head.write('Cookie: $cookie\r\n');
+    // خادم الراوتر لا يفهم الإرسال المجزّأ: الطول صريحاً.
+    if (method == 'POST') head.write('Content-Length: ${bytes.length}\r\n');
+    head.write('Connection: keep-alive\r\n\r\n');
+    _socket.add(utf8.encode(head.toString()));
+    if (method == 'POST') _socket.add(bytes);
+    return _read().timeout(_timeout);
+  }
+
+  Future<({int status, String body})> _read() async {
+    while (true) {
+      final r = _parse();
+      if (r != null) return r;
+      if (_closed) throw const SocketException('الراوتر أغلق الاتصال');
+      final c = Completer<void>();
+      _wake = () {
+        if (!c.isCompleted) c.complete();
+      };
+      await c.future;
+      _wake = null;
+    }
+  }
+
+  // رد كامل من أول المخزن، أو null إن لم يكتمل بعد.
+  ({int status, String body})? _parse() {
+    final all = _buf.toBytes();
+    final s = latin1.decode(all);
+    final end = s.indexOf('\r\n\r\n');
+    if (end < 0) return null;
+    final head = s.substring(0, end);
+    var p = end + 4;
+    final out = BytesBuilder();
+    if (RegExp(r'transfer-encoding:\s*chunked', caseSensitive: false).hasMatch(head)) {
+      while (true) {
+        final nl = s.indexOf('\r\n', p);
+        if (nl < 0) return null;
+        final len = int.tryParse(s.substring(p, nl).split(';').first.trim(), radix: 16);
+        if (len == null) throw const FormatException('رد مجزّأ غير صالح');
+        if (len == 0) {
+          final fin = s.indexOf('\r\n', nl + 2);
+          if (fin < 0) return null;
+          p = fin + 2;
+          break;
+        }
+        if (all.length < nl + 2 + len + 2) return null;
+        out.add(all.sublist(nl + 2, nl + 2 + len));
+        p = nl + 2 + len + 2;
+      }
+    } else {
+      final m = RegExp(r'content-length:\s*(\d+)', caseSensitive: false).firstMatch(head);
+      final len = m == null ? 0 : int.parse(m.group(1)!);
+      if (all.length < p + len) return null;
+      out.add(all.sublist(p, p + len));
+      p += len;
+    }
+    final rest = all.sublist(p);
+    _buf
+      ..clear()
+      ..add(rest);
+    for (final m in RegExp(r'set-cookie:\s*([^;\r\n]+)', caseSensitive: false).allMatches(head)) {
+      final c = m.group(1)!.trim();
+      if (!c.contains('deleted')) cookie = c;
+    }
+    final status = int.tryParse(head.split(' ').elementAtOrNull(1) ?? '') ?? 0;
+    return (status: status, body: utf8.decode(out.toBytes(), allowMalformed: true));
+  }
+
+  void close() => _socket.destroy();
+}
+
+/// RSA بلا حشو: قطع 64 بايتاً بأصفار في آخرها، وكل قطعة 128 حرف hex.
+String _gdprRsa(String str, BigInt n, BigInt e) {
+  final msg = utf8.encode(str);
+  final sb = StringBuffer();
+  for (var pos = 0; pos < msg.length; pos += 64) {
+    final block = Uint8List(64)..setRange(0, (msg.length - pos).clamp(0, 64), msg, pos);
+    var m = BigInt.zero;
+    for (final b in block) {
+      m = (m << 8) | BigInt.from(b);
+    }
+    sb.write(m.modPow(e, n).toRadixString(16).padLeft(128, '0'));
+  }
+  return sb.toString();
+}
+
+class _GdprSession {
+  _GdprSession(this.conn, this.n, this.e, this.seq, this.key, this.iv, this.hash);
+  final _OneConnection conn;
+  final BigInt n, e;
+  final int seq;
+  final String key, iv, hash;
+
+  Future<({int status, String text})> call(String plain, {bool login = false, String referer = 'mainFrame.htm'}) async {
+    final data = _slpAesEnc(key, iv, plain);
+    final sign = _gdprRsa('${login ? 'key=$key&iv=$iv&' : ''}h=$hash&s=${seq + data.length}', n, e);
+    final r = await conn.send('POST', '/cgi_gdpr', body: 'sign=$sign\r\ndata=$data\r\n', referer: referer);
+    var text = r.body;
+    if (r.status == 200) {
+      try {
+        text = _slpAesDec(key, iv, r.body);
+      } catch (_) {}
+    }
+    return (status: r.status, text: text);
+  }
+}
+
+/// {n, e, seq} من /cgi?8، أو null إن لم يكن الراوتر من هذا النوع.
+Future<({BigInt n, BigInt e, int seq})?> _gdprParm(_OneConnection c) async {
+  final r = await c.send('POST', '/cgi?8', body: '[/cgi/getParm#0,0,0,0,0,0#0,0,0,0,0,0]0,0\r\n');
+  if (r.status != 200) return null;
+  final nn = RegExp(r'var nn="([0-9A-Fa-f]+)"').firstMatch(r.body)?.group(1);
+  final ee = RegExp(r'var ee="([0-9A-Fa-f]+)"').firstMatch(r.body)?.group(1);
+  final seq = int.tryParse(RegExp(r'var seq="(\d+)"').firstMatch(r.body)?.group(1) ?? '');
+  if (nn == null || ee == null || seq == null) return null;
+  return (n: BigInt.parse(nn, radix: 16), e: BigInt.parse(ee, radix: 16), seq: seq);
+}
+
+/// هل هذا TP-Link بنظام cgi_gdpr (TL-WR845N وأمثاله)؟
+Future<bool> tplinkHasGdprLogin(String host) async {
+  _OneConnection? c;
+  try {
+    c = await _OneConnection.open(_host(host));
+    return await _gdprParm(c) != null;
+  } catch (_) {
+    return false;
+  } finally {
+    c?.close();
+  }
+}
+
+/// يقرأ أسماء الواي‑فاي والأجهزة المتصلة من TP-Link بنظام cgi_gdpr.
+Future<DeviceLiveResult> fetchTplinkGdprLive({required String host, required String password}) async {
+  final h = _host(host);
+  _OneConnection? c;
+  try {
+    c = await _OneConnection.open(h);
+    final k = await _gdprParm(c);
+    if (k == null) {
+      return const DeviceLiveResult(online: true, error: 'تعذّر تسجيل الدخول للراوتر (الطراز غير مدعوم).');
+    }
+    final s = _GdprSession(c, k.n, k.e, k.seq, _slp16(), _slp16(), _md5hex('admin$password'));
+    final login = await s.call(
+      '8\r\n[/cgi/login#0,0,0,0,0,0#0,0,0,0,0,0]0,2\r\nusername=admin\r\npassword=$password\r\n',
+      login: true,
+      referer: '',
+    );
+    if (login.status != 200 || !login.text.contains(r'$.ret=0;')) {
+      return const DeviceLiveResult(
+          online: true, error: 'كلمة المرور غير صحيحة، أو أن أحداً داخل إلى صفحة الراوتر الآن.');
+    }
+    // الراوتر لا يقبل القراءة قبل فتح الصفحة الرئيسية بالجلسة.
+    await c.send('GET', '/');
+    final read = await s.call('5&5\r\n'
+        '[LAN_WLAN#0,0,0,0,0,0#0,0,0,0,0,0]0,1\r\nSSID\r\n'
+        '[LAN_HOST_ENTRY#0,0,0,0,0,0#0,0,0,0,0,0]1,4\r\nleaseTimeRemaining\r\nMACAddress\r\nhostName\r\nIPAddress\r\n');
+    // خروج الجلسة كي لا يُقفل الراوتر أمام صاحبه (يسمح بمدير واحد).
+    try {
+      await s.call('8\r\n[/cgi/logout#0,0,0,0,0,0#0,0,0,0,0,0]0,0\r\n');
+    } catch (_) {}
+    if (read.status != 200) {
+      return DeviceLiveResult(online: true, error: 'تعذّر قراءة تفاصيل الراوتر (HTTP ${read.status}).');
+    }
+    final parsed = _parseGdprRead(read.text);
+    final m = NetworkDeviceMetrics(
+      essid: parsed.ssid,
+      clients: parsed.clients.isEmpty ? null : parsed.clients,
+      fetchedAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    if (m.hasAnyValue) return DeviceLiveResult(online: true, metrics: m);
+    return const DeviceLiveResult(online: true, error: 'تعذّر قراءة تفاصيل الراوتر.');
+  } catch (e) {
+    return DeviceLiveResult(online: true, error: 'تعذّر قراءة الراوتر: ${_short(e)}');
+  } finally {
+    c?.close();
+  }
+}
+
+/// يفتح جلسة cgi_gdpr (طلب المفتاح، الدخول، ثم GET /) وينفّذ [work]، ثم يخرج إن طُلب.
+/// يرمي _TplWrongPassword إن رُفضت كلمة المرور، وStateError إن لم يكن الراوتر من هذا النوع.
+Future<T> _gdprSession<T>(String h, String password, Future<T> Function(_GdprSession s) work,
+    {bool logout = true}) async {
+  final c = await _OneConnection.open(h);
+  try {
+    final k = await _gdprParm(c);
+    if (k == null) throw StateError('not gdpr');
+    final s = _GdprSession(c, k.n, k.e, k.seq, _slp16(), _slp16(), _md5hex('admin$password'));
+    final login = await s.call(
+      '8\r\n[/cgi/login#0,0,0,0,0,0#0,0,0,0,0,0]0,2\r\nusername=admin\r\npassword=$password\r\n',
+      login: true,
+      referer: '',
+    );
+    if (login.status != 200 || !login.text.contains(r'$.ret=0;')) throw const _TplWrongPassword();
+    await c.send('GET', '/');
+    try {
+      return await work(s);
+    } finally {
+      if (logout) {
+        try {
+          await s.call('8\r\n[/cgi/logout#0,0,0,0,0,0#0,0,0,0,0,0]0,0\r\n');
+        } catch (_) {}
+      }
+    }
+  } finally {
+    c.close();
+  }
+}
+
+/// أمر واحد في طلب cgi_gdpr: النوع (1 قراءة، 2 كتابة، 5 قائمة، 7 عملية) والكائن والحقول.
+String _gdprActs(List<({int type, String oid, String stack, List<String> attrs})> acts) {
+  final sb = StringBuffer(acts.map((a) => a.type).join('&'))..write('\r\n');
+  for (var i = 0; i < acts.length; i++) {
+    final a = acts[i];
+    sb.write('[${a.oid}#${a.stack}#0,0,0,0,0,0]$i,${a.attrs.length}\r\n');
+    for (final x in a.attrs) {
+      sb.write('$x\r\n');
+    }
+  }
+  return sb.toString();
+}
+
+bool _gdprOk(({int status, String text}) r) => r.status == 200 && RegExp(r'\[error\]0\s*$').hasMatch(r.text);
+
+/// الشبكات اللاسلكية: الكتلة (stack) والاسم ووضع الحماية، بترتيب الراوتر (2.4 أولاً).
+List<({String stack, String ssid, String beacon})> _gdprBands(String text) {
+  final out = <({String stack, String ssid, String beacon})>[];
+  String? stack;
+  var ssid = '', beacon = '';
+  void flush() {
+    if (stack != null) out.add((stack: stack!, ssid: ssid, beacon: beacon));
+    stack = null;
+    ssid = '';
+    beacon = '';
+  }
+
+  for (final line in const LineSplitter().convert(text)) {
+    final m = RegExp(r'^\[([0-9,]+)\]').firstMatch(line);
+    if (m != null) {
+      flush();
+      stack = m.group(1);
+    } else if (line.startsWith('SSID=')) {
+      ssid = line.substring(5);
+    } else if (line.startsWith('BeaconType=')) {
+      beacon = line.substring(11);
+    }
+  }
+  flush();
+  return out;
+}
+
+/// يغيّر اسم الواي فاي (وكلمة مروره إن أُعطيت) في TP-Link بنظام cgi_gdpr.
+/// الشبكة الأولى تأخذ [ssid]، والأخرى (5G) تتبعها إن كان اسمها اسم الأولى مع لاحقة مثل «_5G».
+Future<({bool ok, String? error})> setTplinkGdprWifi({
+  required String host,
+  required String password,
+  required String ssid,
+  String? wifiPassword,
+}) async {
+  final name = ssid.trim();
+  if (name.isEmpty || utf8.encode(name).length > 32 || name.contains(RegExp(r'[\r\n]'))) {
+    return (ok: false, error: 'اسم الواي فاي يجب أن يكون من 1 إلى 32 حرفاً.');
+  }
+  final psk = wifiPassword;
+  if (psk != null && !RegExp(r'^[\x20-\x7E]{8,63}$').hasMatch(psk)) {
+    return (ok: false, error: 'كلمة مرور الواي فاي يجب أن تكون من 8 إلى 63 حرفاً إنجليزياً.');
+  }
+  try {
+    return await _gdprSession(_host(host), password, (s) async {
+      final read = await s.call('5\r\n[LAN_WLAN#0,0,0,0,0,0#0,0,0,0,0,0]0,2\r\nSSID\r\nBeaconType\r\n');
+      final bands = read.status == 200 ? _gdprBands(read.text) : const <({String stack, String ssid, String beacon})>[];
+      if (bands.isEmpty) return (ok: false, error: 'تعذّر قراءة إعدادات الواي فاي من الراوتر.');
+      final old = bands.first.ssid;
+      final acts = <({int type, String oid, String stack, List<String> attrs})>[];
+      for (var i = 0; i < bands.length; i++) {
+        final b = bands[i];
+        String? next;
+        if (i == 0) {
+          next = name;
+        } else if (old.isNotEmpty && b.ssid == old) {
+          next = name;
+        } else if (old.isNotEmpty && b.ssid.startsWith(old)) {
+          next = '$name${b.ssid.substring(old.length)}';
+        }
+        final attrs = <String>[
+          if (next != null && next != b.ssid || i == 0) 'SSID=${next ?? b.ssid}',
+          if (psk != null && b.beacon == 'Basic') ...[
+            'BeaconType=11i',
+            'IEEE11iAuthenticationMode=PSKAuthentication',
+            'IEEE11iEncryptionModes=AESEncryption',
+          ],
+          if (psk != null) 'X_TP_PreSharedKey=$psk',
+        ];
+        if (attrs.isNotEmpty) acts.add((type: 2, oid: 'LAN_WLAN', stack: b.stack, attrs: attrs));
+      }
+      final r = await s.call(_gdprActs(acts));
+      if (_gdprOk(r)) return (ok: true, error: null);
+      return (ok: false, error: 'رفض الراوتر التغيير (${r.status}).');
+    });
+  } on _TplWrongPassword {
+    return (ok: false, error: 'كلمة مرور الراوتر غير صحيحة، أو أن أحداً داخل إلى صفحة الراوتر الآن.');
+  } catch (e) {
+    return (ok: false, error: 'تعذّر التغيير: ${_short(e)}');
+  }
+}
+
+/// يعيد تشغيل TP-Link بنظام cgi_gdpr. الراوتر قد يقطع الاتصال قبل الرد: نعدّه نجاحاً.
+Future<({bool ok, String? error})> rebootTplinkGdpr({required String host, required String password}) async {
+  try {
+    return await _gdprSession(_host(host), password, (s) async {
+      try {
+        final r = await s.call('7\r\n[ACT_REBOOT#0,0,0,0,0,0#0,0,0,0,0,0]0,0\r\n');
+        if (r.status != 200) return (ok: false, error: 'رفض الراوتر إعادة التشغيل (${r.status}).');
+      } on SocketException {
+        // انقطع الاتصال لأن الراوتر بدأ يعيد التشغيل.
+      } on TimeoutException {
+        // كذلك.
+      }
+      return (ok: true, error: null);
+    }, logout: false);
+  } on _TplWrongPassword {
+    return (ok: false, error: 'كلمة مرور الراوتر غير صحيحة، أو أن أحداً داخل إلى صفحة الراوتر الآن.');
+  } catch (e) {
+    return (ok: false, error: 'تعذّرت إعادة التشغيل: ${_short(e)}');
+  }
+}
+
+/// أول SSID غير فارغ، والأجهزة من كتل LAN_HOST_ENTRY.
+({String? ssid, List<ConnectedClient> clients}) _parseGdprRead(String text) {
+  String? ssid;
+  final clients = <ConnectedClient>[];
+  Map<String, String>? host;
+  void flush() {
+    final x = host;
+    if (x == null) return;
+    final ip = x['IPAddress'] ?? '';
+    final mac = x['MACAddress'] ?? '';
+    final name = (x['hostName'] ?? '').trim();
+    if (ip.isNotEmpty || mac.isNotEmpty) {
+      clients.add(ConnectedClient(name: name.isEmpty ? (ip.isEmpty ? mac : ip) : name, ip: ip, mac: mac));
+    }
+    host = null;
+  }
+
+  for (final line in const LineSplitter().convert(text)) {
+    if (line.startsWith('[')) {
+      flush();
+      continue;
+    }
+    final i = line.indexOf('=');
+    if (i < 0) continue;
+    final k = line.substring(0, i);
+    final v = line.substring(i + 1);
+    if (k == 'SSID') {
+      if (ssid == null && v.trim().isNotEmpty) ssid = v.trim();
+    } else if (const {'leaseTimeRemaining', 'MACAddress', 'hostName', 'IPAddress'}.contains(k)) {
+      (host ??= {})[k] = v;
+    }
+  }
+  flush();
+  return (ssid: ssid, clients: clients);
+}
+
 const _tplRsaNoWrite = 'تغيير الواي فاي من التطبيق غير مدعوم لهذا الإصدار من الراوتر بعد.';
 
 /// يقرأ اسم الواي‑فاي والأجهزة المتصلة من راوتر TP-Link.
@@ -1882,6 +2290,7 @@ Future<DeviceLiveResult> fetchTplinkLive({
     return fetchTplinkArcherLive(host: h, password: password);
   }
   if (await tplinkHasRsaLogin(h)) return fetchTplinkRsaLive(host: h, password: password);
+  if (await tplinkHasGdprLogin(h)) return fetchTplinkGdprLive(host: h, password: password);
   final user = username.trim().isEmpty ? 'admin' : username.trim();
   final client = HttpClient()
     ..connectionTimeout = _timeout
@@ -1994,6 +2403,9 @@ Future<({bool ok, String? error})> setTplinkWifi({
         host: h, password: password, ssid: ssid, wifiPassword: wifiPassword);
   }
   if (await tplinkHasRsaLogin(h)) return (ok: false, error: _tplRsaNoWrite);
+  if (await tplinkHasGdprLogin(h)) {
+    return setTplinkGdprWifi(host: h, password: password, ssid: ssid, wifiPassword: wifiPassword);
+  }
   final user = username.trim().isEmpty ? 'admin' : username.trim();
   final client = HttpClient()
     ..connectionTimeout = _timeout
@@ -2494,6 +2906,7 @@ Future<({bool ok, String? error})> rebootTplink({
 }) async {
   final h = _host(host);
   if (await _tplIsArcher(h) || await tplinkHasRsaLogin(h)) return (ok: false, error: _rebootUnsupported);
+  if (await tplinkHasGdprLogin(h)) return rebootTplinkGdpr(host: h, password: password);
   final user = username.trim().isEmpty ? 'admin' : username.trim();
   final client = HttpClient()
     ..connectionTimeout = _timeout
