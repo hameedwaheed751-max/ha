@@ -175,13 +175,15 @@ async function started() {
 }
 
 test('games: create gives a code; join deals 7 each and pushes the owner', async () => {
-  const { g, pushes, notices } = setup();
+  const { g, pushes, notices, advance } = setup();
   const created = await g.create(ali);
   assert.match(created.code, /^[A-HJ-NP-Z2-9]{6}$/);
   assert.equal(created.expires_at, new Date(NOW + 7 * DAY).toISOString());
   const waiting = await g.view(ali, created.code);
   assert.equal(waiting.state, 'waiting');
   assert.deepEqual(waiting.my_hand, []);
+  // علي ترك شاشة الانتظار منذ أكثر من 20 ثانية ⇒ يصله إشعار البداية.
+  advance(30 * SEC);
   const v = await g.join(sara, ` ${created.code.toLowerCase()} `);
   assert.equal(v.state, 'playing');
   assert.equal(v.me, 1);
@@ -364,7 +366,7 @@ test('games: resign gives the win to the other; resign while waiting cancels', a
   const c = await g.resign(ali, w.code);
   assert.equal(c.state, 'over');
   assert.deepEqual(c.result, { outcome: null, reason: 'cancelled' });
-  await rejects(g.join(sara, w.code), 409, 'game_taken');
+  await rejects(g.join(sara, w.code), 410, 'game_expired');
 });
 
 test('games: mine lists newest first with turn and outcome', async () => {
@@ -396,4 +398,54 @@ test('games: prune drops games older than 30 days with their indexes', async () 
   assert.equal(await db.get(`subscriberPortal/dominoIndex/acc-ali/${code}`), null);
   assert.equal(await db.get(`subscriberPortal/dominoIndex/acc-sara/${code}`), null);
   assert.ok(await db.get(`subscriberPortal/dominoGames/${fresh.code}`));
+});
+
+test('fix: a repeated join from the same friend returns the game instead of game_taken', async () => {
+  const { g, db } = setup();
+  const { code } = await g.create(ali);
+  const before = await db.get(`subscriberPortal/dominoGames/${code}`);
+  await g.join(sara, code);
+  // الطلب الثاني قرأ اللعبة قبل أن يلتزم الأول.
+  const realGet = db.get.bind(db);
+  let stale = true;
+  db.get = async (path) => {
+    if (stale && path === `subscriberPortal/dominoGames/${code}`) {
+      stale = false;
+      return before;
+    }
+    return realGet(path);
+  };
+  const v = await g.join(sara, code);
+  db.get = realGet;
+  assert.equal(v.state, 'playing');
+  assert.equal(v.me, 1);
+});
+
+test('fix: joining a cancelled game says the code expired', async () => {
+  const { g } = setup();
+  const { code } = await g.create(ali);
+  await g.resign(ali, code);
+  await rejects(g.join(sara, code), 410, 'game_expired');
+});
+
+test('fix: no start push while the owner watches the waiting screen, and the owner seen time survives the join', async () => {
+  const { g, db, pushes } = setup();
+  const { code } = await g.create(ali);
+  await g.view(ali, code);
+  await g.join(sara, code);
+  assert.equal(pushes.length, 0);
+  const record = await db.get(`subscriberPortal/dominoGames/${code}`);
+  assert.ok(record.seen.p0);
+  assert.ok(record.seen.p1);
+});
+
+test('fix: prune keeps a game that is still being played', async () => {
+  const { g, db, advance } = setup();
+  const { code } = await g.create(ali);
+  advance(6 * DAY);
+  await g.join(sara, code);
+  advance(25 * DAY);
+  await db.update(`subscriberPortal/dominoGames/${code}`, { lastMoveAt: new Date(NOW + 31 * DAY - HOUR).toISOString() });
+  assert.equal(await g.prune(), 0);
+  assert.ok(await db.get(`subscriberPortal/dominoGames/${code}`));
 });

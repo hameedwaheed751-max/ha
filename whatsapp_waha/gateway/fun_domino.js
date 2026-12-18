@@ -1,5 +1,7 @@
 'use strict';
 
+const crypto = require('node:crypto');
+
 // «دومينو مع صديق» في ركن الترفيه لـ«مشترك نت»: جولة واحدة بالأدوار بين مشتركَين.
 // السيرفر يحمل الأحجار ويتحقق من كل حركة، ولا يرى كل لاعب إلا أحجاره وعدد أحجار خصمه.
 // القواعد مطابقة لـ DominoRound في lib/features/fun/domino/domino.dart في التطبيق.
@@ -177,7 +179,10 @@ function outcomeFor(result, p) {
 }
 
 // notify(accountId, {title, body}): صندوق الإشعارات + فوري. push(accountId, {title, body}): فوري فقط.
-function createDominoGames({ db, now = Date.now, notify = null, push = null, random = Math.random }) {
+// عشوائية تشفيرية: لا يمكن توقّع التوزيع من الرموز.
+const secureRandom = () => crypto.randomInt(0x100000000) / 0x100000000;
+
+function createDominoGames({ db, now = Date.now, notify = null, push = null, random = secureRandom }) {
   const paths = {
     game: (code) => `${PORTAL}/dominoGames/${code}`,
     all: () => `${PORTAL}/dominoGames`,
@@ -237,6 +242,11 @@ function createDominoGames({ db, now = Date.now, notify = null, push = null, ran
     if (result.committed && !result.value) throw new DominoError(404, 'game_not_found');
     return { record: result.value, changed: result.committed };
   }
+
+  const watching = (record, p) => {
+    const seen = Date.parse(record.seen?.[`p${p}`] || '');
+    return !Number.isNaN(seen) && now() - seen <= WATCHING_MS;
+  };
 
   const idle = (record) => record.state === 'playing' && now() - Date.parse(record.lastMoveAt) >= IDLE_MS;
   const waitedOut = (record) => record.state === 'waiting' && now() >= Date.parse(record.expiresAt);
@@ -344,12 +354,20 @@ function createDominoGames({ db, now = Date.now, notify = null, push = null, ran
     const [code, record] = await open(rawCode);
     if (record.owner?.accountId === member.accountId) throw new DominoError(409, 'own_game');
     if (record.friend?.accountId === member.accountId) return view(member, code);
+    if (!record.friend && record.state === 'over') throw new DominoError(410, 'game_expired');
     if (record.friend || record.state !== 'waiting') throw new DominoError(409, 'game_taken');
     if (waitedOut(record)) throw new DominoError(410, 'game_expired');
     if ((await activeCount(member.accountId)) >= ACTIVE_LIMIT) throw new DominoError(429, 'too_many_games');
     const at = iso();
     const round = rules.dealRound(random);
+    let again = false;
     const { record: value } = await mutate(code, (current) => {
+      again = false;
+      // طلب مكرّر من الصديق نفسه: اللعبة له أصلاً.
+      if (current.friend?.accountId === member.accountId) {
+        again = true;
+        return undefined;
+      }
       if (current.friend || current.state !== 'waiting') throw new DominoError(409, 'game_taken');
       if (now() >= Date.parse(current.expiresAt)) throw new DominoError(410, 'game_expired');
       return {
@@ -360,15 +378,19 @@ function createDominoGames({ db, now = Date.now, notify = null, push = null, ran
         version: 1,
         joinedAt: at,
         lastMoveAt: at,
-        seen: { p1: at },
+        seen: { ...(current.seen || {}), p1: at },
       };
     });
+    if (again) return view(member, code);
     await db.set(paths.entry(member.accountId, code), { role: 'friend', at });
     const name = member.name || 'صديقك';
-    await safe(push, value.owner.accountId, {
-      title: `بدأت لعبة الدومينو مع ${name}`,
-      body: round.turn === 0 ? 'دورك، العب حجرك الأول' : `الدور على ${name}`,
-    });
+    // صاحب اللعبة على شاشة الانتظار يرى البداية بنفسه.
+    if (!watching(value, 0)) {
+      await safe(push, value.owner.accountId, {
+        title: `بدأت لعبة الدومينو مع ${name}`,
+        body: round.turn === 0 ? 'دورك، العب حجرك الأول' : `الدور على ${name}`,
+      });
+    }
     return viewOf(code, value, 1);
   }
 
@@ -410,8 +432,7 @@ function createDominoGames({ db, now = Date.now, notify = null, push = null, ran
     });
     if (value.state === 'over') await announceEnd(value);
     else if (turnPassed) {
-      const seen = Date.parse(value.seen?.[`p${1 - p}`] || '');
-      if (Number.isNaN(seen) || now() - seen > WATCHING_MS) {
+      if (!watching(value, 1 - p)) {
         await safe(push, accountOf(value, 1 - p), {
           title: `دورك في الدومينو مع ${nameOf(value, p)}`,
           body: 'افتح اللعبة والعب حركتك',
@@ -463,15 +484,15 @@ function createDominoGames({ db, now = Date.now, notify = null, push = null, ran
     return { games };
   }
 
-  // يحذف الألعاب الأقدم من 30 يوماً مع فهارس لاعبَيها.
+  // يحذف الألعاب التي مرّ 30 يوماً على آخر نشاط فيها، مع فهارس لاعبَيها.
   async function prune() {
     const all = (await db.get(paths.all())) || {};
     const cutoff = now() - KEEP_MS;
     const patch = {};
     let removed = 0;
     for (const [code, record] of Object.entries(all)) {
-      const created = Date.parse(record?.createdAt);
-      if (!Number.isNaN(created) && created > cutoff) continue;
+      const last = Date.parse(record?.endedAt || record?.lastMoveAt || record?.createdAt);
+      if (!Number.isNaN(last) && last > cutoff) continue;
       patch[`dominoGames/${code}`] = null;
       if (record?.owner?.accountId) patch[`dominoIndex/${record.owner.accountId}/${code}`] = null;
       if (record?.friend?.accountId) patch[`dominoIndex/${record.friend.accountId}/${code}`] = null;
