@@ -177,7 +177,7 @@ async function started() {
 test('games: create gives a code; join deals 7 each and pushes the owner', async () => {
   const { g, pushes, notices, advance } = setup();
   const created = await g.create(ali);
-  assert.match(created.code, /^[A-HJ-NP-Z2-9]{6}$/);
+  assert.match(created.code, /^[0-9]{6}$/);
   assert.equal(created.expires_at, new Date(NOW + 7 * DAY).toISOString());
   const waiting = await g.view(ali, created.code);
   assert.equal(waiting.state, 'waiting');
@@ -311,29 +311,110 @@ test('games: a draw keeps the turn and pushes no one', async () => {
 test('games: playing the last tile ends the game and notifies both with their outcome', async () => {
   const { g, db, code, notices } = await started();
   await db.update(`subscriberPortal/dominoGames/${code}`, {
+    scores: { p0: 90, p1: 40 },
     round: { hands: [[[5, 1]], [[6, 6], [5, 5]]], boneyard: [], chain: [[3, 5]], root: 0, turn: 0, passes: 0 },
   });
   const v = await g.move(ali, code, { action: 'play', tile: [5, 1], end: 'right', version: 1 });
   assert.equal(v.state, 'over');
   assert.deepEqual(v.result, { outcome: 'win', reason: 'domino' });
+  assert.equal(v.my_score, 112);
+  assert.equal(v.their_score, 40);
   const s = await g.view(sara, code);
   assert.deepEqual(s.result, { outcome: 'lose', reason: 'domino' });
+  assert.equal(s.my_score, 40);
   assert.equal(notices.length, 2);
   const toAli = notices.find((n) => n.accountId === 'acc-ali');
   const toSara = notices.find((n) => n.accountId === 'acc-sara');
   assert.equal(toAli.title, 'انتهت لعبة الدومينو مع سارة');
   assert.match(toAli.body, /فزت/);
+  assert.match(toAli.body, /112 – 40/);
   assert.match(toSara.body, /خسرت/);
+  assert.match(toSara.body, /40 – 112/);
   await rejects(g.move(sara, code, { action: 'pass', version: 2 }), 409, 'game_over');
 });
 
-test('games: a blocked game with equal pips is a draw', async () => {
+test('match: a new game starts at 0 – 0 in round 1 with no last round', async () => {
+  const { g, code } = await started();
+  const v = await g.view(ali, code);
+  assert.equal(v.my_score, 0);
+  assert.equal(v.their_score, 0);
+  assert.equal(v.target, 101);
+  assert.equal(v.round_no, 1);
+  assert.equal(v.last_round, null);
+});
+
+test('match: winning a round adds the opponent pips and deals the next round to the winner', async () => {
+  const { g, db, code, notices } = await started();
+  await db.update(`subscriberPortal/dominoGames/${code}`, {
+    round: { hands: [[[5, 1]], [[6, 6], [5, 5]]], boneyard: [], chain: [[3, 5]], root: 0, turn: 0, passes: 0 },
+  });
+  const v = await g.move(ali, code, { action: 'play', tile: [5, 1], end: 'right', version: 1 });
+  assert.equal(v.state, 'playing');
+  assert.equal(v.my_score, 22);
+  assert.equal(v.their_score, 0);
+  assert.equal(v.round_no, 2);
+  assert.equal(v.my_hand.length, 7);
+  assert.equal(v.their_count, 7);
+  assert.equal(v.boneyard_count, 14);
+  assert.deepEqual(v.chain, []);
+  assert.equal(v.my_turn, true);
+  assert.deepEqual(v.last_round, {
+    no: 1, outcome: 'win', reason: 'domino', points: 22, my_hand: [], their_hand: [[6, 6], [5, 5]],
+  });
+  const s = await g.view(sara, code);
+  assert.equal(s.my_score, 0);
+  assert.equal(s.their_score, 22);
+  assert.equal(s.my_turn, false);
+  assert.deepEqual(s.last_round, {
+    no: 1, outcome: 'lose', reason: 'domino', points: 22, my_hand: [[6, 6], [5, 5]], their_hand: [],
+  });
+  assert.equal(notices.length, 0);
+});
+
+test('match: a blocked round with equal pips gives no points and the game goes on', async () => {
   const { g, db, code } = await started();
   await db.update(`subscriberPortal/dominoGames/${code}`, {
+    scores: { p0: 30, p1: 12 },
     round: { hands: [[[0, 2]], [[1, 1]]], boneyard: [], chain: [[3, 5]], root: 0, turn: 0, passes: 1 },
   });
   const v = await g.move(ali, code, { action: 'pass', version: 1 });
-  assert.deepEqual(v.result, { outcome: 'draw', reason: 'blocked' });
+  assert.equal(v.state, 'playing');
+  assert.equal(v.my_score, 30);
+  assert.equal(v.their_score, 12);
+  assert.equal(v.round_no, 2);
+  assert.equal(v.last_round.outcome, 'draw');
+  assert.equal(v.last_round.reason, 'blocked');
+  assert.equal(v.last_round.points, 0);
+  const s = await g.view(sara, code);
+  assert.equal(v.my_turn !== s.my_turn, true);
+});
+
+test('match: the round winner starts the next round', async () => {
+  const { g, db, code, pushes, advance } = await started();
+  await db.update(`subscriberPortal/dominoGames/${code}`, {
+    round: { hands: [[[6, 6], [5, 5]], [[5, 1]]], boneyard: [], chain: [[3, 5]], root: 0, turn: 1, passes: 0 },
+  });
+  advance(30 * SEC);
+  pushes.length = 0;
+  const v = await g.move(sara, code, { action: 'play', tile: [5, 1], end: 'right', version: 1 });
+  assert.equal(v.my_turn, true);
+  assert.equal(v.my_score, 22);
+  // سارة تبدأ الجولة الثانية بنفسها، فلا إشعار دور لعلي.
+  assert.equal(pushes.length, 0);
+});
+
+test('codes: an old letter code still opens its game', async () => {
+  const { g, db } = setup();
+  await db.set('subscriberPortal/dominoGames/K7QM2P', {
+    owner: { accountId: ali.accountId, name: ali.name },
+    state: 'waiting',
+    createdAt: new Date(NOW).toISOString(),
+    expiresAt: new Date(NOW + DAY).toISOString(),
+    version: 0,
+  });
+  const v = await g.join(sara, 'k7qm2p');
+  assert.equal(v.state, 'playing');
+  assert.equal(v.round_no, 1);
 });
 
 test('games: 48 idle hours end the game for the player not on turn', async () => {
