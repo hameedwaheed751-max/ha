@@ -554,6 +554,7 @@ function createApp({
   sportsFeed = null,
   weatherFeed = null,
   predictions = null,
+  challenges = null,
 }) {
   const app = express();
   const sender = wahaSender || createWahaSender({ config, fetchImpl, idempotencyStore });
@@ -877,6 +878,7 @@ function createApp({
         sports: sportsFeed,
         weather: weatherFeed,
         predictions,
+        challenges,
       }),
     );
   }
@@ -1085,6 +1087,20 @@ function start() {
     setInterval(settle, 30 * 60 * 1000).unref();
     console.log('Predictions enabled');
   }
+  // «تحدَّ صديقاً»: يحتاج قاعدة «مشترك نت» فقط. التنظيف كل 6 ساعات.
+  let challenges = null;
+  if (portalDb) {
+    challenges = require('./fun_challenges').createChallenges({
+      db: portalDb,
+      notify: subscriberPortal.notifyFun,
+    });
+    const prune = () => challenges.prune()
+      .then((n) => n && console.log(`Old challenges removed: ${n}`))
+      .catch((e) => console.error('Challenges prune failed:', e?.message || e));
+    setTimeout(prune, 5 * 60 * 1000).unref();
+    setInterval(prune, 6 * 60 * 60 * 1000).unref();
+    console.log('Challenges enabled');
+  }
   const app = createApp({
     config,
     verifyIdToken,
@@ -1095,6 +1111,7 @@ function start() {
     agentNotifier,
     sportsFeed,
     predictions,
+    challenges,
     weatherFeed: require('./weather_feed').createWeatherFeed(),
   });
   // Docker publishes only a loopback-bound host port in the local pilot compose file.

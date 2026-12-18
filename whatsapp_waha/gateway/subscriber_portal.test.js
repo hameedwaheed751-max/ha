@@ -43,7 +43,7 @@ function seed() {
   };
 }
 
-function setup({ eligible = () => true, withAuth = true, accountAdmin, notifyAgent, sports, weather, predictions } = {}) {
+function setup({ eligible = () => true, withAuth = true, accountAdmin, notifyAgent, sports, weather, predictions, challenges } = {}) {
   const db = new MemoryDb(seed());
   let clock = START;
   const portal = createSubscriberPortal({
@@ -68,7 +68,7 @@ function setup({ eligible = () => true, withAuth = true, accountAdmin, notifyAge
           ? { accountId: req.headers['x-account'], phone: req.headers['x-phone'] || '' }
           : null
     : null;
-  app.use('/api/v1', createSubscriberPortalRouter({ portal, requireAgent, authenticateSubscriber, sports, weather, predictions }));
+  app.use('/api/v1', createSubscriberPortalRouter({ portal, requireAgent, authenticateSubscriber, sports, weather, predictions, challenges }));
   return { db, app, portal, advance: (ms) => { clock += ms; } };
 }
 
@@ -1230,4 +1230,54 @@ test('notifyFun stores an in-app notice that opens the fun corner', async () => 
   assert.equal(list.length, 1);
   assert.equal(list[0].title, 'T');
   assert.deepEqual(list[0].target, { kind: 'fun', id: '' });
+});
+
+test('challenge routes pass the first-name member, the code and the body', async () => {
+  const seen = [];
+  const challenges = {
+    create: async (m, body) => { seen.push(['create', m, body]); return { code: 'ABCDEF' }; },
+    mine: async (m) => { seen.push(['mine', m]); return []; },
+    lookup: async (m, code) => { seen.push(['lookup', m, code]); return { code }; },
+    answer: async (m, code, body) => { seen.push(['answer', m, code, body]); return { outcome: 'win' }; },
+  };
+  const { app } = setup({ challenges });
+  await withServer(app, async (call) => {
+    assert.equal((await call('GET', '/subscriber/challenges')).status, 401);
+    assert.equal((await call('GET', '/subscriber/challenges', { account: 'acc-none' })).status, 404);
+    await linkAccount(call, 'acc-1');
+    const body = { questions: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], score: 7 };
+    const c = await call('POST', '/subscriber/challenges', { account: 'acc-1', body });
+    assert.equal(c.status, 200, JSON.stringify(c.json));
+    assert.deepEqual(c.json.data, { code: 'ABCDEF' });
+    assert.deepEqual((await call('GET', '/subscriber/challenges', { account: 'acc-1' })).json.data, { challenges: [] });
+    assert.equal((await call('GET', '/subscriber/challenges/abcdef', { account: 'acc-1' })).status, 200);
+    const a = await call('POST', '/subscriber/challenges/abcdef/answer', { account: 'acc-1', body: { score: 4 } });
+    assert.deepEqual(a.json.data, { outcome: 'win' });
+  });
+  const member = { accountId: 'acc-1', name: 'علي' };
+  assert.deepEqual(seen, [
+    ['create', member, { questions: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], score: 7 }],
+    ['mine', member],
+    ['lookup', member, 'abcdef'],
+    ['answer', member, 'abcdef', { score: 4 }],
+  ]);
+});
+
+test('challenge errors keep status and code, and no module is 503', async () => {
+  const { ChallengeError } = require('./fun_challenges');
+  const challenges = {
+    lookup: async () => { throw new ChallengeError(410, 'challenge_expired'); },
+  };
+  const { app } = setup({ challenges });
+  await withServer(app, async (call) => {
+    await linkAccount(call, 'acc-1');
+    const r = await call('GET', '/subscriber/challenges/ABCDEF', { account: 'acc-1' });
+    assert.deepEqual([r.status, r.json.error], [410, 'challenge_expired']);
+  });
+  const bare = setup();
+  await withServer(bare.app, async (call) => {
+    await linkAccount(call, 'acc-1');
+    const r = await call('GET', '/subscriber/challenges', { account: 'acc-1' });
+    assert.deepEqual([r.status, r.json.error], [503, 'challenges_unavailable']);
+  });
 });
