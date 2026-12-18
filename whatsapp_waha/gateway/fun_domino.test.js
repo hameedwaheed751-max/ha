@@ -116,3 +116,284 @@ test('rules: moving out of turn is refused', () => {
   const r = round({ hands: [[[3, 4]], [[5, 0]]], chain: [[3, 5]] });
   throwsCode(() => rules.applyMove(r, 1, { action: 'play', tile: [5, 0], end: 'right' }), 409, 'not_your_turn');
 });
+
+// ---------------------------------------------------------------------------
+// خدمة الألعاب
+
+const { MemoryDb } = require('./portal_db');
+const { createDominoGames } = require('./fun_domino');
+
+const SEC = 1000;
+const HOUR = 60 * 60 * SEC;
+const DAY = 24 * HOUR;
+const NOW = Date.parse('2026-12-18T09:00:00Z');
+const ali = { accountId: 'acc-ali', name: 'علي' };
+const sara = { accountId: 'acc-sara', name: 'سارة' };
+const omar = { accountId: 'acc-omar', name: 'عمر' };
+
+function setup() {
+  const db = new MemoryDb();
+  let clock = NOW;
+  const notices = [];
+  const pushes = [];
+  const g = createDominoGames({
+    db,
+    now: () => clock,
+    notify: async (accountId, n) => notices.push({ accountId, ...n }),
+    push: async (accountId, n) => pushes.push({ accountId, ...n }),
+  });
+  return { db, g, notices, pushes, advance: (ms) => { clock += ms; } };
+}
+
+async function rejects(promise, status, code) {
+  await assert.rejects(promise, (e) => {
+    assert.ok(e instanceof DominoError, `not a DominoError: ${e}`);
+    assert.equal(e.code, code);
+    assert.equal(e.status, status);
+    return true;
+  });
+}
+
+const memberOf = (p) => (p === 0 ? ali : sara);
+
+// أول حركة مسموحة للاعب الذي عليه الدور.
+function nextMove(view) {
+  const r = { hands: [view.my_hand, []], chain: view.chain, boneyard: [], root: view.root, turn: 0, passes: 0 };
+  for (const t of view.my_hand) {
+    const ends = rules.endsFor(r, t);
+    if (ends.length) return { action: 'play', tile: t, end: ends[0] };
+  }
+  return { action: view.can_draw ? 'draw' : 'pass' };
+}
+
+async function started() {
+  const s = setup();
+  const { code } = await s.g.create(ali);
+  await s.g.join(sara, code);
+  const v0 = await s.g.view(ali, code);
+  return { ...s, code, starter: v0.my_turn ? 0 : 1 };
+}
+
+test('games: create gives a code; join deals 7 each and pushes the owner', async () => {
+  const { g, pushes, notices } = setup();
+  const created = await g.create(ali);
+  assert.match(created.code, /^[A-HJ-NP-Z2-9]{6}$/);
+  assert.equal(created.expires_at, new Date(NOW + 7 * DAY).toISOString());
+  const waiting = await g.view(ali, created.code);
+  assert.equal(waiting.state, 'waiting');
+  assert.deepEqual(waiting.my_hand, []);
+  const v = await g.join(sara, ` ${created.code.toLowerCase()} `);
+  assert.equal(v.state, 'playing');
+  assert.equal(v.me, 1);
+  assert.equal(v.my_hand.length, 7);
+  assert.equal(v.their_count, 7);
+  assert.equal(v.boneyard_count, 14);
+  assert.equal(v.opponent_name, 'علي');
+  assert.equal(v.version, 1);
+  assert.equal(pushes.length, 1);
+  assert.equal(pushes[0].accountId, 'acc-ali');
+  assert.equal(pushes[0].title, 'بدأت لعبة الدومينو مع سارة');
+  assert.equal(notices.length, 0);
+});
+
+test('games: own, taken, unknown and expired codes are refused', async () => {
+  const { g, advance } = setup();
+  const { code } = await g.create(ali);
+  await rejects(g.join(ali, code), 409, 'own_game');
+  await rejects(g.join(sara, 'ZZZZZZ'), 404, 'game_not_found');
+  await rejects(g.join(sara, 'bad'), 404, 'game_not_found');
+  await g.join(sara, code);
+  await rejects(g.join(omar, code), 409, 'game_taken');
+  const late = await g.create(ali);
+  advance(7 * DAY);
+  await rejects(g.join(sara, late.code), 410, 'game_expired');
+});
+
+test('games: a sixth active game is refused for owner and friend', async () => {
+  const { g } = setup();
+  for (let i = 0; i < 5; i += 1) await g.create(ali);
+  await rejects(g.create(ali), 429, 'too_many_games');
+  const codes = [];
+  for (let i = 0; i < 5; i += 1) codes.push((await g.create(omar)).code);
+  for (let i = 0; i < 4; i += 1) await g.join(sara, codes[i]);
+  await g.create(sara);
+  await rejects(g.join(sara, codes[4]), 429, 'too_many_games');
+});
+
+test('games: a view never shows the other hand or the pile', async () => {
+  const { g, code, db } = await started();
+  const v = await g.view(ali, code);
+  const record = await db.get(`subscriberPortal/dominoGames/${code}`);
+  assert.deepEqual(v.my_hand, record.round.hands[0]);
+  const text = JSON.stringify(v);
+  for (const t of record.round.hands[1]) assert.ok(!text.includes(JSON.stringify(t)) || v.my_hand.some((m) => same(m, t)));
+  assert.equal(v.boneyard, undefined);
+  assert.equal(v.hands, undefined);
+  assert.equal(v.their_count, 7);
+});
+
+const same = (x, y) => (x[0] === y[0] && x[1] === y[1]) || (x[0] === y[1] && x[1] === y[0]);
+
+test('games: a stranger cannot see a game', async () => {
+  const { g, code } = await started();
+  await rejects(g.view(omar, code), 404, 'game_not_found');
+  await rejects(g.move(omar, code, { action: 'pass', version: 1 }), 404, 'game_not_found');
+});
+
+test('games: a move with an old version is stale and not applied twice', async () => {
+  const { g, code, starter } = await started();
+  const me = memberOf(starter);
+  const v = await g.view(me, code);
+  const move = { ...nextMove(v), version: v.version };
+  const after = await g.move(me, code, move);
+  assert.equal(after.version, 2);
+  assert.equal(after.my_hand.length, 6);
+  await rejects(g.move(me, code, move), 409, 'stale_game');
+  assert.equal((await g.view(me, code)).my_hand.length, 6);
+});
+
+test('games: moving out of turn, illegal tiles and bad versions are refused', async () => {
+  const { g, code, starter } = await started();
+  const waiting = memberOf(1 - starter);
+  await rejects(g.move(waiting, code, { action: 'pass', version: 1 }), 409, 'not_your_turn');
+  const me = memberOf(starter);
+  await rejects(g.move(me, code, { action: 'play', tile: [9, 9], end: 'right', version: 1 }), 400, 'illegal_move');
+  await rejects(g.move(me, code, { action: 'pass' }), 400, 'validation_failed');
+});
+
+test('games: play hands the turn over and pushes the opponent unless they watch the game', async () => {
+  const { g, code, starter, pushes, advance } = await started();
+  pushes.length = 0;
+  advance(30 * SEC);
+  const me = memberOf(starter);
+  const them = memberOf(1 - starter);
+  let v = await g.view(me, code);
+  v = await g.move(me, code, { ...nextMove(v), version: v.version });
+  assert.equal(v.my_turn, false);
+  assert.equal(pushes.length, 1);
+  assert.equal(pushes[0].accountId, them.accountId);
+  assert.equal(pushes[0].title, `دورك في الدومينو مع ${me.name}`);
+});
+
+test('games: no turn push to an opponent who looked at the game in the last 20 seconds', async () => {
+  const { g, db, code, pushes, advance } = await started();
+  await db.update(`subscriberPortal/dominoGames/${code}`, {
+    round: { hands: [[[5, 1], [1, 2], [2, 3]], [[1, 4], [4, 4], [3, 3]]], boneyard: [[6, 6]], chain: [[3, 5]], root: 0, turn: 0, passes: 0 },
+  });
+  pushes.length = 0;
+  await g.view(sara, code);
+  advance(15 * SEC);
+  let v = await g.move(ali, code, { action: 'play', tile: [5, 1], end: 'right', version: 1 });
+  assert.equal(pushes.length, 0);
+  // سارة تلعب، وعلي لم يفتح اللعبة منذ أكثر من 20 ثانية ⇒ إشعار لعلي.
+  advance(25 * SEC);
+  await g.move(sara, code, { action: 'play', tile: [1, 4], end: 'right', version: 2 });
+  assert.deepEqual(pushes.map((p) => p.accountId), ['acc-ali']);
+  v = await g.view(ali, code);
+  assert.equal(v.my_turn, true);
+});
+
+test('games: a draw keeps the turn and pushes no one', async () => {
+  const { g, db, code, pushes } = await started();
+  await db.update(`subscriberPortal/dominoGames/${code}`, {
+    round: { hands: [[[0, 1]], [[6, 6], [5, 5]]], boneyard: [[2, 2], [4, 4]], chain: [[3, 5]], root: 0, turn: 0, passes: 0 },
+  });
+  pushes.length = 0;
+  const v = await g.move(ali, code, { action: 'draw', version: 1 });
+  assert.equal(v.my_turn, true);
+  assert.equal(v.my_hand.length, 2);
+  assert.equal(v.boneyard_count, 1);
+  assert.equal(pushes.length, 0);
+});
+
+test('games: playing the last tile ends the game and notifies both with their outcome', async () => {
+  const { g, db, code, notices } = await started();
+  await db.update(`subscriberPortal/dominoGames/${code}`, {
+    round: { hands: [[[5, 1]], [[6, 6], [5, 5]]], boneyard: [], chain: [[3, 5]], root: 0, turn: 0, passes: 0 },
+  });
+  const v = await g.move(ali, code, { action: 'play', tile: [5, 1], end: 'right', version: 1 });
+  assert.equal(v.state, 'over');
+  assert.deepEqual(v.result, { outcome: 'win', reason: 'domino' });
+  const s = await g.view(sara, code);
+  assert.deepEqual(s.result, { outcome: 'lose', reason: 'domino' });
+  assert.equal(notices.length, 2);
+  const toAli = notices.find((n) => n.accountId === 'acc-ali');
+  const toSara = notices.find((n) => n.accountId === 'acc-sara');
+  assert.equal(toAli.title, 'انتهت لعبة الدومينو مع سارة');
+  assert.match(toAli.body, /فزت/);
+  assert.match(toSara.body, /خسرت/);
+  await rejects(g.move(sara, code, { action: 'pass', version: 2 }), 409, 'game_over');
+});
+
+test('games: a blocked game with equal pips is a draw', async () => {
+  const { g, db, code } = await started();
+  await db.update(`subscriberPortal/dominoGames/${code}`, {
+    round: { hands: [[[0, 2]], [[1, 1]]], boneyard: [], chain: [[3, 5]], root: 0, turn: 0, passes: 1 },
+  });
+  const v = await g.move(ali, code, { action: 'pass', version: 1 });
+  assert.deepEqual(v.result, { outcome: 'draw', reason: 'blocked' });
+});
+
+test('games: 48 idle hours end the game for the player not on turn', async () => {
+  const { g, code, starter, notices, advance } = await started();
+  advance(48 * HOUR);
+  const waiting = memberOf(1 - starter);
+  const v = await g.view(waiting, code);
+  assert.equal(v.state, 'over');
+  assert.deepEqual(v.result, { outcome: 'win', reason: 'timeout' });
+  assert.deepEqual((await g.view(memberOf(starter), code)).result, { outcome: 'lose', reason: 'timeout' });
+  assert.equal(notices.length, 2);
+});
+
+test('games: idle games also end when listed', async () => {
+  const { g, starter, advance } = await started();
+  advance(49 * HOUR);
+  const { games } = await g.mine(memberOf(starter));
+  assert.equal(games[0].state, 'over');
+  assert.equal(games[0].outcome, 'lose');
+});
+
+test('games: resign gives the win to the other; resign while waiting cancels', async () => {
+  const { g, code, notices } = await started();
+  const v = await g.resign(sara, code);
+  assert.deepEqual(v.result, { outcome: 'lose', reason: 'resign' });
+  assert.deepEqual((await g.view(ali, code)).result, { outcome: 'win', reason: 'resign' });
+  assert.equal(notices.length, 2);
+  await rejects(g.resign(sara, code), 409, 'game_over');
+  const w = await g.create(ali);
+  const c = await g.resign(ali, w.code);
+  assert.equal(c.state, 'over');
+  assert.deepEqual(c.result, { outcome: null, reason: 'cancelled' });
+  await rejects(g.join(sara, w.code), 409, 'game_taken');
+});
+
+test('games: mine lists newest first with turn and outcome', async () => {
+  const { g, advance } = setup();
+  const a = await g.create(ali);
+  advance(HOUR);
+  const b = await g.create(sara);
+  await g.join(ali, b.code);
+  const { games } = await g.mine(ali);
+  assert.equal(games.length, 2);
+  assert.equal(games[0].code, b.code);
+  assert.equal(games[0].role, 'friend');
+  assert.equal(games[0].state, 'playing');
+  assert.equal(games[0].opponent_name, 'سارة');
+  assert.equal(typeof games[0].my_turn, 'boolean');
+  assert.equal(games[1].code, a.code);
+  assert.equal(games[1].state, 'waiting');
+  assert.equal(games[1].opponent_name, null);
+});
+
+test('games: prune drops games older than 30 days with their indexes', async () => {
+  const { g, db, advance } = setup();
+  const { code } = await g.create(ali);
+  await g.join(sara, code);
+  advance(31 * DAY);
+  const fresh = await g.create(omar);
+  assert.equal(await g.prune(), 1);
+  assert.equal(await db.get(`subscriberPortal/dominoGames/${code}`), null);
+  assert.equal(await db.get(`subscriberPortal/dominoIndex/acc-ali/${code}`), null);
+  assert.equal(await db.get(`subscriberPortal/dominoIndex/acc-sara/${code}`), null);
+  assert.ok(await db.get(`subscriberPortal/dominoGames/${fresh.code}`));
+});

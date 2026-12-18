@@ -120,4 +120,368 @@ function applyMove(r, p, move) {
 
 const rules = { dealRound, endsFor, applyMove, canDraw, canPass, isFinished, winnerOf, handPips };
 
-module.exports = { rules, DominoError };
+// ---------------------------------------------------------------------------
+// خدمة الألعاب
+
+const PORTAL = 'subscriberPortal';
+const SECOND = 1000;
+const HOUR = 60 * 60 * SECOND;
+const DAY = 24 * HOUR;
+const WAIT_MS = 7 * DAY;
+const IDLE_MS = 48 * HOUR;
+const WATCHING_MS = 20 * SECOND;
+const KEEP_MS = 30 * DAY;
+const ACTIVE_LIMIT = 5;
+const LIST_LIMIT = 20;
+const CODE_LENGTH = 6;
+const CODE_TRIES = 5;
+// بلا I وO وأرقام 0 و1 كي لا تختلط عند الكتابة (مثل رموز «تحدَّ صديقاً»).
+const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const CODE_PATTERN = /^[A-HJ-NP-Z2-9]{6}$/;
+
+const OUTCOME_AR = { win: 'فزت 🎉', lose: 'خسرت', draw: 'تعادل' };
+const REASON_AR = {
+  domino: 'انتهت الأحجار',
+  blocked: 'اللعبة مقفولة',
+  timeout: 'انتهت مهلة الدور',
+  resign: 'انسحاب',
+};
+
+const normalizeCode = (code) => String(code ?? '').trim().toUpperCase();
+// Firebase يحذف المصفوفات الفارغة وقد يرجع المصفوفة كائناً بمفاتيح رقمية.
+const list = (v) => (Array.isArray(v) ? v.filter(Boolean) : v && typeof v === 'object' ? Object.values(v) : []);
+
+function roundOf(record) {
+  const r = record?.round;
+  if (!r) return null;
+  return {
+    hands: [list(r.hands?.[0]), list(r.hands?.[1])],
+    boneyard: list(r.boneyard),
+    chain: list(r.chain),
+    root: r.root || 0,
+    turn: r.turn || 0,
+    passes: r.passes || 0,
+  };
+}
+
+function seatOf(record, accountId) {
+  if (record?.owner?.accountId === accountId) return 0;
+  if (record?.friend?.accountId === accountId) return 1;
+  return -1;
+}
+
+function outcomeFor(result, p) {
+  if (!result || result.reason === 'cancelled' || result.reason === 'expired') return null;
+  if (result.winner === null || result.winner === undefined) return 'draw';
+  return result.winner === p ? 'win' : 'lose';
+}
+
+// notify(accountId, {title, body}): صندوق الإشعارات + فوري. push(accountId, {title, body}): فوري فقط.
+function createDominoGames({ db, now = Date.now, notify = null, push = null, random = Math.random }) {
+  const paths = {
+    game: (code) => `${PORTAL}/dominoGames/${code}`,
+    all: () => `${PORTAL}/dominoGames`,
+    index: (accountId) => `${PORTAL}/dominoIndex/${accountId}`,
+    entry: (accountId, code) => `${PORTAL}/dominoIndex/${accountId}/${code}`,
+  };
+  const iso = (ms = now()) => new Date(ms).toISOString();
+
+  function newCode() {
+    let code = '';
+    for (let i = 0; i < CODE_LENGTH; i += 1) {
+      code += ALPHABET[Math.min(ALPHABET.length - 1, Math.floor(random() * ALPHABET.length))];
+    }
+    return code;
+  }
+
+  // الإشعار لا يُفشل الحركة أبداً.
+  async function safe(fn, accountId, message) {
+    if (!fn || !accountId) return;
+    try {
+      await fn(accountId, message);
+    } catch (error) {
+      console.error('domino notice failed:', error?.message || error);
+    }
+  }
+
+  const nameOf = (record, p) => (p === 0 ? record.owner?.name : record.friend?.name) || 'صديقك';
+  const accountOf = (record, p) => (p === 0 ? record.owner?.accountId : record.friend?.accountId);
+
+  async function announceEnd(record) {
+    for (const p of [0, 1]) {
+      const outcome = outcomeFor(record.result, p);
+      if (!outcome) continue;
+      await safe(notify, accountOf(record, p), {
+        title: `انتهت لعبة الدومينو مع ${nameOf(record, 1 - p)}`,
+        body: `${OUTCOME_AR[outcome]} · ${REASON_AR[record.result.reason] || ''}`,
+      });
+    }
+  }
+
+  // يطبّق [change] على اللعبة بمعاملة. change(current) يرجع السجل الجديد، أو undefined
+  // لترك اللعبة كما هي، أو يرمي DominoError. Firebase قد يستدعيها بـ null أولاً: نرجع null
+  // ليعيدها بالقيمة الحقيقية. يرجع السجل بعد المعاملة و[changed].
+  async function mutate(code, change) {
+    let failure = null;
+    const result = await db.transaction(paths.game(code), (current) => {
+      failure = null;
+      if (current === null || current === undefined) return null;
+      try {
+        return change(current);
+      } catch (error) {
+        failure = error;
+        return undefined;
+      }
+    });
+    if (failure) throw failure;
+    if (result.committed && !result.value) throw new DominoError(404, 'game_not_found');
+    return { record: result.value, changed: result.committed };
+  }
+
+  const idle = (record) => record.state === 'playing' && now() - Date.parse(record.lastMoveAt) >= IDLE_MS;
+  const waitedOut = (record) => record.state === 'waiting' && now() >= Date.parse(record.expiresAt);
+
+  // ينهي لعبة متوقفة 48 ساعة لصالح من ليس عليه الدور، ويرجع السجل الحالي.
+  async function settle(code, record) {
+    if (!idle(record)) return record;
+    const { record: value, changed } = await mutate(code, (current) => {
+      if (!idle(current)) return undefined;
+      const r = roundOf(current);
+      return {
+        ...current,
+        state: 'over',
+        version: (current.version || 0) + 1,
+        result: { winner: 1 - r.turn, reason: 'timeout' },
+        endedAt: iso(),
+      };
+    });
+    if (changed) await announceEnd(value);
+    return value || record;
+  }
+
+  async function open(rawCode) {
+    const code = normalizeCode(rawCode);
+    if (!CODE_PATTERN.test(code)) throw new DominoError(404, 'game_not_found');
+    const record = await db.get(paths.game(code));
+    if (!record) throw new DominoError(404, 'game_not_found');
+    return [code, record];
+  }
+
+  async function seated(member, rawCode) {
+    const [code, found] = await open(rawCode);
+    const p = seatOf(found, member.accountId);
+    if (p < 0) throw new DominoError(404, 'game_not_found');
+    return [code, await settle(code, found), p];
+  }
+
+  async function activeCount(accountId) {
+    const index = (await db.get(paths.index(accountId))) || {};
+    let n = 0;
+    for (const code of Object.keys(index)) {
+      const record = await db.get(paths.game(code));
+      if (!record) continue;
+      if (record.state === 'playing' && !idle(record)) n += 1;
+      else if (record.state === 'waiting' && !waitedOut(record)) n += 1;
+    }
+    return n;
+  }
+
+  function viewOf(code, record, p) {
+    const r = roundOf(record);
+    const playing = record.state === 'playing' && !!r;
+    const out = {
+      code,
+      state: waitedOut(record) ? 'over' : record.state,
+      me: p,
+      my_hand: r ? r.hands[p] : [],
+      their_count: r ? r.hands[1 - p].length : 0,
+      chain: r ? r.chain : [],
+      root: r ? r.root : 0,
+      boneyard_count: r ? r.boneyard.length : 0,
+      my_turn: playing && r.turn === p,
+      can_draw: playing && rules.canDraw(r, p),
+      can_pass: playing && rules.canPass(r, p),
+      opponent_name: p === 0 ? record.friend?.name ?? null : record.owner?.name || '',
+      version: record.version || 0,
+      last: record.last || null,
+    };
+    if (record.state === 'waiting') out.expires_at = record.expiresAt;
+    const result = waitedOut(record) ? { winner: null, reason: 'expired' } : record.result;
+    if (out.state === 'over' && result) out.result = { outcome: outcomeFor(result, p), reason: result.reason };
+    return out;
+  }
+
+  async function markSeen(code, p) {
+    try {
+      await db.set(`${paths.game(code)}/seen/p${p}`, iso());
+    } catch (error) {
+      console.error('domino seen failed:', error?.message || error);
+    }
+  }
+
+  async function create(member) {
+    if ((await activeCount(member.accountId)) >= ACTIVE_LIMIT) throw new DominoError(429, 'too_many_games');
+    const createdAt = iso();
+    const expiresAt = iso(now() + WAIT_MS);
+    const record = {
+      owner: { accountId: member.accountId, name: member.name || '' },
+      state: 'waiting',
+      createdAt,
+      expiresAt,
+      version: 0,
+    };
+    for (let i = 0; i < CODE_TRIES; i += 1) {
+      const code = newCode();
+      const claim = await db.transaction(paths.game(code), (current) => (current ? undefined : record));
+      if (!claim.committed) continue;
+      await db.set(paths.entry(member.accountId, code), { role: 'owner', at: createdAt });
+      return { code, expires_at: expiresAt };
+    }
+    throw new DominoError(503, 'games_unavailable');
+  }
+
+  async function join(member, rawCode) {
+    const [code, record] = await open(rawCode);
+    if (record.owner?.accountId === member.accountId) throw new DominoError(409, 'own_game');
+    if (record.friend?.accountId === member.accountId) return view(member, code);
+    if (record.friend || record.state !== 'waiting') throw new DominoError(409, 'game_taken');
+    if (waitedOut(record)) throw new DominoError(410, 'game_expired');
+    if ((await activeCount(member.accountId)) >= ACTIVE_LIMIT) throw new DominoError(429, 'too_many_games');
+    const at = iso();
+    const round = rules.dealRound(random);
+    const { record: value } = await mutate(code, (current) => {
+      if (current.friend || current.state !== 'waiting') throw new DominoError(409, 'game_taken');
+      if (now() >= Date.parse(current.expiresAt)) throw new DominoError(410, 'game_expired');
+      return {
+        ...current,
+        friend: { accountId: member.accountId, name: member.name || '' },
+        state: 'playing',
+        round,
+        version: 1,
+        joinedAt: at,
+        lastMoveAt: at,
+        seen: { p1: at },
+      };
+    });
+    await db.set(paths.entry(member.accountId, code), { role: 'friend', at });
+    const name = member.name || 'صديقك';
+    await safe(push, value.owner.accountId, {
+      title: `بدأت لعبة الدومينو مع ${name}`,
+      body: round.turn === 0 ? 'دورك، العب حجرك الأول' : `الدور على ${name}`,
+    });
+    return viewOf(code, value, 1);
+  }
+
+  async function view(member, rawCode) {
+    const [code, record, p] = await seated(member, rawCode);
+    await markSeen(code, p);
+    return viewOf(code, record, p);
+  }
+
+  async function move(member, rawCode, body) {
+    const [code, record, p] = await seated(member, rawCode);
+    if (!body || typeof body.action !== 'string' || !Number.isInteger(body.version)) {
+      throw new DominoError(400, 'validation_failed');
+    }
+    if (record.state !== 'playing') throw new DominoError(409, 'game_over');
+    let turnPassed = false;
+    const { record: value } = await mutate(code, (current) => {
+      turnPassed = false;
+      if (current.state !== 'playing') throw new DominoError(409, 'game_over');
+      if (current.version !== body.version) throw new DominoError(409, 'stale_game');
+      const after = rules.applyMove(roundOf(current), p, body);
+      const at = iso();
+      const next = {
+        ...current,
+        round: after,
+        version: current.version + 1,
+        lastMoveAt: at,
+        last: body.action === 'play'
+          ? { by: p, action: 'play', tile: body.tile, end: body.end }
+          : { by: p, action: body.action },
+        seen: { ...(current.seen || {}), [`p${p}`]: at },
+      };
+      if (rules.isFinished(after)) {
+        next.state = 'over';
+        next.result = { winner: rules.winnerOf(after), reason: after.passes >= 2 ? 'blocked' : 'domino' };
+        next.endedAt = at;
+      } else turnPassed = after.turn !== p;
+      return next;
+    });
+    if (value.state === 'over') await announceEnd(value);
+    else if (turnPassed) {
+      const seen = Date.parse(value.seen?.[`p${1 - p}`] || '');
+      if (Number.isNaN(seen) || now() - seen > WATCHING_MS) {
+        await safe(push, accountOf(value, 1 - p), {
+          title: `دورك في الدومينو مع ${nameOf(value, p)}`,
+          body: 'افتح اللعبة والعب حركتك',
+        });
+      }
+    }
+    return viewOf(code, value, p);
+  }
+
+  async function resign(member, rawCode) {
+    const [code, record, p] = await seated(member, rawCode);
+    if (record.state === 'over' || waitedOut(record)) throw new DominoError(409, 'game_over');
+    const { record: value } = await mutate(code, (current) => {
+      if (current.state === 'over') throw new DominoError(409, 'game_over');
+      const result = current.state === 'waiting'
+        ? { winner: null, reason: 'cancelled' }
+        : { winner: 1 - p, reason: 'resign' };
+      return { ...current, state: 'over', result, version: (current.version || 0) + 1, endedAt: iso() };
+    });
+    if (value.result.reason === 'resign') await announceEnd(value);
+    return viewOf(code, value, p);
+  }
+
+  async function mine(member) {
+    const index = (await db.get(paths.index(member.accountId))) || {};
+    const recent = Object.entries(index)
+      .filter(([, e]) => e && typeof e.at === 'string')
+      .sort((a, b) => (a[1].at < b[1].at ? 1 : a[1].at > b[1].at ? -1 : 0))
+      .slice(0, LIST_LIMIT);
+    const games = [];
+    for (const [code, entry] of recent) {
+      const found = await db.get(paths.game(code));
+      if (!found) continue;
+      const p = seatOf(found, member.accountId);
+      if (p < 0) continue;
+      const record = await settle(code, found);
+      const v = viewOf(code, record, p);
+      games.push({
+        code,
+        role: entry.role === 'owner' ? 'owner' : 'friend',
+        state: v.state,
+        my_turn: v.my_turn,
+        outcome: v.result?.outcome ?? null,
+        reason: v.result?.reason ?? null,
+        opponent_name: v.opponent_name,
+        created_at: record.createdAt,
+      });
+    }
+    return { games };
+  }
+
+  // يحذف الألعاب الأقدم من 30 يوماً مع فهارس لاعبَيها.
+  async function prune() {
+    const all = (await db.get(paths.all())) || {};
+    const cutoff = now() - KEEP_MS;
+    const patch = {};
+    let removed = 0;
+    for (const [code, record] of Object.entries(all)) {
+      const created = Date.parse(record?.createdAt);
+      if (!Number.isNaN(created) && created > cutoff) continue;
+      patch[`dominoGames/${code}`] = null;
+      if (record?.owner?.accountId) patch[`dominoIndex/${record.owner.accountId}/${code}`] = null;
+      if (record?.friend?.accountId) patch[`dominoIndex/${record.friend.accountId}/${code}`] = null;
+      removed += 1;
+    }
+    if (removed) await db.update(PORTAL, patch);
+    return removed;
+  }
+
+  return { create, join, view, move, resign, mine, prune };
+}
+
+module.exports = { rules, DominoError, createDominoGames, CODE_PATTERN };
