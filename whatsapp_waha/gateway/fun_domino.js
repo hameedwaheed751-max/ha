@@ -2,7 +2,7 @@
 
 const crypto = require('node:crypto');
 
-// «دومينو مع صديق» في ركن الترفيه لـ«مشترك نت»: جولة واحدة بالأدوار بين مشتركَين.
+// «دومينو مع صديق» في ركن الترفيه لـ«مشترك نت»: مباراة بالأدوار بين مشتركَين حتى 101.
 // السيرفر يحمل الأحجار ويتحقق من كل حركة، ولا يرى كل لاعب إلا أحجاره وعدد أحجار خصمه.
 // القواعد مطابقة لـ DominoRound في lib/features/fun/domino/domino.dart في التطبيق.
 // اللاعب 0 صاحب اللعبة و1 صديقه. الحجر [a, b].
@@ -38,14 +38,16 @@ function firstStarter(hands) {
   return rank(hands[1]) > rank(hands[0]) ? 1 : 0;
 }
 
-function dealRound(random) {
+// [starter] الفائز بالجولة السابقة، وإلا صاحب أكبر دبل.
+function dealRound(random, starter = null) {
   const tiles = dominoSet();
   for (let i = tiles.length - 1; i > 0; i -= 1) {
     const j = Math.min(i, Math.floor(random() * (i + 1)));
     [tiles[i], tiles[j]] = [tiles[j], tiles[i]];
   }
   const hands = [tiles.slice(0, HAND_SIZE), tiles.slice(HAND_SIZE, HAND_SIZE * 2)];
-  return { hands, boneyard: tiles.slice(HAND_SIZE * 2), chain: [], root: 0, turn: firstStarter(hands), passes: 0 };
+  const turn = starter === 0 || starter === 1 ? starter : firstStarter(hands);
+  return { hands, boneyard: tiles.slice(HAND_SIZE * 2), chain: [], root: 0, turn, passes: 0 };
 }
 
 const endsOf = (r) => (r.chain.length ? [r.chain[0][0], r.chain[r.chain.length - 1][1]] : null);
@@ -120,7 +122,13 @@ function applyMove(r, p, move) {
   throw illegal();
 }
 
-const rules = { dealRound, endsFor, applyMove, canDraw, canPass, isFinished, winnerOf, handPips };
+// نقاط الفائز بالجولة: مجموع أحجار خصمه، و0 عند التعادل.
+function roundPoints(r) {
+  const w = winnerOf(r);
+  return w === null ? 0 : handPips(r.hands[1 - w]);
+}
+
+const rules = { dealRound, endsFor, applyMove, canDraw, canPass, isFinished, winnerOf, handPips, roundPoints };
 
 // ---------------------------------------------------------------------------
 // خدمة الألعاب
@@ -135,11 +143,12 @@ const WATCHING_MS = 20 * SECOND;
 const KEEP_MS = 30 * DAY;
 const ACTIVE_LIMIT = 5;
 const LIST_LIMIT = 20;
+const TARGET = 101;
 const CODE_LENGTH = 6;
 const CODE_TRIES = 5;
-// بلا I وO وأرقام 0 و1 كي لا تختلط عند الكتابة (مثل رموز «تحدَّ صديقاً»).
-const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const CODE_PATTERN = /^[A-HJ-NP-Z2-9]{6}$/;
+// رمز من 6 أرقام. الرموز القديمة بالأحرف (بلا I وO و0 و1) تبقى مقبولة حتى تنتهي ألعابها.
+const ALPHABET = '0123456789';
+const CODE_PATTERN = /^(?:[0-9]{6}|[A-HJ-NP-Z2-9]{6})$/;
 
 const OUTCOME_AR = { win: 'فزت 🎉', lose: 'خسرت', draw: 'تعادل' };
 const REASON_AR = {
@@ -165,6 +174,9 @@ function roundOf(record) {
     passes: r.passes || 0,
   };
 }
+
+// النقاط [صاحب اللعبة، الصديق]. السجلات القديمة بلا نقاط تبدأ من 0.
+const scoresOf = (record) => [record?.scores?.p0 || 0, record?.scores?.p1 || 0];
 
 function seatOf(record, accountId) {
   if (record?.owner?.accountId === accountId) return 0;
@@ -218,7 +230,7 @@ function createDominoGames({ db, now = Date.now, notify = null, push = null, ran
       if (!outcome) continue;
       await safe(notify, accountOf(record, p), {
         title: `انتهت لعبة الدومينو مع ${nameOf(record, 1 - p)}`,
-        body: `${OUTCOME_AR[outcome]} · ${REASON_AR[record.result.reason] || ''}`,
+        body: `${OUTCOME_AR[outcome]} · ${REASON_AR[record.result.reason] || ''} · النتيجة ${scoresOf(record)[p]} – ${scoresOf(record)[1 - p]}`,
       });
     }
   }
@@ -314,11 +326,30 @@ function createDominoGames({ db, now = Date.now, notify = null, push = null, ran
       opponent_name: p === 0 ? record.friend?.name ?? null : record.owner?.name || '',
       version: record.version || 0,
       last: record.last || null,
+      my_score: scoresOf(record)[p],
+      their_score: scoresOf(record)[1 - p],
+      target: TARGET,
+      round_no: record.roundNo || 1,
+      last_round: lastRoundFor(record.lastRound, p),
     };
     if (record.state === 'waiting') out.expires_at = record.expiresAt;
     const result = waitedOut(record) ? { winner: null, reason: 'expired' } : record.result;
     if (out.state === 'over' && result) out.result = { outcome: outcomeFor(result, p), reason: result.reason };
     return out;
+  }
+
+  // ملخّص الجولة المنتهية من منظور [p]: يكشف اليدين. Firebase يحذف اليد الفارغة.
+  function lastRoundFor(lr, p) {
+    if (!lr) return null;
+    const w = Number.isInteger(lr.winner) && lr.winner >= 0 ? lr.winner : null;
+    return {
+      no: lr.no || 1,
+      outcome: w === null ? 'draw' : w === p ? 'win' : 'lose',
+      reason: lr.reason,
+      points: lr.points || 0,
+      my_hand: list(lr.hands?.[p]),
+      their_hand: list(lr.hands?.[1 - p]),
+    };
   }
 
   async function markSeen(code, p) {
@@ -375,6 +406,8 @@ function createDominoGames({ db, now = Date.now, notify = null, push = null, ran
         friend: { accountId: member.accountId, name: member.name || '' },
         state: 'playing',
         round,
+        roundNo: 1,
+        scores: { p0: 0, p1: 0 },
         version: 1,
         joinedAt: at,
         lastMoveAt: at,
@@ -407,8 +440,10 @@ function createDominoGames({ db, now = Date.now, notify = null, push = null, ran
     }
     if (record.state !== 'playing') throw new DominoError(409, 'game_over');
     let turnPassed = false;
+    let newRound = false;
     const { record: value } = await mutate(code, (current) => {
       turnPassed = false;
+      newRound = false;
       if (current.state !== 'playing') throw new DominoError(409, 'game_over');
       if (current.version !== body.version) throw new DominoError(409, 'stale_game');
       const after = rules.applyMove(roundOf(current), p, body);
@@ -424,19 +459,33 @@ function createDominoGames({ db, now = Date.now, notify = null, push = null, ran
         seen: { ...(current.seen || {}), [`p${p}`]: at },
       };
       if (rules.isFinished(after)) {
-        next.state = 'over';
-        next.result = { winner: rules.winnerOf(after), reason: after.passes >= 2 ? 'blocked' : 'domino' };
-        next.endedAt = at;
+        const w = rules.winnerOf(after);
+        const reason = after.passes >= 2 ? 'blocked' : 'domino';
+        const points = rules.roundPoints(after);
+        const scores = scoresOf(current);
+        if (w !== null) scores[w] += points;
+        next.scores = { p0: scores[0], p1: scores[1] };
+        next.lastRound = { no: current.roundNo || 1, winner: w === null ? -1 : w, reason, points, hands: after.hands };
+        if (scores[0] >= TARGET || scores[1] >= TARGET) {
+          next.state = 'over';
+          next.result = { winner: scores[0] > scores[1] ? 0 : 1, reason };
+          next.endedAt = at;
+        } else {
+          // الجولة التالية فوراً: يبدؤها الفائز، وعند التعادل صاحب أكبر دبل.
+          next.round = rules.dealRound(random, w);
+          next.roundNo = (current.roundNo || 1) + 1;
+          newRound = true;
+          turnPassed = next.round.turn !== p;
+        }
       } else turnPassed = after.turn !== p;
       return next;
     });
     if (value.state === 'over') await announceEnd(value);
     else if (turnPassed) {
       if (!watching(value, 1 - p)) {
-        await safe(push, accountOf(value, 1 - p), {
-          title: `دورك في الدومينو مع ${nameOf(value, p)}`,
-          body: 'افتح اللعبة والعب حركتك',
-        });
+        await safe(push, accountOf(value, 1 - p), newRound
+          ? { title: `جولة جديدة في الدومينو مع ${nameOf(value, p)}`, body: 'دورك، ابدأ الجولة' }
+          : { title: `دورك في الدومينو مع ${nameOf(value, p)}`, body: 'افتح اللعبة والعب حركتك' });
       }
     }
     return viewOf(code, value, p);
@@ -505,4 +554,4 @@ function createDominoGames({ db, now = Date.now, notify = null, push = null, ran
   return { create, join, view, move, resign, mine, prune };
 }
 
-module.exports = { rules, DominoError, createDominoGames, CODE_PATTERN };
+module.exports = { rules, DominoError, createDominoGames, CODE_PATTERN, TARGET };
