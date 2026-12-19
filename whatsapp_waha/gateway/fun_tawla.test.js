@@ -283,3 +283,72 @@ test('games: prune removes games idle for 30 days', async () => {
   assert.equal(await s.g.prune(), 1);
   assert.equal(await s.db.get(`subscriberPortal/tawlaGames/${s.code}`), null);
 });
+
+// ---------------------------------------------------------------------------
+// وقت التفكير: 30 ثانية لكل دور، ثم رصيد 5 دقائق للمباراة.
+
+const MIN = 60 * SEC;
+
+test('clock: a new match gives both players 5 minutes, and the view counts the turn down', async () => {
+  const s = await started();
+  let v = await s.g.view(ali, s.code);
+  assert.deepEqual(v.clock, { my_bank_ms: 5 * MIN, their_bank_ms: 5 * MIN, turn_left_ms: 5 * MIN + 30 * SEC, turn_free_ms: 30 * SEC });
+  s.advance(40 * SEC);
+  v = await s.g.view(sara, s.code);
+  assert.equal(v.clock.turn_left_ms, 5 * MIN - 10 * SEC);
+  assert.equal(v.clock.their_bank_ms, 5 * MIN);
+});
+
+test('clock: the free 30 seconds cost nothing, and time over it comes off the mover', async () => {
+  const s = await started();
+  s.advance(20 * SEC);
+  s.dice.push(3, 2);
+  let v = await s.g.move(ali, s.code, { steps: [[13, 7], [8, 7]], version: 1 });
+  assert.equal(v.clock.my_bank_ms, 5 * MIN);
+  // سارة تفكّر 90 ثانية: 60 منها من رصيدها.
+  s.advance(90 * SEC);
+  const turn = await s.g.view(sara, s.code);
+  s.dice.push(1, 2);
+  v = await s.g.move(sara, s.code, { steps: rules.legalTurns(sparseFromView(turn), 0, turn.dice)[0], version: turn.version });
+  assert.equal(v.clock.my_bank_ms, 4 * MIN);
+  assert.equal(v.clock.their_bank_ms, 5 * MIN);
+  assert.equal(v.clock.turn_left_ms, 5 * MIN + 30 * SEC);
+});
+
+test('clock: running out of time loses the match for whoever has the turn', async () => {
+  const s = await started();
+  s.advance(5 * MIN + 31 * SEC);
+  const v = await s.g.view(sara, s.code);
+  assert.equal(v.state, 'over');
+  assert.deepEqual(v.result, { outcome: 'win', reason: 'timeout' });
+  assert.equal(v.clock, null);
+  assert.ok(s.notices.some((n) => n.accountId === 'acc-ali' && n.body.includes('انتهى وقت التفكير')));
+});
+
+test('clock: a move sent after the time ran out is refused and the match ends', async () => {
+  const s = await started();
+  s.advance(6 * MIN);
+  await rejects(s.g.move(ali, s.code, { steps: [[13, 7], [8, 7]], version: 1 }), 409, 'game_over');
+  const v = await s.g.view(ali, s.code);
+  assert.deepEqual(v.result, { outcome: 'lose', reason: 'timeout' });
+});
+
+test('clock: an old match without a clock keeps the 48 hour rule only', async () => {
+  const s = await started();
+  const key = `subscriberPortal/tawlaGames/${s.code}`;
+  const r = await s.db.get(key);
+  delete r.clock;
+  await s.db.set(key, r);
+  s.advance(HOUR);
+  const v = await s.g.view(sara, s.code);
+  assert.equal(v.state, 'playing');
+  assert.equal(v.clock, null);
+  s.dice.push(3, 2);
+  const moved = await s.g.move(ali, s.code, { steps: [[13, 7], [8, 7]], version: 1 });
+  assert.equal(moved.clock, null);
+});
+
+/// الوضع من عرض اللاعب كأنه لاعب 0.
+function sparseFromView(v) {
+  return { points: [...v.points], bar: [v.my_bar, v.their_bar], off: [v.my_off, v.their_off] };
+}

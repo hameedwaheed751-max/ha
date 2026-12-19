@@ -176,6 +176,9 @@ const HOUR = 60 * 60 * SECOND;
 const DAY = 24 * HOUR;
 const WAIT_MS = 7 * DAY;
 const IDLE_MS = 48 * HOUR;
+// وقت التفكير: لكل دور 30 ثانية مجانية، ثم رصيد 5 دقائق للمباراة كلها.
+const TURN_FREE_MS = 30 * SECOND;
+const BANK_MS = 5 * 60 * SECOND;
 const WATCHING_MS = 20 * SECOND;
 const KEEP_MS = 30 * DAY;
 const ACTIVE_LIMIT = 5;
@@ -185,7 +188,7 @@ const CODE_TRIES = 5;
 const CODE_PATTERN = /^[0-9]{6}$/;
 
 const OUTCOME_AR = { win: 'فزت 🎉', lose: 'خسرت' };
-const REASON_AR = { resign: 'انسحاب', timeout: 'انتهت مهلة الدور' };
+const REASON_AR = { resign: 'انسحاب', timeout: 'انتهى وقت التفكير' };
 
 const normalizeCode = (code) => String(code ?? '').trim();
 // Firebase يحذف المصفوفات الفارغة وقد يرجع المصفوفة كائناً بمفاتيح رقمية.
@@ -200,6 +203,13 @@ function roundOf(record) {
   const r = record?.round;
   if (!r) return null;
   return { pos: decode(r.pos), turn: r.turn === 1 ? 1 : 0, dice: diceOf(r.dice) };
+}
+
+// رصيد اللاعبين، أو null لمباراة قديمة بلا رصيد.
+function banksOf(record) {
+  const c = record?.clock;
+  if (!c || !Number.isFinite(c.p0) || !Number.isFinite(c.p1)) return null;
+  return [c.p0, c.p1];
 }
 
 const scoresOf = (record) => [record?.scores?.p0 || 0, record?.scores?.p1 || 0];
@@ -282,10 +292,18 @@ function createTawlaGames({ db, now = Date.now, notify = null, push = null, rand
     const seen = Date.parse(record.seen?.[`p${p}`] || '');
     return !Number.isNaN(seen) && now() - seen <= WATCHING_MS;
   };
-  const idle = (record) => record.state === 'playing' && now() - Date.parse(record.lastMoveAt) >= IDLE_MS;
+  const elapsed = (record) => Math.max(0, now() - Date.parse(record.lastMoveAt));
+  // ما استهلكه صاحب الدور من رصيده حتى الآن.
+  const used = (record) => Math.max(0, elapsed(record) - TURN_FREE_MS);
+  const outOfTime = (record) => {
+    const banks = banksOf(record);
+    const r = roundOf(record);
+    return !!banks && !!r && used(record) > banks[r.turn];
+  };
+  const idle = (record) => record.state === 'playing' && (elapsed(record) >= IDLE_MS || outOfTime(record));
   const waitedOut = (record) => record.state === 'waiting' && now() >= Date.parse(record.expiresAt);
 
-  // ينهي مباراة متوقفة 48 ساعة لصالح من ليس عليه الدور.
+  // ينهي مباراة متوقفة 48 ساعة، أو نفد فيها رصيد صاحب الدور، لصالح الآخر.
   async function settle(code, record) {
     if (!idle(record)) return record;
     const { record: value, changed } = await mutate(code, (current) => {
@@ -370,7 +388,17 @@ function createTawlaGames({ db, now = Date.now, notify = null, push = null, rand
         }
         : null,
       result: null,
+      clock: null,
     };
+    const banks = banksOf(record);
+    if (playing && banks) {
+      out.clock = {
+        my_bank_ms: banks[p],
+        their_bank_ms: banks[1 - p],
+        turn_left_ms: Math.max(0, TURN_FREE_MS + banks[r.turn] - elapsed(record)),
+        turn_free_ms: TURN_FREE_MS,
+      };
+    }
     if (record.state === 'waiting') out.expires_at = record.expiresAt;
     const result = waitedOut(record) ? { winner: null, reason: 'expired' } : record.result;
     if (over && result) out.result = { outcome: outcomeFor(result, p), reason: result.reason };
@@ -443,6 +471,7 @@ function createTawlaGames({ db, now = Date.now, notify = null, push = null, rand
         round,
         roundNo: 1,
         scores: { p0: 0, p1: 0 },
+        clock: { p0: BANK_MS, p1: BANK_MS },
         version: 1,
         joinedAt: at,
         lastMoveAt: at,
@@ -491,6 +520,7 @@ function createTawlaGames({ db, now = Date.now, notify = null, push = null, rand
       if (current.version !== body.version) throw new TawlaError(409, 'stale_game');
       const r = roundOf(current);
       if (r.turn !== p) throw new TawlaError(409, 'not_your_turn');
+      if (outOfTime(current)) throw new TawlaError(409, 'game_over');
       if (!r.dice || !isLegalTurn(r.pos, p, r.dice, steps)) throw new TawlaError(400, 'illegal_move');
       const after = applyTurn(r.pos, p, steps);
       const at = iso();
@@ -501,6 +531,11 @@ function createTawlaGames({ db, now = Date.now, notify = null, push = null, rand
         last: { by: p, steps, dice: r.dice },
         seen: { ...(current.seen || {}), [`p${p}`]: at },
       };
+      const banks = banksOf(current);
+      if (banks) {
+        banks[p] -= used(current);
+        next.clock = { p0: banks[0], p1: banks[1] };
+      }
       const w = roundWinner(after);
       if (w === null) {
         next.round = { pos: encode(after), turn: 1 - p, dice: roll() };
