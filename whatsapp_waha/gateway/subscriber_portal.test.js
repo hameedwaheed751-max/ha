@@ -43,7 +43,7 @@ function seed() {
   };
 }
 
-function setup({ eligible = () => true, withAuth = true, accountAdmin, notifyAgent, sports, weather, predictions, challenges, domino } = {}) {
+function setup({ eligible = () => true, withAuth = true, accountAdmin, notifyAgent, sports, weather, predictions, challenges, domino, tawla } = {}) {
   const db = new MemoryDb(seed());
   let clock = START;
   const portal = createSubscriberPortal({
@@ -68,7 +68,7 @@ function setup({ eligible = () => true, withAuth = true, accountAdmin, notifyAge
           ? { accountId: req.headers['x-account'], phone: req.headers['x-phone'] || '' }
           : null
     : null;
-  app.use('/api/v1', createSubscriberPortalRouter({ portal, requireAgent, authenticateSubscriber, sports, weather, predictions, challenges, domino }));
+  app.use('/api/v1', createSubscriberPortalRouter({ portal, requireAgent, authenticateSubscriber, sports, weather, predictions, challenges, domino, tawla }));
   return { db, app, portal, advance: (ms) => { clock += ms; } };
 }
 
@@ -1342,6 +1342,58 @@ test('domino errors keep status and code, and no module is 503', async () => {
   await withServer(bare.app, async (call) => {
     await linkAccount(call, 'acc-1');
     const r = await call('GET', '/subscriber/domino', { account: 'acc-1' });
+    assert.deepEqual([r.status, r.json.error], [503, 'games_unavailable']);
+  });
+});
+
+test('tawla routes pass the first-name member, the code and the steps', async () => {
+  const seen = [];
+  const tawla = {
+    create: async (m) => { seen.push(['create', m]); return { code: '123456' }; },
+    mine: async (m) => { seen.push(['mine', m]); return { games: [] }; },
+    view: async (m, code) => { seen.push(['view', m, code]); return { code }; },
+    join: async (m, code) => { seen.push(['join', m, code]); return { code }; },
+    move: async (m, code, body) => { seen.push(['move', m, code, body]); return { version: 2 }; },
+    resign: async (m, code) => { seen.push(['resign', m, code]); return { state: 'over' }; },
+  };
+  const { app } = setup({ tawla });
+  await withServer(app, async (call) => {
+    assert.equal((await call('GET', '/subscriber/tawla')).status, 401);
+    await linkAccount(call, 'acc-1');
+    const c = await call('POST', '/subscriber/tawla', { account: 'acc-1', body: {} });
+    assert.deepEqual(c.json.data, { code: '123456' });
+    assert.deepEqual((await call('GET', '/subscriber/tawla', { account: 'acc-1' })).json.data, { games: [] });
+    assert.equal((await call('GET', '/subscriber/tawla/123456', { account: 'acc-1' })).status, 200);
+    assert.equal((await call('POST', '/subscriber/tawla/123456/join', { account: 'acc-1', body: {} })).status, 200);
+    const body = { steps: [[13, 7], [8, 7]], version: 1, extra: 'x' };
+    const m = await call('POST', '/subscriber/tawla/123456/move', { account: 'acc-1', body });
+    assert.deepEqual(m.json.data, { version: 2 });
+    assert.equal((await call('POST', '/subscriber/tawla/123456/resign', { account: 'acc-1', body: {} })).status, 200);
+  });
+  const member = { accountId: 'acc-1', name: 'علي' };
+  assert.deepEqual(seen, [
+    ['create', member],
+    ['mine', member],
+    ['view', member, '123456'],
+    ['join', member, '123456'],
+    ['move', member, '123456', { steps: [[13, 7], [8, 7]], version: 1 }],
+    ['resign', member, '123456'],
+  ]);
+});
+
+test('tawla errors keep status and code, and no module is 503', async () => {
+  const { TawlaError } = require('./fun_tawla');
+  const tawla = { view: async () => { throw new TawlaError(409, 'stale_game'); } };
+  const { app } = setup({ tawla });
+  await withServer(app, async (call) => {
+    await linkAccount(call, 'acc-1');
+    const r = await call('GET', '/subscriber/tawla/123456', { account: 'acc-1' });
+    assert.deepEqual([r.status, r.json.error], [409, 'stale_game']);
+  });
+  const bare = setup();
+  await withServer(bare.app, async (call) => {
+    await linkAccount(call, 'acc-1');
+    const r = await call('GET', '/subscriber/tawla', { account: 'acc-1' });
     assert.deepEqual([r.status, r.json.error], [503, 'games_unavailable']);
   });
 });
