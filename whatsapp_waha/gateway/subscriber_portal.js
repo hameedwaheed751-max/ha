@@ -10,6 +10,7 @@ const { WeatherError } = require('./weather_feed');
 const { PredictionError } = require('./predictions');
 const { ChallengeError } = require('./fun_challenges');
 const { DominoError } = require('./fun_domino');
+const { TawlaError } = require('./fun_tawla');
 const express = require('express');
 
 const PORTAL = 'subscriberPortal';
@@ -1401,6 +1402,7 @@ function createSubscriberPortalRouter({
   predictions = null,
   challenges = null,
   domino = null,
+  tawla = null,
 }) {
   const router = express.Router();
 
@@ -1411,7 +1413,8 @@ function createSubscriberPortalRouter({
     } catch (error) {
       if (error instanceof PortalError || error instanceof SportsError || error instanceof WeatherError
         || error instanceof PredictionError || error instanceof ChallengeError
-        || error instanceof DominoError) {
+        || error instanceof DominoError
+        || error instanceof TawlaError) {
         return res.status(error.status).json({ success: false, error: error.code });
       }
       const requestId = crypto.randomBytes(6).toString('hex');
@@ -1585,6 +1588,24 @@ function createSubscriberPortalRouter({
   }));
   router.post('/subscriber/domino/:code/resign', ...sub, handle(async (req) =>
     dominoOf().resign(await challenger(req), req.params.code)));
+
+  // «طاولي مع صديق»: بالأدوار حتى 3 نقاط، والسيرفر يرمي الزهر ويتحقق من كل دور.
+  const tawlaOf = () => {
+    if (!tawla) throw new TawlaError(503, 'games_unavailable');
+    return tawla;
+  };
+  router.post('/subscriber/tawla', ...sub, handle(async (req) => tawlaOf().create(await challenger(req))));
+  router.get('/subscriber/tawla', ...sub, handle(async (req) => tawlaOf().mine(await challenger(req))));
+  router.get('/subscriber/tawla/:code', ...sub, handle(async (req) =>
+    tawlaOf().view(await challenger(req), req.params.code)));
+  router.post('/subscriber/tawla/:code/join', ...sub, handle(async (req) =>
+    tawlaOf().join(await challenger(req), req.params.code)));
+  router.post('/subscriber/tawla/:code/move', ...sub, handle(async (req) => {
+    const b = req.body || {};
+    return tawlaOf().move(await challenger(req), req.params.code, { steps: b.steps, version: b.version });
+  }));
+  router.post('/subscriber/tawla/:code/resign', ...sub, handle(async (req) =>
+    tawlaOf().resign(await challenger(req), req.params.code)));
 
   // الرياضة: مباريات الدوريات الأوروبية وترتيبها (مخزّنة مؤقتاً في sports_feed).
   const sportsFeed = () => {

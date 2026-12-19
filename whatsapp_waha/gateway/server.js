@@ -556,6 +556,7 @@ function createApp({
   predictions = null,
   challenges = null,
   domino = null,
+  tawla = null,
 }) {
   const app = express();
   const sender = wahaSender || createWahaSender({ config, fetchImpl, idempotencyStore });
@@ -881,6 +882,7 @@ function createApp({
         predictions,
         challenges,
         domino,
+        tawla,
       }),
     );
   }
@@ -1092,6 +1094,7 @@ function start() {
   // «تحدَّ صديقاً»: يحتاج قاعدة «مشترك نت» فقط. التنظيف كل 6 ساعات.
   let challenges = null;
   let domino = null;
+  let tawla = null;
   if (portalDb) {
     challenges = require('./fun_challenges').createChallenges({
       db: portalDb,
@@ -1103,8 +1106,14 @@ function start() {
       notify: subscriberPortal.notifyFun,
       push: subscriberPortal.pushFun,
     });
-    const prune = () => Promise.all([challenges.prune(), domino.prune()])
-      .then(([n, d]) => (n || d) && console.log(`Old challenges removed: ${n}, domino games: ${d}`))
+    // «طاولي مع صديق»: يُنظَّف مع الدومينو.
+    tawla = require('./fun_tawla').createTawlaGames({
+      db: portalDb,
+      notify: subscriberPortal.notifyFun,
+      push: subscriberPortal.pushFun,
+    });
+    const prune = () => Promise.all([challenges.prune(), domino.prune(), tawla.prune()])
+      .then(([n, d, w]) => (n || d || w) && console.log(`Old challenges removed: ${n}, domino games: ${d}, tawla games: ${w}`))
       .catch((e) => console.error('Challenges prune failed:', e?.message || e));
     setTimeout(prune, 5 * 60 * 1000).unref();
     setInterval(prune, 6 * 60 * 60 * 1000).unref();
@@ -1122,6 +1131,7 @@ function start() {
     predictions,
     challenges,
     domino,
+    tawla,
     weatherFeed: require('./weather_feed').createWeatherFeed(),
   });
   // Docker publishes only a loopback-bound host port in the local pilot compose file.
