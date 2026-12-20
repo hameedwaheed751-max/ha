@@ -144,6 +144,15 @@ const KEEP_MS = 30 * DAY;
 const ACTIVE_LIMIT = 5;
 const LIST_LIMIT = 20;
 const TARGET = 101;
+// وقت التفكير: 30 ثانية مجانية لكل فعل، ثم رصيد 5 دقائق لكل لاعب في المباراة.
+const TURN_FREE_MS = 30 * SECOND;
+const BANK_MS = 5 * 60 * SECOND;
+const REACT_GAP_MS = 3 * SECOND;
+// إيموجيات وعبارات ثابتة يعرضها التطبيق؛ لا نص حرّ.
+const REACTIONS = new Set([
+  'laugh', 'cool', 'fire', 'angry', 'clap', 'think', 'cry', 'monkey',
+  'hurry', 'easy', 'nice', 'luck', 'wait', 'locked',
+]);
 const CODE_LENGTH = 6;
 const CODE_TRIES = 5;
 // رمز من 6 أرقام. الرموز القديمة بالأحرف (بلا I وO و0 و1) تبقى مقبولة حتى تنتهي ألعابها.
@@ -154,7 +163,7 @@ const OUTCOME_AR = { win: 'فزت 🎉', lose: 'خسرت', draw: 'تعادل' };
 const REASON_AR = {
   domino: 'انتهت الأحجار',
   blocked: 'اللعبة مقفولة',
-  timeout: 'انتهت مهلة الدور',
+  timeout: 'انتهى وقت التفكير',
   resign: 'انسحاب',
 };
 
@@ -177,6 +186,13 @@ function roundOf(record) {
 
 // النقاط [صاحب اللعبة، الصديق]. السجلات القديمة بلا نقاط تبدأ من 0.
 const scoresOf = (record) => [record?.scores?.p0 || 0, record?.scores?.p1 || 0];
+
+// رصيد اللاعبين، أو null لمباراة قديمة بلا رصيد.
+function banksOf(record) {
+  const c = record?.clock;
+  if (!c || !Number.isFinite(c.p0) || !Number.isFinite(c.p1)) return null;
+  return [c.p0, c.p1];
+}
 
 function seatOf(record, accountId) {
   if (record?.owner?.accountId === accountId) return 0;
@@ -260,10 +276,18 @@ function createDominoGames({ db, now = Date.now, notify = null, push = null, ran
     return !Number.isNaN(seen) && now() - seen <= WATCHING_MS;
   };
 
-  const idle = (record) => record.state === 'playing' && now() - Date.parse(record.lastMoveAt) >= IDLE_MS;
+  const elapsed = (record) => Math.max(0, now() - Date.parse(record.lastMoveAt));
+  // ما يُخصم من الرصيد: ما زاد على الثلاثين ثانية المجانية.
+  const used = (record) => Math.max(0, elapsed(record) - TURN_FREE_MS);
+  const outOfTime = (record) => {
+    const banks = banksOf(record);
+    const r = roundOf(record);
+    return !!banks && !!r && used(record) > banks[r.turn];
+  };
+  const idle = (record) => record.state === 'playing' && (elapsed(record) >= IDLE_MS || outOfTime(record));
   const waitedOut = (record) => record.state === 'waiting' && now() >= Date.parse(record.expiresAt);
 
-  // ينهي لعبة متوقفة 48 ساعة لصالح من ليس عليه الدور، ويرجع السجل الحالي.
+  // ينهي لعبة متوقفة 48 ساعة أو نفد وقت صاحب الدور، لصالح خصمه، ويرجع السجل الحالي.
   async function settle(code, record) {
     if (!idle(record)) return record;
     const { record: value, changed } = await mutate(code, (current) => {
@@ -331,11 +355,27 @@ function createDominoGames({ db, now = Date.now, notify = null, push = null, ran
       target: TARGET,
       round_no: record.roundNo || 1,
       last_round: lastRoundFor(record.lastRound, p),
+      clock: null,
+      their_reaction: reactionOf(record, 1 - p),
     };
+    const banks = banksOf(record);
+    if (playing && banks) {
+      out.clock = {
+        my_bank_ms: banks[p],
+        their_bank_ms: banks[1 - p],
+        turn_left_ms: Math.max(0, TURN_FREE_MS + banks[r.turn] - elapsed(record)),
+        turn_free_ms: TURN_FREE_MS,
+      };
+    }
     if (record.state === 'waiting') out.expires_at = record.expiresAt;
     const result = waitedOut(record) ? { winner: null, reason: 'expired' } : record.result;
     if (out.state === 'over' && result) out.result = { outcome: outcomeFor(result, p), reason: result.reason };
     return out;
+  }
+
+  function reactionOf(record, p) {
+    const x = record.reactions?.[`p${p}`];
+    return x && REACTIONS.has(x.id) ? { id: x.id, n: x.n || 0 } : null;
   }
 
   // ملخّص الجولة المنتهية من منظور [p]: يكشف اليدين. Firebase يحذف اليد الفارغة.
@@ -408,6 +448,7 @@ function createDominoGames({ db, now = Date.now, notify = null, push = null, ran
         round,
         roundNo: 1,
         scores: { p0: 0, p1: 0 },
+        clock: { p0: BANK_MS, p1: BANK_MS },
         version: 1,
         joinedAt: at,
         lastMoveAt: at,
@@ -446,6 +487,7 @@ function createDominoGames({ db, now = Date.now, notify = null, push = null, ran
       newRound = false;
       if (current.state !== 'playing') throw new DominoError(409, 'game_over');
       if (current.version !== body.version) throw new DominoError(409, 'stale_game');
+      if (outOfTime(current)) throw new DominoError(409, 'game_over');
       const after = rules.applyMove(roundOf(current), p, body);
       const at = iso();
       const next = {
@@ -458,6 +500,11 @@ function createDominoGames({ db, now = Date.now, notify = null, push = null, ran
           : { by: p, action: body.action },
         seen: { ...(current.seen || {}), [`p${p}`]: at },
       };
+      const banks = banksOf(current);
+      if (banks) {
+        banks[p] -= used(current);
+        next.clock = { p0: banks[0], p1: banks[1] };
+      }
       if (rules.isFinished(after)) {
         const w = rules.winnerOf(after);
         const reason = after.passes >= 2 ? 'blocked' : 'domino';
@@ -502,6 +549,23 @@ function createDominoGames({ db, now = Date.now, notify = null, push = null, ran
       return { ...current, state: 'over', result, version: (current.version || 0) + 1, endedAt: iso() };
     });
     if (value.result.reason === 'resign') await announceEnd(value);
+    return viewOf(code, value, p);
+  }
+
+  // إيموجي أو عبارة من القائمة لخصمه. لا يغيّر النسخة، فلا يُفسد حركة جارية.
+  async function react(member, rawCode, id) {
+    const [code, record, p] = await seated(member, rawCode);
+    if (typeof id !== 'string' || !REACTIONS.has(id)) throw new DominoError(400, 'validation_failed');
+    if (!record.friend) throw new DominoError(409, 'game_not_started');
+    const { record: value } = await mutate(code, (current) => {
+      const key = `p${p}`;
+      const prev = current.reactions?.[key];
+      if (prev && now() - Date.parse(prev.at) < REACT_GAP_MS) throw new DominoError(429, 'too_fast');
+      return {
+        ...current,
+        reactions: { ...(current.reactions || {}), [key]: { id, n: (prev?.n || 0) + 1, at: iso() } },
+      };
+    });
     return viewOf(code, value, p);
   }
 
@@ -551,7 +615,7 @@ function createDominoGames({ db, now = Date.now, notify = null, push = null, ran
     return removed;
   }
 
-  return { create, join, view, move, resign, mine, prune };
+  return { create, join, view, move, resign, react, mine, prune };
 }
 
 module.exports = { rules, DominoError, createDominoGames, CODE_PATTERN, TARGET };

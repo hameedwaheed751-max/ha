@@ -1588,6 +1588,8 @@ function createSubscriberPortalRouter({
   }));
   router.post('/subscriber/domino/:code/resign', ...sub, handle(async (req) =>
     dominoOf().resign(await challenger(req), req.params.code)));
+  router.post('/subscriber/domino/:code/react', ...sub, handle(async (req) =>
+    dominoOf().react(await challenger(req), req.params.code, req.body?.id)));
 
   // «طاولي مع صديق»: بالأدوار حتى 3 نقاط، والسيرفر يرمي الزهر ويتحقق من كل دور.
   const tawlaOf = () => {
