@@ -1296,18 +1296,19 @@ test('pushFun pushes to devices without storing an in-app notice', async () => {
 test('domino routes pass the first-name member, the code and the body', async () => {
   const seen = [];
   const domino = {
-    create: async (m) => { seen.push(['create', m]); return { code: 'ABCDEF' }; },
+    create: async (m, o) => { seen.push(['create', m, o]); return { code: 'ABCDEF' }; },
     mine: async (m) => { seen.push(['mine', m]); return { games: [] }; },
     view: async (m, code) => { seen.push(['view', m, code]); return { code }; },
-    join: async (m, code) => { seen.push(['join', m, code]); return { code }; },
+    join: async (m, code, o) => { seen.push(['join', m, code, o]); return { code }; },
     move: async (m, code, body) => { seen.push(['move', m, code, body]); return { version: 2 }; },
     resign: async (m, code) => { seen.push(['resign', m, code]); return { state: 'over' }; },
+    react: async (m, code, id) => { seen.push(['react', m, code, id]); return { their_reaction: null }; },
   };
   const { app } = setup({ domino });
   await withServer(app, async (call) => {
     assert.equal((await call('GET', '/subscriber/domino')).status, 401);
     await linkAccount(call, 'acc-1');
-    const c = await call('POST', '/subscriber/domino', { account: 'acc-1', body: {} });
+    const c = await call('POST', '/subscriber/domino', { account: 'acc-1', body: { clock: true } });
     assert.equal(c.status, 200, JSON.stringify(c.json));
     assert.deepEqual(c.json.data, { code: 'ABCDEF' });
     assert.deepEqual((await call('GET', '/subscriber/domino', { account: 'acc-1' })).json.data, { games: [] });
@@ -1317,15 +1318,19 @@ test('domino routes pass the first-name member, the code and the body', async ()
     const m = await call('POST', '/subscriber/domino/abcdef/move', { account: 'acc-1', body });
     assert.deepEqual(m.json.data, { version: 2 });
     assert.equal((await call('POST', '/subscriber/domino/abcdef/resign', { account: 'acc-1', body: {} })).status, 200);
+    assert.equal((await call('POST', '/subscriber/domino/abcdef/react', { body: { id: 'fire' } })).status, 401);
+    const r = await call('POST', '/subscriber/domino/abcdef/react', { account: 'acc-1', body: { id: 'fire', extra: 1 } });
+    assert.equal(r.status, 200);
   });
   const member = { accountId: 'acc-1', name: 'علي' };
   assert.deepEqual(seen, [
-    ['create', member],
+    ['create', member, { clock: true }],
     ['mine', member],
     ['view', member, 'abcdef'],
-    ['join', member, 'abcdef'],
+    ['join', member, 'abcdef', { clock: false }],
     ['move', member, 'abcdef', { action: 'play', tile: [3, 5], end: 'left', version: 1 }],
     ['resign', member, 'abcdef'],
+    ['react', member, 'abcdef', 'fire'],
   ]);
 });
 

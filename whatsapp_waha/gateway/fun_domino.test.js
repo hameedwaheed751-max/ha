@@ -166,10 +166,11 @@ function nextMove(view) {
   return { action: view.can_draw ? 'draw' : 'pass' };
 }
 
+// التطبيق الجديد يطلب وقت التفكير عند الإنشاء والانضمام.
 async function started() {
   const s = setup();
-  const { code } = await s.g.create(ali);
-  await s.g.join(sara, code);
+  const { code } = await s.g.create(ali, { clock: true });
+  await s.g.join(sara, code, { clock: true });
   const v0 = await s.g.view(ali, code);
   return { ...s, code, starter: v0.my_turn ? 0 : 1 };
 }
@@ -529,4 +530,99 @@ test('fix: prune keeps a game that is still being played', async () => {
   await db.update(`subscriberPortal/dominoGames/${code}`, { lastMoveAt: new Date(NOW + 31 * DAY - HOUR).toISOString() });
   assert.equal(await g.prune(), 0);
   assert.ok(await db.get(`subscriberPortal/dominoGames/${code}`));
+});
+
+// ---------------------------------------------------------------------------
+// وقت التفكير والإيموجي
+
+const MIN = 60 * SEC;
+const gamePath = (code) => `subscriberPortal/dominoGames/${code}`;
+
+test('clock: 5:00 each, the first 30 s of a turn are free, then the bank pays', async () => {
+  const { g, code, starter, advance } = await started();
+  const me = memberOf(starter);
+  let v = await g.view(me, code);
+  assert.deepEqual(v.clock, { my_bank_ms: 5 * MIN, their_bank_ms: 5 * MIN, turn_left_ms: 5 * MIN + 30 * SEC, turn_free_ms: 30 * SEC });
+  advance(40 * SEC);
+  v = await g.view(me, code);
+  assert.equal(v.clock.turn_left_ms, 5 * MIN - 10 * SEC);
+  await g.move(me, code, { ...nextMove(v), version: v.version });
+  const other = await g.view(memberOf(1 - starter), code);
+  assert.equal(other.clock.their_bank_ms, 5 * MIN - 10 * SEC);
+  assert.equal(other.clock.my_bank_ms, 5 * MIN);
+});
+
+test('clock: running out of time loses the match', async () => {
+  const { g, code, starter, advance, notices } = await started();
+  advance(30 * SEC + 5 * MIN + SEC);
+  const other = await g.view(memberOf(1 - starter), code);
+  assert.equal(other.state, 'over');
+  assert.deepEqual(other.result, { outcome: 'win', reason: 'timeout' });
+  assert.equal(other.clock, null);
+  assert.equal(notices.length, 2);
+  assert.match(notices.find((n) => n.accountId === memberOf(starter).accountId).body, /انتهى وقت التفكير/);
+});
+
+test('clock: a move after the time ran out is refused', async () => {
+  const { g, code, starter, advance } = await started();
+  const me = memberOf(starter);
+  const v = await g.view(me, code);
+  advance(30 * SEC + 5 * MIN + SEC);
+  await rejects(g.move(me, code, { ...nextMove(v), version: v.version }), 409, 'game_over');
+});
+
+test('clock: off unless both players use the new app', async () => {
+  for (const [owner, friend] of [[{}, { clock: true }], [{ clock: true }, {}], [undefined, undefined]]) {
+    const { g, advance } = setup();
+    const { code } = await g.create(ali, owner);
+    await g.join(sara, code, friend);
+    advance(10 * MIN);
+    const v = await g.view(ali, code);
+    assert.equal(v.state, 'playing');
+    assert.equal(v.clock, null);
+  }
+});
+
+test('clock: an old game without a bank has no clock', async () => {
+  const { g, db, code, advance } = await started();
+  await db.update(gamePath(code), { clock: null });
+  advance(10 * MIN);
+  const v = await g.view(ali, code);
+  assert.equal(v.state, 'playing');
+  assert.equal(v.clock, null);
+});
+
+test('react: the opponent sees it with a growing number, and the version stays', async () => {
+  const { g, code, advance } = await started();
+  let v = await g.view(sara, code);
+  assert.equal(v.their_reaction, null);
+  const version = v.version;
+  await g.react(ali, code, 'laugh');
+  v = await g.view(sara, code);
+  assert.deepEqual(v.their_reaction, { id: 'laugh', n: 1 });
+  assert.equal(v.version, version);
+  assert.equal((await g.view(ali, code)).their_reaction, null);
+  advance(3 * SEC);
+  await g.react(ali, code, 'hurry');
+  assert.deepEqual((await g.view(sara, code)).their_reaction, { id: 'hurry', n: 2 });
+});
+
+test('react: unknown ids, flooding, unstarted games and strangers are refused', async () => {
+  const { g, code, advance } = await started();
+  await rejects(g.react(ali, code, 'swear'), 400, 'validation_failed');
+  await rejects(g.react(ali, code, undefined), 400, 'validation_failed');
+  await g.react(ali, code, 'fire');
+  advance(2 * SEC);
+  await rejects(g.react(ali, code, 'fire'), 429, 'too_fast');
+  await g.react(sara, code, 'cool');
+  await rejects(g.react(omar, code, 'cool'), 404, 'game_not_found');
+  const waiting = await g.create(ali);
+  await rejects(g.react(ali, waiting.code, 'cool'), 409, 'game_not_started');
+});
+
+test('react: still allowed after the match ends', async () => {
+  const { g, code } = await started();
+  await g.resign(ali, code);
+  await g.react(sara, code, 'nice');
+  assert.deepEqual((await g.view(ali, code)).their_reaction, { id: 'nice', n: 1 });
 });
