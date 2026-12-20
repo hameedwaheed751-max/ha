@@ -1574,12 +1574,13 @@ function createSubscriberPortalRouter({
     if (!domino) throw new DominoError(503, 'games_unavailable');
     return domino;
   };
-  router.post('/subscriber/domino', ...sub, handle(async (req) => dominoOf().create(await challenger(req))));
+  router.post('/subscriber/domino', ...sub, handle(async (req) =>
+    dominoOf().create(await challenger(req), { clock: req.body?.clock === true })));
   router.get('/subscriber/domino', ...sub, handle(async (req) => dominoOf().mine(await challenger(req))));
   router.get('/subscriber/domino/:code', ...sub, handle(async (req) =>
     dominoOf().view(await challenger(req), req.params.code)));
   router.post('/subscriber/domino/:code/join', ...sub, handle(async (req) =>
-    dominoOf().join(await challenger(req), req.params.code)));
+    dominoOf().join(await challenger(req), req.params.code, { clock: req.body?.clock === true })));
   router.post('/subscriber/domino/:code/move', ...sub, handle(async (req) => {
     const b = req.body || {};
     return dominoOf().move(await challenger(req), req.params.code, {

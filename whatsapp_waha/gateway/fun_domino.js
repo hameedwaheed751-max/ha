@@ -400,7 +400,9 @@ function createDominoGames({ db, now = Date.now, notify = null, push = null, ran
     }
   }
 
-  async function create(member) {
+  // [opts.clock]: التطبيق الجديد يعرض وقت التفكير. لا وقت إلا إن طلبه اللاعبان،
+  // فلا يخسر صاحب تطبيق قديم بوقت لا يراه.
+  async function create(member, opts = {}) {
     if ((await activeCount(member.accountId)) >= ACTIVE_LIMIT) throw new DominoError(429, 'too_many_games');
     const createdAt = iso();
     const expiresAt = iso(now() + WAIT_MS);
@@ -410,6 +412,7 @@ function createDominoGames({ db, now = Date.now, notify = null, push = null, ran
       createdAt,
       expiresAt,
       version: 0,
+      timed: opts?.clock === true,
     };
     for (let i = 0; i < CODE_TRIES; i += 1) {
       const code = newCode();
@@ -421,7 +424,7 @@ function createDominoGames({ db, now = Date.now, notify = null, push = null, ran
     throw new DominoError(503, 'games_unavailable');
   }
 
-  async function join(member, rawCode) {
+  async function join(member, rawCode, opts = {}) {
     const [code, record] = await open(rawCode);
     if (record.owner?.accountId === member.accountId) throw new DominoError(409, 'own_game');
     if (record.friend?.accountId === member.accountId) return view(member, code);
@@ -448,7 +451,7 @@ function createDominoGames({ db, now = Date.now, notify = null, push = null, ran
         round,
         roundNo: 1,
         scores: { p0: 0, p1: 0 },
-        clock: { p0: BANK_MS, p1: BANK_MS },
+        clock: current.timed === true && opts?.clock === true ? { p0: BANK_MS, p1: BANK_MS } : null,
         version: 1,
         joinedAt: at,
         lastMoveAt: at,

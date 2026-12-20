@@ -166,10 +166,11 @@ function nextMove(view) {
   return { action: view.can_draw ? 'draw' : 'pass' };
 }
 
+// التطبيق الجديد يطلب وقت التفكير عند الإنشاء والانضمام.
 async function started() {
   const s = setup();
-  const { code } = await s.g.create(ali);
-  await s.g.join(sara, code);
+  const { code } = await s.g.create(ali, { clock: true });
+  await s.g.join(sara, code, { clock: true });
   const v0 = await s.g.view(ali, code);
   return { ...s, code, starter: v0.my_turn ? 0 : 1 };
 }
@@ -568,6 +569,18 @@ test('clock: a move after the time ran out is refused', async () => {
   const v = await g.view(me, code);
   advance(30 * SEC + 5 * MIN + SEC);
   await rejects(g.move(me, code, { ...nextMove(v), version: v.version }), 409, 'game_over');
+});
+
+test('clock: off unless both players use the new app', async () => {
+  for (const [owner, friend] of [[{}, { clock: true }], [{ clock: true }, {}], [undefined, undefined]]) {
+    const { g, advance } = setup();
+    const { code } = await g.create(ali, owner);
+    await g.join(sara, code, friend);
+    advance(10 * MIN);
+    const v = await g.view(ali, code);
+    assert.equal(v.state, 'playing');
+    assert.equal(v.clock, null);
+  }
 });
 
 test('clock: an old game without a bank has no clock', async () => {
