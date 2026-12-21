@@ -202,9 +202,11 @@ class _PortalTicketScreenState extends State<PortalTicketScreen> {
             Expanded(
               child: ListView.builder(
                 padding: const EdgeInsets.all(12),
-                itemCount: t.messages.length,
-                itemBuilder: (context, i) {
-                  final m = t.messages[i];
+                itemCount: t.messages.length + (t.netCheck == null ? 0 : 1),
+                itemBuilder: (context, index) {
+                  final card = t.netCheck;
+                  if (card != null && index == 0) return _NetCheckCard(card: card);
+                  final m = t.messages[index - (card == null ? 0 : 1)];
                   return Align(
                     alignment: m.fromSubscriber ? Alignment.centerRight : Alignment.centerLeft,
                     child: Container(
@@ -265,6 +267,96 @@ class _PortalTicketScreenState extends State<PortalTicketScreen> {
                       ),
                     ],
                   ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// بطاقة «فحص خدمتي»: ما رآه المشترك في تطبيقه، سطراً سطراً بحالته وخطه.
+class _NetCheckCard extends StatelessWidget {
+  const _NetCheckCard({required this.card});
+
+  final PortalNetCheck card;
+
+  static const _ok = Color(0xFF2E9E6A);
+  static const _warn = Color(0xFFE0A100);
+  static const _bad = Color(0xFFD9534F);
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final bad = card.rows.any((r) => r.state == 'failed' || r.state == 'warning');
+    Color tone(String state) => switch (state) {
+      'ok' => _ok,
+      'warning' => _warn,
+      'failed' => _bad,
+      _ => scheme.outline,
+    };
+    IconData icon(String state) => switch (state) {
+      'ok' => Icons.check_circle_rounded,
+      'warning' => Icons.error_rounded,
+      'failed' => Icons.cancel_rounded,
+      _ => Icons.info_outline_rounded,
+    };
+    return Card(
+      key: const Key('ticket-net-check'),
+      margin: const EdgeInsets.only(bottom: 12),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: bad ? _warn : _ok, width: 1.5),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('نتيجة فحص خدمتي', style: TextStyle(fontSize: 12, color: scheme.outline)),
+            const SizedBox(height: 4),
+            Text(card.title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            if (card.advice.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(card.advice, style: TextStyle(color: scheme.onSurfaceVariant)),
+            ],
+            const Divider(height: 20),
+            for (final r in card.rows)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(icon(r.state), size: 18, color: tone(r.state)),
+                        const SizedBox(width: 8),
+                        Expanded(child: Text(r.label)),
+                        Text(
+                          r.detail,
+                          style: TextStyle(
+                            color: r.state == 'ok' || r.state == 'info' ? scheme.onSurfaceVariant : tone(r.state),
+                            fontWeight: r.state == 'ok' || r.state == 'info' ? null : FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (r.bar != null)
+                      Padding(
+                        padding: const EdgeInsetsDirectional.only(start: 26, top: 4),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(4),
+                          child: LinearProgressIndicator(
+                            key: Key('net-check-bar-${r.label}'),
+                            value: r.bar,
+                            minHeight: 6,
+                            color: tone(r.state),
+                            backgroundColor: scheme.surfaceContainerHighest,
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
               ),
           ],
