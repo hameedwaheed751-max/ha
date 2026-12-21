@@ -1039,6 +1039,32 @@ function createSubscriberPortal({
     return t;
   }
 
+  // بطاقة «فحص خدمتي» يرسلها تطبيق المشترك مع التذكرة، يعرضها NetAgent مرتبة.
+  // نص فقط بأطوال محدودة؛ أي شيء آخر يُهمل ولا يمنع فتح التذكرة.
+  const CARD_STATES = new Set(['ok', 'warning', 'failed', 'skipped', 'info']);
+  function clip(value, max) {
+    return typeof value === 'string' ? value.trim().slice(0, max) : '';
+  }
+  function netCheckCard(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+    const title = clip(value.title, 120);
+    if (!title) return null;
+    const rows = (Array.isArray(value.rows) ? value.rows : [])
+      .filter((r) => r && typeof r === 'object' && !Array.isArray(r))
+      .slice(0, 16)
+      .map((r) => {
+        const bar = typeof r.bar === 'number' && Number.isFinite(r.bar) ? Math.min(1, Math.max(0, r.bar)) : null;
+        return {
+          label: clip(r.label, 40),
+          state: CARD_STATES.has(r.state) ? r.state : 'skipped',
+          detail: clip(r.detail, 60),
+          bar,
+        };
+      })
+      .filter((r) => r.label);
+    return { title, advice: clip(value.advice, 300), rows };
+  }
+
   function ticketView(id, t) {
     return {
       id,
@@ -1053,10 +1079,18 @@ function createSubscriberPortal({
   }
 
   function agentTicketView(id, t) {
-    return { ...ticketView(id, t), subscriber_id: t.subscriberId, subscriber_name: t.subscriberName };
+    return {
+      ...ticketView(id, t),
+      subscriber_id: t.subscriberId,
+      subscriber_name: t.subscriberName,
+      // Firebase يحذف القيم الفارغة وقد يعيد القائمة ككائن.
+      net_check: t.netCheck
+        ? { ...t.netCheck, advice: t.netCheck.advice || '', rows: listOf(t.netCheck.rows).map((r) => ({ bar: null, ...r })) }
+        : null,
+    };
   }
 
-  async function createTicket(accountId, { subscriptionId, category, description }) {
+  async function createTicket(accountId, { subscriptionId, category, description, netCheck }) {
     const { link, subscription } = await subscriptionFor(accountId, requireId(subscriptionId));
     if (!TICKET_CATEGORIES.has(category)) fail(400, 'validation_failed');
     const text0 = messageText(description);
@@ -1081,6 +1115,8 @@ function createSubscriberPortal({
       updatedAt: at,
       messages: [{ from_subscriber: true, author: subscription.subscriber_name, text: text0, at }],
     };
+    const card = netCheckCard(netCheck);
+    if (card) ticket.netCheck = card;
     await db.update(PORTAL, {
       [`agents/${link.agentUid}/tickets/${id}`]: ticket,
       [`ticketsByAccount/${accountId}/${id}`]: { agentUid: link.agentUid },
@@ -1629,6 +1665,7 @@ function createSubscriberPortalRouter({
       subscriptionId: req.body?.subscription_id,
       category: req.body?.category,
       description: req.body?.description,
+      netCheck: req.body?.net_check,
     })));
   router.post('/subscriber/support/tickets/:id/messages', ...sub, handle((req) =>
     portal.subscriberReply(account(req), req.params.id, req.body?.text)));

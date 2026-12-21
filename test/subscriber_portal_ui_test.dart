@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:untitled/screens/subscriber_portal_invite.dart';
 import 'package:untitled/screens/subscriber_portal_requests_screen.dart';
+import 'package:untitled/screens/subscriber_portal_support.dart';
 import 'package:untitled/services/subscriber_portal_service.dart';
 
 void main() {
@@ -201,6 +202,68 @@ void main() {
     await tester.pumpAndSettle();
     expect(posted.single, '{"text":"سنفحص الخط"}');
     expect(find.text('سنفحص الخط'), findsOneWidget);
+  });
+
+  final netCheck = {
+    'title': 'واتساب بطيء عندك',
+    'advice': 'سرعة الإنترنت العامة جيدة. أرسل النتيجة للدعم ليتابعها وكيلك.',
+    'rows': [
+      {'label': 'الواي فاي', 'state': 'ok', 'detail': 'إشارة قوية'},
+      {'label': 'واتساب', 'state': 'warning', 'detail': '0.9 ميغابت · 110 ms', 'bar': 0.04},
+      {'label': 'تيك توك', 'state': 'failed', 'detail': 'لا يفتح', 'bar': null},
+      {'label': 'سرعة الباقة', 'state': 'info', 'detail': '35 ميغابت'},
+      'junk',
+    ],
+  };
+
+  test('a ticket from the service check parses its result card; others have none', () {
+    PortalTicket parse(Object? card) => PortalTicket.fromJson({
+      'id': 't1',
+      'number': 'T-101',
+      'subscriber_name': 'علي',
+      'category': 'connection',
+      'status': 'open',
+      'messages': [],
+      'net_check': card,
+    });
+    final c = parse(netCheck).netCheck!;
+    expect(c.title, 'واتساب بطيء عندك');
+    expect(c.rows.map((r) => r.label), ['الواي فاي', 'واتساب', 'تيك توك', 'سرعة الباقة']);
+    expect(c.rows[1].bar, 0.04);
+    expect(c.rows[0].bar, isNull);
+    expect(c.rows[2].state, 'failed');
+    expect(parse(null).netCheck, isNull);
+    expect(parse('x').netCheck, isNull);
+    expect(parse({'rows': []}).netCheck, isNull);
+  });
+
+  testWidgets('the ticket screen shows the service check card above the messages', (tester) async {
+    final ticket = PortalTicket.fromJson({
+      'id': 't1',
+      'number': 'T-101',
+      'subscriber_name': 'علي حسن',
+      'category': 'connection',
+      'status': 'open',
+      'messages': [
+        {'from_subscriber': true, 'author': 'علي حسن', 'text': 'نتيجة فحص الخدمة', 'at': '2026-11-20T18:00:00Z'},
+      ],
+      'net_check': netCheck,
+    });
+    final client = SubscriberPortalClient(
+      gatewayUrl: 'https://gw.test',
+      getIdToken: () async => 'token',
+      client: MockClient((r) async => http.Response('{}', 500)),
+    );
+    await tester.pumpWidget(MaterialApp(home: PortalTicketScreen(client: client, ticket: ticket)));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ticket-net-check')), findsOneWidget);
+    expect(find.text('واتساب بطيء عندك'), findsOneWidget);
+    expect(find.textContaining('سرعة الإنترنت العامة جيدة'), findsOneWidget);
+    expect(find.text('0.9 ميغابت · 110 ms'), findsOneWidget);
+    expect(find.text('لا يفتح'), findsOneWidget);
+    expect(find.byKey(const Key('net-check-bar-واتساب')), findsOneWidget);
+    expect(find.byKey(const Key('net-check-bar-الواي فاي')), findsNothing);
+    expect(find.text('نتيجة فحص الخدمة'), findsOneWidget);
   });
 
   test('tickets parse with labels the agent understands', () {

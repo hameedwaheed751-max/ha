@@ -808,6 +808,55 @@ test('a linked subscriber opens a ticket that reaches only their agent', async (
   });
 });
 
+test('a ticket from the service check carries a clean result card for the agent only', async () => {
+  const { app } = setup();
+  await withServer(app, async (call) => {
+    const sub = await linkAccount(call);
+    const card = {
+      title: 'واتساب بطيء عندك',
+      advice: 'سرعة الإنترنت العامة جيدة. أرسل النتيجة للدعم ليتابعها وكيلك.',
+      rows: [
+        { label: 'الواي فاي', state: 'ok', detail: 'إشارة قوية' },
+        { label: 'واتساب', state: 'warning', detail: '0.9 ميغابت · 110 ms', bar: 0.04 },
+        { label: 'عام', state: 'ok', detail: '15 ميغابت', bar: 7 },
+        { label: 'سرعة الباقة', state: 'info', detail: '35 ميغابت' },
+        { label: 'x'.repeat(200), state: 'hacked', detail: 5, extra: '<script>' },
+        'not a row',
+      ],
+      junk: { a: 1 },
+    };
+    const created = await call('POST', '/subscriber/support/tickets', {
+      account: 'acc-1',
+      body: { subscription_id: sub.id, category: 'connection', description: 'نتيجة فحص الخدمة', net_check: card },
+    });
+    assert.equal(created.status, 200, JSON.stringify(created.json));
+    assert.equal(created.json.data.net_check, undefined);
+    const got = (await call('GET', '/agent/support-tickets', { agent: 'agent-a' })).json.data[0].net_check;
+    assert.equal(got.title, 'واتساب بطيء عندك');
+    assert.match(got.advice, /جيدة/);
+    assert.equal(got.junk, undefined);
+    assert.equal(got.rows.length, 5);
+    assert.equal(got.rows[3].state, 'info');
+    assert.deepEqual(got.rows[0], { label: 'الواي فاي', state: 'ok', detail: 'إشارة قوية', bar: null });
+    assert.equal(got.rows[1].bar, 0.04);
+    assert.equal(got.rows[2].bar, 1);
+    assert.equal(got.rows[4].label.length, 40);
+    assert.equal(got.rows[4].state, 'skipped');
+    assert.equal(got.rows[4].detail, '');
+    assert.equal(got.rows[4].extra, undefined);
+
+    // تذكرة عادية، أو بطاقة ليست كائناً: لا بطاقة، والتذكرة تُفتح.
+    await call('POST', '/agent/support-tickets/' + created.json.data.id + '/close', { agent: 'agent-a' });
+    const plain = await call('POST', '/subscriber/support/tickets', {
+      account: 'acc-1',
+      body: { subscription_id: sub.id, category: 'connection', description: 'نص', net_check: 'x' },
+    });
+    assert.equal(plain.status, 200);
+    const inbox = (await call('GET', '/agent/support-tickets', { agent: 'agent-a' })).json.data;
+    assert.equal(inbox.find((t) => t.id === plain.json.data.id).net_check, null);
+  });
+});
+
 test('the agent replies and the subscriber is notified; a reply from the subscriber reopens it', async () => {
   const { app } = setup();
   await withServer(app, async (call) => {

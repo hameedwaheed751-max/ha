@@ -358,6 +358,47 @@ class PortalTicketMessage {
   );
 }
 
+/// سطر من بطاقة «فحص خدمتي»: [state] ok / warning / failed / info، و[bar] خطه (0..1) إن وُجد.
+class PortalNetCheckRow {
+  const PortalNetCheckRow({required this.label, required this.state, required this.detail, this.bar});
+
+  final String label;
+  final String state;
+  final String detail;
+  final double? bar;
+}
+
+/// نتيجة «فحص خدمتي» التي يرسلها المشترك مع التذكرة، كما رآها في تطبيقه.
+class PortalNetCheck {
+  const PortalNetCheck({required this.title, required this.advice, required this.rows});
+
+  final String title;
+  final String advice;
+  final List<PortalNetCheckRow> rows;
+
+  /// null إن لم تكن بطاقة صالحة (تذكرة عادية أو خادم قديم).
+  static PortalNetCheck? fromJson(Object? j) {
+    if (j is! Map) return null;
+    final title = '${j['title'] ?? ''}'.trim();
+    if (title.isEmpty) return null;
+    final rows = j['rows'];
+    return PortalNetCheck(
+      title: title,
+      advice: '${j['advice'] ?? ''}',
+      rows: [
+        for (final r in (rows is List ? rows : rows is Map ? rows.values : const []))
+          if (r is Map && '${r['label'] ?? ''}'.isNotEmpty)
+            PortalNetCheckRow(
+              label: '${r['label']}',
+              state: '${r['state'] ?? ''}',
+              detail: '${r['detail'] ?? ''}',
+              bar: (r['bar'] as num?)?.toDouble(),
+            ),
+      ],
+    );
+  }
+}
+
 /// تذكرة دعم من مشترك مربوط بتطبيق مشترك نت.
 class PortalTicket {
   const PortalTicket({
@@ -370,6 +411,7 @@ class PortalTicket {
     required this.createdAt,
     required this.updatedAt,
     required this.messages,
+    this.netCheck,
   });
 
   final String id;
@@ -381,6 +423,9 @@ class PortalTicket {
   final DateTime createdAt;
   final DateTime updatedAt;
   final List<PortalTicketMessage> messages;
+
+  /// بطاقة «فحص خدمتي» إن فُتحت التذكرة من الفحص.
+  final PortalNetCheck? netCheck;
 
   /// المشترك ينتظر ردّ الوكيل.
   bool get awaitingAgent => status == 'open';
@@ -414,6 +459,7 @@ class PortalTicket {
       for (final m in (j['messages'] as List? ?? const []))
         PortalTicketMessage.fromJson(Map<String, dynamic>.from(m as Map)),
     ],
+    netCheck: PortalNetCheck.fromJson(j['net_check']),
   );
 }
 
