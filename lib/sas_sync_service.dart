@@ -21,9 +21,13 @@ class SasSyncAllResult {
     required this.added,
     required this.updated,
     required this.failures,
+    this.stale = false,
   });
 
   final int accounts;
+
+  /// تغيّرت البيانات محلياً أثناء الجلب فلم يُطبَّق شيء؛ تُعاد لاحقاً.
+  final bool stale;
   final int read;
   final int added;
   final int updated;
@@ -71,6 +75,59 @@ class _SessionIndex {
   String? ipOf(Subscriber subscriber) =>
       _ipByUser[subscriber.user.trim().toLowerCase()] ??
       _ipBySasId[subscriber.sasId.trim().toLowerCase()];
+}
+
+class _SasFetch {
+  const _SasFetch({
+    required this.account,
+    required this.rows,
+    required this.sessions,
+    required this.packageNames,
+    required this.profilesRead,
+  });
+
+  final String account;
+  final List<Map<String, dynamic>> rows;
+  final List<Map<String, dynamic>> sessions;
+  final List<String> packageNames;
+  final bool profilesRead;
+}
+
+/// فهارس للبحث عن المشترك بمعرفه أو اسمه بدل المرور على القائمة كلها لكل
+/// صف. المرشحون يُتحقق منهم بالشرط الأصلي، ويُعاد فهرسة كل مشترك يتغيّر،
+/// فالنتيجة نفس البحث الكامل: أول مشترك يحقق الشرط.
+class _SubscriberLookup {
+  _SubscriberLookup(this._list, this._account) {
+    for (var i = 0; i < _list.length; i++) {
+      touched(i);
+    }
+  }
+
+  final List<Subscriber> _list;
+  final String _account;
+  final _byId = <String, List<int>>{};
+  final _byUser = <String, List<int>>{};
+
+  void touched(int index) {
+    final subscriber = _list[index];
+    final id = subscriber.idIn(_account);
+    if (id != null && id.isNotEmpty) (_byId[id] ??= []).add(index);
+    (_byUser[subscriber.user.trim().toLowerCase()] ??= []).add(index);
+  }
+
+  int firstById(String id, bool Function(Subscriber) test) =>
+      _first(_byId[id], test);
+
+  int firstByUser(String userKey, bool Function(Subscriber) test) =>
+      _first(_byUser[userKey], test);
+
+  int _first(List<int>? candidates, bool Function(Subscriber) test) {
+    var best = -1;
+    for (final index in candidates ?? const <int>[]) {
+      if ((best < 0 || index < best) && test(_list[index])) best = index;
+    }
+    return best;
+  }
 }
 
 class SasSyncService {
@@ -178,25 +235,58 @@ class SasSyncService {
     return s.sasAccount.isEmpty || s.sasAccount == account;
   }
 
-  /// يزامن كل الساسات المربوطة واحداً بعد الآخر؛ فشل ساس لا يوقف الباقي.
+  /// يزامن كل الساسات المربوطة: يجلبها كلها في وقت واحد، ثم يطبّق نتائجها
+  /// بالترتيب فلا تتداخل، ويحفظ مرة واحدة. فشل ساس لا يوقف الباقي.
+  /// إن تغيّرت البيانات محلياً أثناء الجلب ([isStale]) لا يُطبَّق شيء، كي لا
+  /// تُكتب فوق تفعيل أو تعديل أحدث بيانات جُلبت قبله.
   static Future<SasSyncAllResult> syncAll({
     Duration perAccount = const Duration(minutes: 2),
+    List<SasSettings>? accounts,
+    SasApiService Function(SasSettings settings)? apiFor,
+    bool Function()? isStale,
   }) async {
-    final accounts = await SasSettings.loadAll();
+    final watch = Stopwatch()..start();
+    final list = accounts ?? await SasSettings.loadAll();
+    final makeApi = apiFor ?? SasApiService.new;
+    final outcomes = await Future.wait<Object>([
+      for (final account in list)
+        _fetch(makeApi(account))
+            .timeout(perAccount)
+            .then<Object>((fetched) => fetched, onError: (Object e) => e),
+    ]);
+    debugPrint(
+      '[SAS SYNC] fetched ${list.length} SAS in ${watch.elapsedMilliseconds}ms',
+    );
+    if (isStale?.call() ?? false) {
+      return SasSyncAllResult(
+        accounts: list.length,
+        read: 0,
+        added: 0,
+        updated: 0,
+        failures: const {},
+        stale: true,
+      );
+    }
     var read = 0, added = 0, updated = 0;
     final failures = <String, String>{};
-    for (final account in accounts) {
-      try {
-        final result = await sync(SasApiService(account)).timeout(perAccount);
+    for (var i = 0; i < list.length; i++) {
+      final outcome = outcomes[i];
+      if (outcome is _SasFetch) {
+        final result = _apply(outcome);
         read += result.read;
         added += result.added;
         updated += result.updated;
-      } catch (e) {
-        failures[account.displayName] = '$e';
+      } else {
+        failures[list[i].displayName] = '$outcome';
       }
     }
+    if (failures.length < list.length) {
+      AppStore.lastSasSync = DateTime.now();
+      await AppStore.save();
+    }
+    debugPrint('[SAS SYNC] done in ${watch.elapsedMilliseconds}ms');
     return SasSyncAllResult(
-      accounts: accounts.length,
+      accounts: list.length,
       read: read,
       added: added,
       updated: updated,
@@ -205,31 +295,33 @@ class SasSyncService {
   }
 
   static Future<SasSyncResult> sync(SasApiService api) async {
-    final account = api.settings.accountId;
+    final result = _apply(await _fetch(api));
+    await AppStore.save();
+    return result;
+  }
+
+  /// الجلب من الشبكة فقط، دون لمس المشتركين.
+  static Future<_SasFetch> _fetch(SasApiService api) async {
+    final watch = Stopwatch()..start();
     await TrialGuardService.ensureSasAllowed(
       api.settings.serverUrl,
       api.settings.username,
     );
     final response = await api.fetchUsers();
     final rows = api.extractUsers(response);
+    final usersMs = watch.elapsedMilliseconds;
+
+    // بعد الدخول: المتصلون والباقات وأسماء الباقات الناقصة في وقت واحد.
+    // المتصلون اختياريون (بعض أنظمة SAS مثل JT لا تدعم /index/online).
+    final sessionsFuture = api
+        .fetchConnectedSessions()
+        .timeout(const Duration(seconds: 15))
+        .catchError((Object e) {
+          debugPrint('fetchConnectedSessions failed (non-fatal): $e');
+          return <Map<String, dynamic>>[];
+        });
+    final packagesFuture = _fetchPackageNames(api);
     final profileNameCache = <int, String?>{};
-
-    // fetchConnectedSessions اختياري - لا يوقف المزامنة إذا فشل
-    // (بعض أنظمة SAS مثل JT لا يدعمون endpoint /index/online)
-    List<Map<String, dynamic>> sessions = [];
-    try {
-      sessions = await api.fetchConnectedSessions().timeout(
-        const Duration(seconds: 15),
-      );
-    } catch (e) {
-      debugPrint('fetchConnectedSessions failed (non-fatal): $e');
-    }
-
-    final connected = _SessionIndex(sessions);
-
-    var added = 0;
-    var updated = 0;
-
     for (final row in rows) {
       final profileName = await _resolveProfileNameForRow(
         row,
@@ -241,6 +333,33 @@ class SasSyncService {
               row['profile_name'].toString().trim().isEmpty)) {
         row['profile_name'] = profileName;
       }
+    }
+    final sessions = await sessionsFuture;
+    final packages = await packagesFuture;
+    debugPrint(
+      '[SAS SYNC] ${api.settings.displayName}: ${rows.length} users in '
+      '${usersMs}ms, ready in ${watch.elapsedMilliseconds}ms',
+    );
+    return _SasFetch(
+      account: api.settings.accountId,
+      rows: rows,
+      sessions: sessions,
+      packageNames: packages.names,
+      profilesRead: packages.read,
+    );
+  }
+
+  /// يطبّق ما جُلب على المشتركين دفعة واحدة دون انتظار.
+  static SasSyncResult _apply(_SasFetch fetched) {
+    final account = fetched.account;
+    final rows = fetched.rows;
+    final connected = _SessionIndex(fetched.sessions);
+    final lookup = _SubscriberLookup(AppStore.subscribers, account);
+
+    var added = 0;
+    var updated = 0;
+
+    for (final row in rows) {
       final mapped = _map(row);
       if (mapped.user.trim().isEmpty) continue;
 
@@ -256,28 +375,30 @@ class SasSyncService {
       bool sameUser(Subscriber s) => s.user.trim().toLowerCase() == userKey;
       var index = -1;
       if (sasId.isNotEmpty) {
-        index = AppStore.subscribers.indexWhere(
-          (s) => s.idIn(account) == sasId,
-        );
+        index = lookup.firstById(sasId, (s) => s.idIn(account) == sasId);
       }
       if (index < 0) {
-        index = AppStore.subscribers.indexWhere(
+        index = lookup.firstByUser(
+          userKey,
           (s) => sameUser(s) && adoptsInto(s, account),
         );
       }
       if (index < 0) {
-        index = AppStore.subscribers.indexWhere(
+        index = lookup.firstByUser(
+          userKey,
           (s) => sameUser(s) && s.source != 'ftth',
         );
       }
 
       if (index < 0) {
         AppStore.subscribers.add(mapped);
+        lookup.touched(AppStore.subscribers.length - 1);
         added++;
       } else if (!adoptsInto(AppStore.subscribers[index], account)) {
         // موجود بساس مرجع آخر: نسجّل معرفه هنا ليختاره الوكيل إن أراد.
         if (sasId.isNotEmpty) {
           AppStore.subscribers[index].sasIds[account] = sasId;
+          lookup.touched(index);
         }
       } else {
         final old = AppStore.subscribers[index];
@@ -337,23 +458,23 @@ class SasSyncService {
             ..sasOnline = mapped.sasOnline
             ..liveOnline = null;
         }
+        lookup.touched(index);
       }
     }
 
-    // profile_name يُملأ أعلاه من تفاصيل الباقة إذا خلا منه صف المشترك.
-    final rowPackages = [
-      for (final row in rows)
-        if (row['profile_name'] is String) row['profile_name'] as String,
-    ];
-    await syncPackages(
-      api,
-      extraNames: rowPackages,
-      save: false,
-      // مع عدة ساسات لا تمثل قائمة ساس واحد كل الباقات.
-      complete: account.isEmpty && !SasSettings.hasExtras,
-    );
+    // المتصلون من نفس الجلب، فلا حاجة لطلب ثانٍ بعد المزامنة.
+    if (fetched.sessions.isNotEmpty) _markConnections(connected, account);
 
-    await AppStore.save();
+    // profile_name يُملأ أثناء الجلب من تفاصيل الباقة إذا خلا منه صف المشترك.
+    AppStore.mergeSasPackages(
+      [
+        for (final row in rows)
+          if (row['profile_name'] is String) row['profile_name'] as String,
+        ...fetched.packageNames,
+      ],
+      // مع عدة ساسات لا تمثل قائمة ساس واحد كل الباقات.
+      complete: account.isEmpty && !SasSettings.hasExtras && fetched.profilesRead,
+    );
     return SasSyncResult(read: rows.length, added: added, updated: updated);
   }
 
@@ -365,7 +486,19 @@ class SasSyncService {
     bool save = true,
     bool complete = true,
   }) async {
-    final names = <String>[...extraNames];
+    final packages = await _fetchPackageNames(api);
+    final added = AppStore.mergeSasPackages(
+      [...extraNames, ...packages.names],
+      complete: complete && packages.read,
+    );
+    if (save) await AppStore.save();
+    return added;
+  }
+
+  static Future<({List<String> names, bool read})> _fetchPackageNames(
+    SasApiService api,
+  ) async {
+    final names = <String>[];
     var profilesRead = false;
     try {
       var managerId = 5;
@@ -396,12 +529,7 @@ class SasSyncService {
     } catch (e) {
       debugPrint('fetchProfiles for packages failed (non-fatal): $e');
     }
-    final added = AppStore.mergeSasPackages(
-      names,
-      complete: complete && profilesRead,
-    );
-    if (save) await AppStore.save();
-    return added;
+    return (names: names, read: profilesRead);
   }
 
   /// يحدّث المشترك من رد SAS لمشترك واحد، مغلفاً بـ data أو مباشراً، دون مزامنة
@@ -449,9 +577,12 @@ class SasSyncService {
   static Future<int?> refreshConnections(SasApiService api) async {
     final sessions = await api.fetchConnectedSessions();
     if (sessions.isEmpty) return null;
-    final connected = _SessionIndex(sessions);
+    return _markConnections(_SessionIndex(sessions), api.settings.accountId);
+  }
+
+  /// يضبط من متصل الآن من مشتركي هذا الساس، ويعيد عددهم.
+  static int _markConnections(_SessionIndex connected, String account) {
     var online = 0;
-    final account = api.settings.accountId;
     for (final subscriber in AppStore.subscribers) {
       if (subscriber.source == 'ftth' || subscriber.isFormer) continue;
       if (subscriber.sasAccount != account) continue;

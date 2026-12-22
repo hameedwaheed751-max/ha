@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'models.dart';
 import 'screens/login_screen.dart';
 import 'services/app_startup.dart';
+import 'services/sas_auto_sync.dart';
 
 class _ImmediatePageTransitionsBuilder extends PageTransitionsBuilder {
   const _ImmediatePageTransitionsBuilder();
@@ -43,6 +44,8 @@ void main() {
   runApp(const MyApp());
 }
 
+final _sasAutoSyncObserver = SasAutoSyncObserver();
+
 class MyApp extends StatelessWidget {
   const MyApp({super.key});
   @override
@@ -52,6 +55,8 @@ class MyApp extends StatelessWidget {
       builder: (context, isDark, child) {
         return MaterialApp(
           debugShowCheckedModeBanner: false,
+          // المزامنة مع الساس تبدأ تلقائياً عند التنقل بين الصفحات.
+          navigatorObservers: [_sasAutoSyncObserver],
           title: 'وكيل نت',
           themeMode: isDark ? ThemeMode.dark : ThemeMode.light,
           theme: ThemeData(

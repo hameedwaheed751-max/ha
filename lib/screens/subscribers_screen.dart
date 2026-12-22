@@ -15,6 +15,7 @@ import '../sas_project_national_service.dart';
 import '../sas_sync_service.dart';
 import 'fiberx_activation_dialog.dart';
 import '../services/render_whatsapp_service.dart';
+import '../services/sas_auto_sync.dart';
 import '../services/subscriber_financial_ledger.dart';
 import '../services/whatsapp_notification_dispatcher.dart';
 import '../services/whatsapp_notification_preferences.dart';
@@ -51,11 +52,9 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
   late final TextEditingController _searchController = TextEditingController(
     text: widget.initialSearch,
   );
-  bool syncing = false;
   late String _filter = widget.filter;
   bool? _cardView;
   int _visibleCards = 50;
-  bool _isRefreshing = false;
   String _sortBy = 'name';
   bool _sortAsc = true;
   int _rowsPerPage = 50;
@@ -88,6 +87,11 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
     }
     _filteredSubscribers = _buildFilteredSubscribers();
     AppStore.subscribersChange.addListener(_onSubscribersChanged);
+    SasAutoSync.instance.error.addListener(_onAutoSyncError);
+    // صفحة المشتركين قد تُعرض داخل الرئيسية دون انتقال، فتبدأ المزامنة هنا أيضاً.
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => SasAutoSync.instance.trigger(),
+    );
   }
 
   /// المزامنة وأجهزة الوكيل الأخرى قد تستبدل كائنات المشتركين في أي وقت.
@@ -283,87 +287,19 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
     if (changed == true && mounted) setState(() => selected = null);
   }
 
-  Future<void> _refreshSubscribers() async {
-    if (syncing || _isRefreshing) return;
-    setState(() => _isRefreshing = true);
-    String message;
-    try {
-      final accounts = await SasSettings.loadAll();
-      if (accounts.isEmpty) {
-        throw Exception('أكمل إعدادات ربط SAS أولاً');
-      }
-      // كل ساس يحدّث متصلي مشتركيه؛ فشل أحدها لا يُلغي نتيجة الباقي.
-      int? online;
-      Object? lastError;
-      for (final settings in accounts) {
-        try {
-          final count = await SasSyncService.refreshConnections(
-            SasApiService(settings),
-          ).timeout(const Duration(seconds: 30));
-          if (count != null) online = (online ?? 0) + count;
-        } catch (e) {
-          lastError = e;
-        }
-      }
-      if (online == null && lastError != null) throw lastError;
-      if (online != null) await AppStore.save();
-      message = online == null
-          ? 'لم يرجع SAS أي جلسة متصلة'
-          : 'تم التحديث — المتصلون الآن $online';
-    } catch (e) {
-      message = 'تعذر تحديث المتصلين: $e';
-    } finally {
-      if (mounted) setState(() => _isRefreshing = false);
-    }
-    if (!mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
-  }
-
-  Future<void> _syncAndRefresh() async {
-    final before = AppStore.lastSasSync;
-    await syncNow();
-    if (AppStore.lastSasSync != before) await _refreshSubscribers();
-  }
-
-  Future<void> syncNow() async {
-    if (syncing) return;
-    setState(() => syncing = true);
-    try {
-      final result = await SasSyncService.syncAll();
-      if (result.accounts == 0) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('أكمل إعدادات ربط SAS أولاً')),
-          );
-        }
-        return;
-      }
-      if (result.allFailed) throw Exception(result.failures.values.first);
-      AppStore.lastSasSync = DateTime.now();
-      await AppStore.save();
-
-      if (mounted) {
-        setState(() => selected = null);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('تمت المزامنة — ${result.summary}')),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('تعذرت المزامنة: $e')));
-      }
-    } finally {
-      if (mounted) setState(() => syncing = false);
-    }
+  /// خطأ المزامنة التلقائية يظهر مرة واحدة، ومن الشاشة الظاهرة فقط.
+  void _onAutoSyncError() {
+    if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    if (!SasAutoSync.instance.claimErrorNotice()) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('تعذرت المزامنة: ${SasAutoSync.instance.error.value}')),
+    );
   }
 
   @override
   void dispose() {
     AppStore.subscribersChange.removeListener(_onSubscribersChanged);
+    SasAutoSync.instance.error.removeListener(_onAutoSyncError);
     _verticalScrollController.dispose();
     _searchController.dispose();
     super.dispose();
@@ -3926,19 +3862,11 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
               fit: BoxFit.cover,
             ),
           ),
-          actions: [
-            IconButton(
-              tooltip: 'مزامنة SAS وتحديث المتصلين',
-              onPressed: syncing || _isRefreshing ? null : _syncAndRefresh,
-              icon: syncing || _isRefreshing
-                  ? const SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.sync_rounded),
-            ),
-          ],
+          // المزامنة تلقائية: خط رفيع أثناءها بدل الزر.
+          bottom: const PreferredSize(
+            preferredSize: Size.fromHeight(3),
+            child: SasAutoSyncBar(),
+          ),
         ),
         body: Scrollbar(
           controller: _verticalScrollController,

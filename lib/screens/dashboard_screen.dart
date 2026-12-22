@@ -10,9 +10,9 @@ import 'package:file_picker/file_picker.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import '../models.dart';
 import '../sas_api_service.dart';
-import '../sas_sync_service.dart';
 import '../services/app_notifications.dart';
 import '../services/render_whatsapp_service.dart';
+import '../services/sas_auto_sync.dart';
 import '../services/sas_directory_service.dart';
 import '../services/provider_wallets.dart';
 import '../services/subscriber_financial_ledger.dart';
@@ -138,6 +138,10 @@ class _DashboardScreenState extends State<DashboardScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    SasAutoSync.instance
+      ..attach()
+      ..error.addListener(_onAutoSyncError)
+      ..running.addListener(_onAutoSyncRunning);
     _startSubscriptionGuard();
     unawaited(_checkCardsAccount());
     _monthlyRolloverTimer = Timer.periodic(
@@ -153,7 +157,25 @@ class _DashboardScreenState extends State<DashboardScreen>
       _handleMonthlyRollover();
       unawaited(_enforceOnboardingAndReminder());
       unawaited(_startAgentPush());
+      unawaited(SasAutoSync.instance.trigger());
     });
+  }
+
+  /// خطأ المزامنة التلقائية يظهر مرة واحدة، ومن الشاشة الظاهرة فقط.
+  bool _pulling = false;
+
+  void _onAutoSyncError() {
+    if (_pulling) return;
+    if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    if (!SasAutoSync.instance.claimErrorNotice()) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('خطأ المزامنة: ${SasAutoSync.instance.error.value}')),
+    );
+  }
+
+  /// بعد انتهاء المزامنة تُحدَّث الأرقام في الرئيسية.
+  void _onAutoSyncRunning() {
+    if (mounted && !SasAutoSync.instance.running.value) setState(() {});
   }
 
   /// الإشعارات الفورية (Android والويب): مشترك نت، والدردشة، وطلبات الاشتراك،
@@ -229,6 +251,10 @@ class _DashboardScreenState extends State<DashboardScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    SasAutoSync.instance
+      ..error.removeListener(_onAutoSyncError)
+      ..running.removeListener(_onAutoSyncRunning)
+      ..detach();
     _subscriptionGuardTimer?.cancel();
     _monthlyRolloverTimer?.cancel();
     super.dispose();
@@ -319,6 +345,7 @@ class _DashboardScreenState extends State<DashboardScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      unawaited(SasAutoSync.instance.trigger());
       _handleSubscriptionGuardTick();
       _handleMonthlyRollover();
     }
@@ -2053,9 +2080,18 @@ class _DashboardScreenState extends State<DashboardScreen>
     }).length;
   }
 
+  /// السحب للأسفل: مزامنة فورية دون انتظار المهلة، مع النتيجة.
   Future<void> _syncSubscribersFromDashboard() async {
+    _pulling = true;
     try {
-      final result = await SasSyncService.syncAll();
+      final result = await SasAutoSync.instance.trigger(force: true);
+      // السحب يعرض نتيجته بنفسه، فلا تتكرر رسالة الخطأ من المستمع.
+      SasAutoSync.instance.claimErrorNotice();
+      if (result == null) {
+        final error = SasAutoSync.instance.error.value;
+        if (error != null) throw Exception(error);
+        return;
+      }
       if (result.accounts == 0) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -2064,9 +2100,8 @@ class _DashboardScreenState extends State<DashboardScreen>
         }
         return;
       }
+      if (result.stale) return;
       if (result.allFailed) throw Exception(result.failures.values.first);
-      AppStore.lastSasSync = DateTime.now();
-      await AppStore.save();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('تمت المزامنة — ${result.summary}')),
@@ -2079,6 +2114,8 @@ class _DashboardScreenState extends State<DashboardScreen>
           context,
         ).showSnackBar(SnackBar(content: Text('خطأ المزامنة: $e')));
       }
+    } finally {
+      _pulling = false;
     }
   }
 
@@ -2167,6 +2204,11 @@ class _DashboardScreenState extends State<DashboardScreen>
             ],
           ),
           centerTitle: true,
+          // المزامنة تلقائية: خط رفيع أثناءها بدل الزر.
+          bottom: const PreferredSize(
+            preferredSize: Size.fromHeight(3),
+            child: SasAutoSyncBar(),
+          ),
           leading: Builder(
             builder: (ctx) => IconButton(
               tooltip: 'القائمة الرئيسية',
@@ -2175,11 +2217,6 @@ class _DashboardScreenState extends State<DashboardScreen>
             ),
           ),
           actions: [
-            IconButton(
-              tooltip: 'مزامنة المشتركين',
-              onPressed: _syncSubscribersFromDashboard,
-              icon: const Icon(Icons.sync_rounded),
-            ),
             Stack(
               alignment: Alignment.center,
               children: [
