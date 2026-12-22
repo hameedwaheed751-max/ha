@@ -12,6 +12,7 @@ import '../fiberx_service.dart';
 import '../sas_project_national_service.dart';
 import '../sas_sync_service.dart';
 import '../services/app_startup.dart';
+import '../services/login_help.dart';
 import '../services/onboarding_gate.dart';
 import '../services/payment_request_service.dart';
 import '../services/trial_guard_service.dart';
@@ -453,7 +454,7 @@ class _LoginScreenState extends State<LoginScreen> {
     setState(() => _isLoading = true);
 
     try {
-      final email = _usernameController.text.trim();
+      final email = normalizeLoginEmail(_usernameController.text);
       final password = _passwordController.text;
 
       final credential = await FirebaseAuth.instance.signInWithEmailAndPassword(
@@ -519,20 +520,24 @@ class _LoginScreenState extends State<LoginScreen> {
       await _openHomeForCurrentUser();
     } on FirebaseAuthException catch (e) {
       if (!mounted) return;
-
-      String message = 'فشل تسجيل الدخول';
-
-      if (e.code == 'invalid-credential' ||
-          e.code == 'user-not-found' ||
-          e.code == 'wrong-password') {
-        message = 'البريد الإلكتروني أو كلمة المرور غير صحيحة';
-      } else if (e.code == 'invalid-email') {
-        message = 'صيغة البريد الإلكتروني غير صحيحة';
-      }
-
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(SnackBar(content: Text(message)));
+      ).showSnackBar(SnackBar(content: Text(loginErrorMessage(e))));
+    } catch (e) {
+      // قراءة ملف الوكيل بعد الدخول قد تفشل (إنترنت ضعيف)، فلا يبقى الوكيل
+      // داخلاً نصف دخول دون رسالة.
+      debugPrint('login failed after sign-in: $e');
+      try {
+        await FirebaseAuth.instance.signOut();
+      } catch (_) {}
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'تعذر إكمال الدخول، تأكد من الإنترنت وأعد المحاولة',
+          ),
+        ),
+      );
     } finally {
       if (mounted) {
         setState(() => _isLoading = false);
@@ -613,13 +618,17 @@ class _LoginScreenState extends State<LoginScreen> {
                             const SizedBox(height: 28),
                             TextFormField(
                               controller: _usernameController,
-                              textAlign: TextAlign.right,
-                              textDirection: TextDirection.rtl,
+                              keyboardType: TextInputType.emailAddress,
+                              textDirection: TextDirection.ltr,
+                              autocorrect: false,
+                              enableSuggestions: false,
+                              autofillHints: const [AutofillHints.email],
                               decoration: InputDecoration(
-                                labelText: 'اسم المستخدم',
-                                hintText: 'أدخل اسم المستخدم',
+                                labelText: 'البريد الإلكتروني',
+                                hintText: 'name@gmail.com',
+                                errorMaxLines: 3,
                                 prefixIcon: const Icon(
-                                  Icons.person_rounded,
+                                  Icons.email_rounded,
                                   color: Color(0xFF2E7D32),
                                 ),
                                 filled: true,
@@ -642,12 +651,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                   ),
                                 ),
                               ),
-                              validator: (value) {
-                                if (value == null || value.trim().isEmpty) {
-                                  return 'يرجى إدخال اسم المستخدم';
-                                }
-                                return null;
-                              },
+                              validator: validateLoginEmail,
                             ),
                             const SizedBox(height: 16),
                             TextFormField(
@@ -735,7 +739,10 @@ class _LoginScreenState extends State<LoginScreen> {
                                   ],
                                 ),
                                 TextButton(
-                                  onPressed: () {},
+                                  onPressed: () => showForgotPasswordDialog(
+                                    context,
+                                    initialEmail: _usernameController.text,
+                                  ),
                                   style: TextButton.styleFrom(
                                     padding: const EdgeInsets.symmetric(
                                       horizontal: 8,
@@ -938,10 +945,19 @@ class _RegisterScreenState extends State<RegisterScreen> {
       return user;
     } on FirebaseAuthException catch (error) {
       if (error.code != 'email-already-in-use') rethrow;
-      final credential = await auth.signInWithEmailAndPassword(
-        email: email,
-        password: password,
-      );
+      // حساب دخول سابق بالبريد نفسه (مثل وكيل حذفت الإدارة بياناته): لا يُدخل
+      // إلا بكلمة مروره القديمة، فتوضّح الرسالة ذلك بدل «تعذر الاتصال».
+      final UserCredential credential;
+      try {
+        credential = await auth.signInWithEmailAndPassword(
+          email: email,
+          password: password,
+        );
+      } on FirebaseAuthException catch (signInError) {
+        throw StateError(
+          registrationErrorMessage(signInError, emailExisted: true),
+        );
+      }
       final user = credential.user;
       if (user == null || user.email?.trim().toLowerCase() != email) {
         await auth.signOut();
@@ -963,6 +979,14 @@ class _RegisterScreenState extends State<RegisterScreen> {
       return;
     }
 
+    final emailProblem = validateLoginEmail(_emailController.text);
+    if (emailProblem != null) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(emailProblem)));
+      return;
+    }
+
     if (_passwordController.text != _confirmPasswordController.text) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('كلمتا المرور غير متطابقتين')),
@@ -973,7 +997,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     setState(() => _isLoading = true);
 
     try {
-      final email = _emailController.text.trim().toLowerCase();
+      final email = normalizeLoginEmail(_emailController.text);
       final user = await _getRegistrationUser(
         email: email,
         password: _passwordController.text,
@@ -1044,7 +1068,12 @@ class _RegisterScreenState extends State<RegisterScreen> {
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('فشل إرسال الطلب: ${errorText(e)}')),
+        SnackBar(
+          content: Text(
+            'فشل إرسال الطلب: ${e is FirebaseAuthException ? registrationErrorMessage(e) : errorText(e)}',
+          ),
+          duration: const Duration(seconds: 8),
+        ),
       );
     } finally {
       if (mounted && _isLoading) {
