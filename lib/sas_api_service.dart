@@ -707,6 +707,10 @@ class SasApiService implements VoucherApi {
   static const _passphrase = 'abcdefghijuklmno0123456789012345';
   final SasSettings settings;
   String? _token;
+
+  /// هل قرأت آخر [fetchConnectedSessions] كل الصفحات. false إذا أوقفتها المهلة
+  /// أو حد الصفحات، فالقائمة ناقصة ولا يُعد الغائب عنها غير متصل.
+  bool lastSessionsComplete = true;
   // Browsers cannot call SAS directly because its API does not allow CORS.
   final bool _directFallback = false;
   bool _proxyFallback = false;
@@ -2088,6 +2092,7 @@ class SasApiService implements VoucherApi {
     final seenPages = <String>{};
     final deadline = DateTime.now().add(const Duration(seconds: 10));
     const pageSize = 100;
+    lastSessionsComplete = false;
 
     for (int page = 1; page <= 100; page++) {
       if (DateTime.now().isAfter(deadline)) {
@@ -2111,7 +2116,10 @@ class SasApiService implements VoucherApi {
 
       debugPrint('ONLINE PAGE $page -> ${rows.length}');
 
-      if (rows.isEmpty) break;
+      if (rows.isEmpty) {
+        lastSessionsComplete = true;
+        break;
+      }
 
       final fingerprint = rows
           .map((e) => (e['id'] ?? e['username'] ?? '').toString())
@@ -2119,6 +2127,7 @@ class SasApiService implements VoucherApi {
 
       if (!seenPages.add(fingerprint)) {
         debugPrint('ONLINE repeated page, stop.');
+        lastSessionsComplete = true;
         break;
       }
 

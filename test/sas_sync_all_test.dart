@@ -14,6 +14,8 @@ class _GatedSas extends SasApiService {
   final List<Map<String, dynamic>> sessions;
   final Completer<void>? gate;
   bool started = false;
+  bool sessionsComplete = true;
+  final calls = <String>[];
 
   @override
   Future<dynamic> fetchUsers() async {
@@ -23,14 +25,25 @@ class _GatedSas extends SasApiService {
   }
 
   @override
-  Future<List<Map<String, dynamic>>> fetchConnectedSessions() async => sessions;
+  Future<List<Map<String, dynamic>>> fetchConnectedSessions() async {
+    calls.add('sessions:start');
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    lastSessionsComplete = sessionsComplete;
+    calls.add('sessions:end');
+    return sessions;
+  }
 
   @override
-  Future<List<Map<String, dynamic>>> fetchParents() async => const [];
+  Future<List<Map<String, dynamic>>> fetchParents() async {
+    calls.add('parents');
+    return const [];
+  }
 
   @override
-  Future<List<Map<String, dynamic>>> fetchProfiles({int managerId = 5}) async =>
-      const [];
+  Future<List<Map<String, dynamic>>> fetchProfiles({int managerId = 5}) async {
+    calls.add('profiles');
+    return const [];
+  }
 
   @override
   List<Map<String, dynamic>> extractUsers(dynamic response) =>
@@ -131,6 +144,65 @@ void main() {
     expect(ali.isOnline, isTrue);
     expect(ali.liveOnline, isTrue);
     expect(omar.liveOnline, isFalse);
+  });
+
+  test('a cut-short online list does not mark the rest offline', () async {
+    final rows = [_user('ali', '1'), _user('omar', '2')];
+    final full = _GatedSas(
+      _account(''),
+      rows,
+      sessions: [
+        {'username': 'ali', 'framedipaddress': '10.0.0.7'},
+        {'username': 'omar', 'framedipaddress': '10.0.0.8'},
+      ],
+    );
+    await SasSyncService.syncAll(accounts: [_account('')], apiFor: (_) => full);
+
+    // الساس بطيء: انتهت مهلة قراءة المتصلين بعد الصفحة الأولى.
+    final partial = _GatedSas(
+      _account(''),
+      rows,
+      sessions: [
+        {'username': 'ali', 'framedipaddress': '10.0.0.7'},
+      ],
+    )..sessionsComplete = false;
+    await SasSyncService.syncAll(
+      accounts: [_account('')],
+      apiFor: (_) => partial,
+    );
+
+    final ali = AppStore.subscribers.firstWhere((s) => s.user == 'ali');
+    final omar = AppStore.subscribers.firstWhere((s) => s.user == 'omar');
+    expect(ali.isOnline, isTrue);
+    expect(omar.isOnline, isTrue, reason: 'missing from a partial list is not offline');
+  });
+
+  test('a quick refresh with a cut-short list keeps the others online', () async {
+    final rows = [_user('ali', '1'), _user('omar', '2')];
+    final both = [
+      {'username': 'ali', 'framedipaddress': '10.0.0.7'},
+      {'username': 'omar', 'framedipaddress': '10.0.0.8'},
+    ];
+    await SasSyncService.syncAll(
+      accounts: [_account('')],
+      apiFor: (_) => _GatedSas(_account(''), rows, sessions: both),
+    );
+
+    final partial = _GatedSas(
+      _account(''),
+      rows,
+      sessions: [both.first],
+    )..sessionsComplete = false;
+    await SasSyncService.refreshConnections(partial);
+
+    final omar = AppStore.subscribers.firstWhere((s) => s.user == 'omar');
+    expect(omar.isOnline, isTrue);
+  });
+
+  test('the online list is read alone, before the package requests', () async {
+    final api = _GatedSas(_account(''), [_user('ali', '1')]);
+    await SasSyncService.syncAll(accounts: [_account('')], apiFor: (_) => api);
+    expect(api.calls.indexOf('sessions:end'), lessThan(api.calls.indexOf('parents')));
   });
 
   test('a big list is matched to the existing subscribers correctly', () async {
