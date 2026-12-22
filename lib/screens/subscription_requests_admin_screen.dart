@@ -8,6 +8,7 @@ import '../services/payment_request_service.dart';
 import '../services/subscription_request_service.dart';
 import '../services/trial_guard_service.dart';
 import '../services/whatsapp_notification_dispatcher.dart';
+import '../widgets/agent_whatsapp_button.dart';
 
 enum _AdminAction {
   changePlan,
@@ -743,7 +744,17 @@ class _SubscriptionRequestsAdminScreenState
               'الباقة: ${SubscriptionRequestService.planLabelFor(request.selectedPlan)}',
             ),
             Text('السعر: ${_amountText(request.amount)}'),
-            Text('الهاتف: ${_phone(request).isEmpty ? '—' : _phone(request)}'),
+            Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    'الهاتف: ${_phone(request).isEmpty ? '—' : _phone(request)}',
+                  ),
+                ),
+                if (_phone(request).isNotEmpty)
+                  AgentWhatsappButton(phone: _phone(request)),
+              ],
+            ),
             Text('البريد: ${_email(request).isEmpty ? '—' : _email(request)}'),
             Text(
               'رقم التحويل: ${request.transferNumber.isEmpty ? '—' : request.transferNumber}',
