@@ -84,9 +84,13 @@ class _SasFetch {
     required this.sessions,
     required this.packageNames,
     required this.profilesRead,
+    this.sessionsComplete = true,
   });
 
   final String account;
+
+  /// قائمة المتصلين كاملة؛ الناقصة (مهلة الساس) لا تجعل الغائب عنها غير متصل.
+  final bool sessionsComplete;
   final List<Map<String, dynamic>> rows;
   final List<Map<String, dynamic>> sessions;
   final List<String> packageNames;
@@ -311,15 +315,20 @@ class SasSyncService {
     final rows = api.extractUsers(response);
     final usersMs = watch.elapsedMilliseconds;
 
-    // بعد الدخول: المتصلون والباقات وأسماء الباقات الناقصة في وقت واحد.
-    // المتصلون اختياريون (بعض أنظمة SAS مثل JT لا تدعم /index/online).
-    final sessionsFuture = api
-        .fetchConnectedSessions()
-        .timeout(const Duration(seconds: 15))
-        .catchError((Object e) {
-          debugPrint('fetchConnectedSessions failed (non-fatal): $e');
-          return <Map<String, dynamic>>[];
-        });
+    // المتصلون وحدهم أولاً: لقراءتهم مهلة، وأي طلب معهم يبطئهم فتأتي القائمة
+    // ناقصة. اختياريون (بعض أنظمة SAS مثل JT لا تدعم /index/online).
+    var sessionsComplete = false;
+    var sessions = <Map<String, dynamic>>[];
+    try {
+      sessions = await api.fetchConnectedSessions().timeout(
+        const Duration(seconds: 15),
+      );
+      sessionsComplete = api.lastSessionsComplete;
+    } catch (e) {
+      debugPrint('fetchConnectedSessions failed (non-fatal): $e');
+    }
+    final sessionsMs = watch.elapsedMilliseconds;
+    // ثم الباقات وأسماء الباقات الناقصة معاً.
     final packagesFuture = _fetchPackageNames(api);
     final profileNameCache = <int, String?>{};
     for (final row in rows) {
@@ -334,11 +343,12 @@ class SasSyncService {
         row['profile_name'] = profileName;
       }
     }
-    final sessions = await sessionsFuture;
     final packages = await packagesFuture;
     debugPrint(
       '[SAS SYNC] ${api.settings.displayName}: ${rows.length} users in '
-      '${usersMs}ms, ready in ${watch.elapsedMilliseconds}ms',
+      '${usersMs}ms, ${sessions.length} online'
+      '${sessionsComplete ? '' : ' (partial)'} by ${sessionsMs}ms, '
+      'ready in ${watch.elapsedMilliseconds}ms',
     );
     return _SasFetch(
       account: api.settings.accountId,
@@ -346,6 +356,7 @@ class SasSyncService {
       sessions: sessions,
       packageNames: packages.names,
       profilesRead: packages.read,
+      sessionsComplete: sessionsComplete,
     );
   }
 
@@ -368,6 +379,11 @@ class SasSyncService {
         mapped.sasOnline = true;
         if (sessionIp.isNotEmpty) mapped.ip = sessionIp;
       }
+      // غائب عن قائمة متصلين ناقصة: تبقى حالته السابقة كما هي.
+      final keepOnline =
+          fetched.sessions.isNotEmpty &&
+          !fetched.sessionsComplete &&
+          sessionIp == null;
 
       final sasId = mapped.sasId;
       mapped.sasAccount = account;
@@ -448,13 +464,13 @@ class SasSyncService {
             ..source = 'sas'
             ..sasAccount = account
             ..sasId = nextSasId
-            ..sasData = _mergeSasDataPreservingActivation(old, mapped.sasData)
-            ..sasOnline = mapped.sasOnline
-            ..liveOnline = null;
+            ..sasData = _mergeSasDataPreservingActivation(old, mapped.sasData);
           updated++;
         } else {
+          old.sasData = _mergeSasDataPreservingActivation(old, mapped.sasData);
+        }
+        if (!keepOnline) {
           old
-            ..sasData = _mergeSasDataPreservingActivation(old, mapped.sasData)
             ..sasOnline = mapped.sasOnline
             ..liveOnline = null;
         }
@@ -463,7 +479,13 @@ class SasSyncService {
     }
 
     // المتصلون من نفس الجلب، فلا حاجة لطلب ثانٍ بعد المزامنة.
-    if (fetched.sessions.isNotEmpty) _markConnections(connected, account);
+    if (fetched.sessions.isNotEmpty) {
+      _markConnections(
+        connected,
+        account,
+        complete: fetched.sessionsComplete,
+      );
+    }
 
     // profile_name يُملأ أثناء الجلب من تفاصيل الباقة إذا خلا منه صف المشترك.
     AppStore.mergeSasPackages(
@@ -577,16 +599,27 @@ class SasSyncService {
   static Future<int?> refreshConnections(SasApiService api) async {
     final sessions = await api.fetchConnectedSessions();
     if (sessions.isEmpty) return null;
-    return _markConnections(_SessionIndex(sessions), api.settings.accountId);
+    return _markConnections(
+      _SessionIndex(sessions),
+      api.settings.accountId,
+      complete: api.lastSessionsComplete,
+    );
   }
 
-  /// يضبط من متصل الآن من مشتركي هذا الساس، ويعيد عددهم.
-  static int _markConnections(_SessionIndex connected, String account) {
+  /// يضبط من متصل الآن من مشتركي هذا الساس، ويعيد عددهم. مع قائمة ناقصة
+  /// ([complete] = false) يُعلَّم الظاهرون فيها متصلين فقط، ولا يُعد أحد
+  /// غير متصل لأنه غاب عنها.
+  static int _markConnections(
+    _SessionIndex connected,
+    String account, {
+    bool complete = true,
+  }) {
     var online = 0;
     for (final subscriber in AppStore.subscribers) {
       if (subscriber.source == 'ftth' || subscriber.isFormer) continue;
       if (subscriber.sasAccount != account) continue;
       final ip = connected.ipOf(subscriber);
+      if (ip == null && !complete) continue;
       subscriber
         ..sasOnline = ip != null
         ..liveOnline = ip != null;
