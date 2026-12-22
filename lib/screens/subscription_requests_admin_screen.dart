@@ -1225,7 +1225,8 @@ class _DeleteAgentDialogState extends State<_DeleteAgentDialog> {
               const SizedBox(height: 8),
               const Text(
                 'يبقى: بصمات الباقة المجانية (حتى لا يعود بتجربة جديدة)، '
-                'وحساب الدخول.',
+                'وحساب الدخول. إذا اشترك من جديد بالبريد نفسه فبكلمة مروره '
+                'القديمة، أو يعيّن كلمة جديدة من «نسيت كلمة المرور؟».',
               ),
               const SizedBox(height: 8),
               const Text(
