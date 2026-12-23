@@ -94,6 +94,13 @@ await check('agent cannot hard-delete own message', false, req('DELETE', `${C}/m
 await check('text over 2000 chars rejected', false, req('PUT', `${C}/big`, 'a1', msg('a1', { text: 'x'.repeat(2001) })));
 await check('text of 2000 chars allowed', true, req('PUT', `${C}/max`, 'a1', msg('a1', { text: 'x'.repeat(2000) })));
 await check('foreign image link rejected', false, req('PUT', `${C}/img`, 'a1', msg('a1', { imageUrl: 'https://evil.example/x.jpg' })));
+// صور الدردشة تُرفع إلى سيرفر الوكيل (/api/images) لأن مشروع Firebase بلا تخزين.
+await check('gateway image link accepted', true, req('PUT', `${C}/gw`, 'a1',
+  msg('a1', { text: '', imageUrl: 'https://netagentiraq.duckdns.org/uploads/a1/0123456789abcdef0123456789abcdef.jpg' })));
+await check('gateway lookalike host rejected', false, req('PUT', `${C}/gw2`, 'a1',
+  msg('a1', { text: '', imageUrl: 'https://netagentiraq.duckdns.org.evil.example/uploads/a1/x.jpg' })));
+await check('gateway non-uploads path rejected', false, req('PUT', `${C}/gw3`, 'a1',
+  msg('a1', { text: '', imageUrl: 'https://netagentiraq.duckdns.org/api/x.jpg' })));
 await check('unknown field rejected', false, req('PUT', `${C}/extra`, 'a1', msg('a1', { junk: 1 })));
 await check('missing sender rejected', false, req('PUT', `${C}/nos`, 'a1', { senderUid: 'a1', text: 'x', sentAt: 's' }));
 

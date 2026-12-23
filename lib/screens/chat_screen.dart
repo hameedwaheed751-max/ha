@@ -500,35 +500,41 @@ class _ChatScreenState extends State<ChatScreen> {
                                       msg.imageUrl != null &&
                                       msg.imageUrl!.isNotEmpty) ...[
                                     const SizedBox(height: 8),
-                                    ClipRRect(
-                                      borderRadius: BorderRadius.circular(12),
-                                      child: Image.network(
-                                        msg.imageUrl!,
-                                        width:
-                                            MediaQuery.of(context).size.width *
-                                            0.5,
-                                        fit: BoxFit.cover,
-                                        loadingBuilder:
-                                            (context, child, progress) {
-                                              if (progress == null) {
-                                                return child;
-                                              }
-                                              return const SizedBox(
-                                                height: 120,
-                                                child: Center(
-                                                  child:
-                                                      CircularProgressIndicator(
-                                                        strokeWidth: 2,
-                                                      ),
-                                                ),
-                                              );
-                                            },
-                                        errorBuilder:
-                                            (context, error, stackTrace) =>
-                                                const Icon(
-                                                  Icons.broken_image_rounded,
-                                                  size: 48,
-                                                ),
+                                    GestureDetector(
+                                      onTap: () =>
+                                          openChatImage(context, msg.imageUrl!),
+                                      child: ClipRRect(
+                                        borderRadius: BorderRadius.circular(12),
+                                        child: Image.network(
+                                          msg.imageUrl!,
+                                          width:
+                                              MediaQuery.of(
+                                                context,
+                                              ).size.width *
+                                              0.5,
+                                          fit: BoxFit.cover,
+                                          loadingBuilder:
+                                              (context, child, progress) {
+                                                if (progress == null) {
+                                                  return child;
+                                                }
+                                                return const SizedBox(
+                                                  height: 120,
+                                                  child: Center(
+                                                    child:
+                                                        CircularProgressIndicator(
+                                                          strokeWidth: 2,
+                                                        ),
+                                                  ),
+                                                );
+                                              },
+                                          errorBuilder:
+                                              (context, error, stackTrace) =>
+                                                  const Icon(
+                                                    Icons.broken_image_rounded,
+                                                    size: 48,
+                                                  ),
+                                        ),
                                       ),
                                     ),
                                   ],
@@ -595,76 +601,14 @@ class _ChatScreenState extends State<ChatScreen> {
                   ],
                 ),
               ),
-            Container(
-              decoration: BoxDecoration(
-                color: isDark ? const Color(0xFF1E293B) : Colors.white,
-                border: _replyTo != null
-                    ? null
-                    : Border(
-                        top: BorderSide(
-                          color: isDark
-                              ? const Color(0xFF334155)
-                              : Colors.grey.shade200,
-                        ),
-                      ),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _textController,
-                      maxLength: AppStore.chatTextMaxLength,
-                      maxLengthEnforcement: MaxLengthEnforcement.enforced,
-                      focusNode: _inputFocus,
-                      style: TextStyle(
-                        color: isDark
-                            ? const Color(0xFFE2E8F0)
-                            : const Color(0xFF1F2937),
-                      ),
-                      decoration: InputDecoration(
-                        counterText: '',
-                        hintText: 'اكتب رسالة...',
-                        hintStyle: TextStyle(
-                          color: isDark
-                              ? const Color(0xFF94A3B8)
-                              : Colors.grey.shade600,
-                        ),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(24),
-                          borderSide: BorderSide(
-                            color: isDark
-                                ? const Color(0xFF334155)
-                                : Colors.grey.shade300,
-                          ),
-                        ),
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 10,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  IconButton(
-                    onPressed: _sending ? null : _pickAndSendImage,
-                    icon: Icon(
-                      Icons.image_rounded,
-                      color: isDark
-                          ? const Color(0xFFA5B4FC)
-                          : Colors.blue.shade700,
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: _sending ? null : _sendText,
-                    icon: Icon(
-                      Icons.send_rounded,
-                      color: isDark
-                          ? const Color(0xFFA5B4FC)
-                          : Colors.blue.shade700,
-                    ),
-                  ),
-                ],
-              ),
+            ChatComposer(
+              controller: _textController,
+              focusNode: _inputFocus,
+              sending: _sending,
+              isDark: isDark,
+              showTopBorder: _replyTo == null,
+              onSend: _sendText,
+              onPickImage: _pickAndSendImage,
             ),
           ],
         ),
@@ -676,6 +620,9 @@ class _ChatScreenState extends State<ChatScreen> {
     final xfile = await _imagePicker.pickImage(
       source: ImageSource.gallery,
       imageQuality: 80,
+      // تصغير قبل الرفع: أسرع، وتحت حد السيرفر 4 ميغا.
+      maxWidth: 1600,
+      maxHeight: 1600,
     );
     if (xfile == null) return;
     await _sendImage(xfile);
@@ -684,11 +631,17 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> _sendImage(XFile file) async {
     setState(() => _sending = true);
     try {
-      final url = await AppStore.uploadChatImage(file);
-      if (url == null) throw Exception('فشل رفع الصورة');
+      final upload = await AppStore.uploadChatImage(file);
+      if (!mounted) return;
+      if (upload.url == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(upload.error ?? 'تعذر رفع الصورة')),
+        );
+        return;
+      }
       final ok = await AppStore.sendChatMessage(
         '',
-        imageUrl: url,
+        imageUrl: upload.url,
         replyTo: _replyTo,
       );
       if (!mounted) return;
@@ -702,9 +655,10 @@ class _ChatScreenState extends State<ChatScreen> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('خطأ: $e')));
+        debugPrint('send chat image error: $e');
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تعذر إرسال الصورة، حاول مجدداً')),
+        );
       }
     } finally {
       if (mounted) setState(() => _sending = false);
@@ -1062,4 +1016,144 @@ class AdminBadge extends StatelessWidget {
       ),
     );
   }
+}
+
+/// خانة الكتابة وزرّا الصورة والإرسال. تبقى فوق أزرار النظام في الشاشات
+/// الممتدة إلى الحافة، وتتمدد حتى خمسة أسطر.
+class ChatComposer extends StatelessWidget {
+  const ChatComposer({
+    super.key,
+    required this.controller,
+    required this.focusNode,
+    required this.sending,
+    required this.isDark,
+    required this.showTopBorder,
+    required this.onSend,
+    required this.onPickImage,
+  });
+
+  final TextEditingController controller;
+  final FocusNode focusNode;
+  final bool sending;
+  final bool isDark;
+  final bool showTopBorder;
+  final VoidCallback onSend;
+  final VoidCallback onPickImage;
+
+  @override
+  Widget build(BuildContext context) {
+    final iconColor = isDark ? const Color(0xFFA5B4FC) : Colors.blue.shade700;
+    return Container(
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF1E293B) : Colors.white,
+        border: showTopBorder
+            ? Border(
+                top: BorderSide(
+                  color: isDark
+                      ? const Color(0xFF334155)
+                      : Colors.grey.shade200,
+                ),
+              )
+            : null,
+      ),
+      child: SafeArea(
+        top: false,
+        minimum: const EdgeInsets.only(bottom: 4),
+        child: Padding(
+          padding: const EdgeInsetsDirectional.fromSTEB(8, 6, 4, 2),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: controller,
+                  focusNode: focusNode,
+                  minLines: 1,
+                  maxLines: 5,
+                  keyboardType: TextInputType.multiline,
+                  textCapitalization: TextCapitalization.sentences,
+                  maxLength: AppStore.chatTextMaxLength,
+                  maxLengthEnforcement: MaxLengthEnforcement.enforced,
+                  style: TextStyle(
+                    color: isDark
+                        ? const Color(0xFFE2E8F0)
+                        : const Color(0xFF1F2937),
+                  ),
+                  decoration: InputDecoration(
+                    counterText: '',
+                    hintText: 'اكتب رسالة...',
+                    hintStyle: TextStyle(
+                      color: isDark
+                          ? const Color(0xFF94A3B8)
+                          : Colors.grey.shade600,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(24),
+                      borderSide: BorderSide(
+                        color: isDark
+                            ? const Color(0xFF334155)
+                            : Colors.grey.shade300,
+                      ),
+                    ),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 10,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+              IconButton(
+                tooltip: 'إرسال صورة',
+                onPressed: sending ? null : onPickImage,
+                icon: Icon(Icons.image_rounded, color: iconColor),
+              ),
+              IconButton(
+                tooltip: 'إرسال',
+                onPressed: sending ? null : onSend,
+                icon: sending
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Icon(Icons.send_rounded, color: iconColor),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// يفتح صورة الدردشة بحجم الشاشة مع التكبير بالإصبعين.
+Future<void> openChatImage(BuildContext context, String url) {
+  return Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      fullscreenDialog: true,
+      builder: (context) => Scaffold(
+        backgroundColor: Colors.black,
+        appBar: AppBar(
+          backgroundColor: Colors.black,
+          foregroundColor: Colors.white,
+          title: const Text('الصورة'),
+        ),
+        body: Center(
+          child: InteractiveViewer(
+            maxScale: 5,
+            child: Image.network(
+              url,
+              fit: BoxFit.contain,
+              errorBuilder: (context, error, stackTrace) => const Icon(
+                Icons.broken_image_rounded,
+                color: Colors.white54,
+                size: 64,
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 }
