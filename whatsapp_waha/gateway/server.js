@@ -557,6 +557,7 @@ function createApp({
   challenges = null,
   domino = null,
   tawla = null,
+  agentLoginAdmin = null,
 }) {
   const app = express();
   const sender = wahaSender || createWahaSender({ config, fetchImpl, idempotencyStore });
@@ -674,6 +675,31 @@ function createApp({
       return res.status(200).json({ success: true });
     },
   );
+
+  // حذف حساب الدخول (Firebase Auth) لوكيل حذف المدير بياناته، فيستطيع الاشتراك
+  // من جديد بالبريد نفسه وبأي كلمة مرور. للمدير فقط، وبعد حذف البيانات فقط.
+  app.delete('/api/v1/admin/agents/:uid/login', requireAgent, async (req, res) => {
+    if (req.agentUid !== config.adminUid) {
+      return res.status(403).json({ success: false, error: 'forbidden' });
+    }
+    const { uid } = req.params;
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(uid) || uid === config.adminUid) {
+      return res.status(400).json({ success: false, error: 'invalid_uid' });
+    }
+    if (!agentLoginAdmin) {
+      return res.status(503).json({ success: false, error: 'unavailable' });
+    }
+    try {
+      if (await agentLoginAdmin.agentDataExists(uid)) {
+        return res.status(409).json({ success: false, error: 'agent_data_exists' });
+      }
+      await agentLoginAdmin.deleteLogin(uid);
+      return res.status(200).json({ success: true });
+    } catch (error) {
+      console.error('agent login delete failed:', error?.code || error?.message || error);
+      return res.status(502).json({ success: false, error: 'delete_failed' });
+    }
+  });
 
   async function requireAgent(req, res, next) {
     const authorization = String(req.headers.authorization || '');
@@ -1133,6 +1159,17 @@ function start() {
     domino,
     tawla,
     weatherFeed: require('./weather_feed').createWeatherFeed(),
+    agentLoginAdmin: {
+      agentDataExists: async (uid) =>
+        (await database.ref(`agents/${uid}`).once('value')).exists(),
+      async deleteLogin(uid) {
+        try {
+          await auth.deleteUser(uid);
+        } catch (error) {
+          if (error?.code !== 'auth/user-not-found') throw error;
+        }
+      },
+    },
   });
   // Docker publishes only a loopback-bound host port in the local pilot compose file.
   const server = app.listen(config.port, '0.0.0.0', () => {

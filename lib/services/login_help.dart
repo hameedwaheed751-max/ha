@@ -1,6 +1,13 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
+/// رقم واتساب الدعم لمن يواجه مشكلة بالدخول.
+const supportWhatsappPhone = '07731163883';
+
+Uri supportWhatsappUri() => Uri.https('wa.me', '/9647731163883', {
+  'text': 'مرحباً، عندي مشكلة بالدخول إلى تطبيق وكيل نت',
+});
+
 /// خطأ يُعرض للوكيل كما هو.
 class LoginHelpException implements Exception {
   const LoginHelpException(this.message);
