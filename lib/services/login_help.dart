@@ -1,5 +1,9 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'trial_guard_service.dart' show TrialGuardService;
 
 /// رقم واتساب الدعم لمن يواجه مشكلة بالدخول.
 const supportWhatsappPhone = '07731163883';
@@ -46,6 +50,134 @@ String? _commonMessage(String code) => switch (code) {
   'invalid-email' => _notEmail,
   _ => null,
 };
+
+/// مفاتيح شاشة الدخول. كلمة المرور لا تُحفظ هنا بل في [LoginSecretStore].
+abstract final class LoginPrefs {
+  static const rememberMe = 'rememberMe';
+  static const savedEmail = 'savedLoginEmail';
+  static const lastSignedInEmail = 'lastSignedInEmail';
+
+  /// كانت النسخ القديمة تحفظ كلمة المرور نصاً هنا.
+  static const legacyPassword = 'savedLoginPassword';
+}
+
+/// كلمة مرور «تذكرني» على هذا الجهاز فقط.
+abstract class LoginSecretStore {
+  Future<String?> read();
+  Future<void> write(String password);
+  Future<void> delete();
+}
+
+/// التخزين الآمن المشفّر (Keystore على أندرويد)، كما تُحفظ كلمات مرور الساس.
+class SecureLoginSecretStore implements LoginSecretStore {
+  const SecureLoginSecretStore();
+  static const _storage = FlutterSecureStorage();
+  static const _key = 'login_password';
+
+  @override
+  Future<String?> read() async {
+    try {
+      return await _storage.read(key: _key);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<void> write(String password) async {
+    try {
+      await _storage.write(key: _key, value: password);
+    } catch (_) {}
+  }
+
+  @override
+  Future<void> delete() async {
+    try {
+      await _storage.delete(key: _key);
+    } catch (_) {}
+  }
+}
+
+Future<void> saveLoginPreferences(
+  SharedPreferences prefs, {
+  required String email,
+  required String password,
+  required bool remember,
+  LoginSecretStore secrets = const SecureLoginSecretStore(),
+}) async {
+  await prefs.setBool(LoginPrefs.rememberMe, remember);
+  if (remember) {
+    await prefs.setString(LoginPrefs.savedEmail, email);
+    await secrets.write(password);
+  } else {
+    await prefs.remove(LoginPrefs.savedEmail);
+    await secrets.delete();
+  }
+  await prefs.remove(LoginPrefs.legacyPassword);
+  await prefs.setString(LoginPrefs.lastSignedInEmail, email);
+}
+
+/// كلمة المرور المحفوظة إن كان «تذكرني» مفعّلاً. النسخ القديمة حفظتها نصاً
+/// مكشوفاً، فتُنقل هنا إلى التخزين الآمن وتُمحى من الإعدادات.
+Future<String?> loadSavedPassword(
+  SharedPreferences prefs, {
+  LoginSecretStore secrets = const SecureLoginSecretStore(),
+}) async {
+  final remember = prefs.getBool(LoginPrefs.rememberMe) ?? false;
+  final legacy = prefs.getString(LoginPrefs.legacyPassword) ?? '';
+  if (legacy.isNotEmpty && remember) await secrets.write(legacy);
+  await prefs.remove(LoginPrefs.legacyPassword);
+  if (!remember) {
+    await secrets.delete();
+    return null;
+  }
+  final saved = await secrets.read();
+  return (saved == null || saved.isEmpty) ? null : saved;
+}
+
+Future<void> forgetSavedPassword({
+  LoginSecretStore secrets = const SecureLoginSecretStore(),
+}) => secrets.delete();
+
+/// أول مشكلة في بيانات إنشاء الحساب، أو null إن صحّت كلها.
+String? validateRegistration({
+  required String name,
+  required String phone,
+  required String email,
+  required String password,
+  required String confirm,
+}) {
+  if (name.trim().isEmpty ||
+      phone.trim().isEmpty ||
+      email.trim().isEmpty ||
+      password.isEmpty ||
+      confirm.isEmpty) {
+    return 'يرجى ملء جميع الحقول قبل إرسال الطلب';
+  }
+  final digits = TrialGuardService.normalizePhone(phone);
+  if (digits.length != 10 || !digits.startsWith('7')) {
+    return 'أدخل رقم موبايل صحيح مثل 07701234567';
+  }
+  final emailProblem = validateLoginEmail(email);
+  if (emailProblem != null) return emailProblem;
+  if (password.length < 6) return 'كلمة المرور ضعيفة، استخدم 6 أحرف على الأقل';
+  if (password != confirm) return 'كلمتا المرور غير متطابقتين';
+  return null;
+}
+
+/// رسالة أي خطأ حساب في التطبيق، لا في الدخول فقط.
+String authErrorMessage(FirebaseAuthException error) {
+  if (error.code == 'requires-recent-login') {
+    return 'لأسباب أمنية سجّل الخروج ثم ادخل من جديد وأعد المحاولة';
+  }
+  if (error.code == 'weak-password' || error.code == 'email-already-in-use') {
+    return registrationErrorMessage(error);
+  }
+  final login = loginErrorMessage(error);
+  return login.startsWith('فشل تسجيل الدخول (')
+      ? 'تعذر إتمام العملية (${error.code})'
+      : login;
+}
 
 String loginErrorMessage(FirebaseAuthException error) {
   switch (error.code) {

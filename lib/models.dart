@@ -7,6 +7,7 @@ import 'package:firebase_database/firebase_database.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:image_picker/image_picker.dart';
+import 'services/login_help.dart' show authErrorMessage;
 import 'services/user_role_service.dart';
 import 'services/subscriber_portal_service.dart';
 import 'dart:async';
@@ -1564,6 +1565,7 @@ abstract class UserFacingException implements Exception {
 String errorText(Object error) {
   if (error is StateError) return error.message;
   if (error is UserFacingException) return error.userMessage;
+  if (error is FirebaseAuthException) return authErrorMessage(error);
   if (error is FirebaseException) {
     return error.code == 'permission-denied'
         ? 'ليس لهذا الحساب صلاحية تنفيذ العملية'
