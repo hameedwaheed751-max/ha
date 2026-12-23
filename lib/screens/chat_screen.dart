@@ -1139,16 +1139,27 @@ Future<void> openChatImage(BuildContext context, String url) {
           foregroundColor: Colors.white,
           title: const Text('الصورة'),
         ),
-        body: Center(
+        // منطقة العرض تملأ الشاشة والصورة تُمدّ إليها بنسبتها، فيكون
+        // التكبير بالإصبعين على الشاشة كلها لا داخل إطار صغير.
+        body: SizedBox.expand(
           child: InteractiveViewer(
             maxScale: 5,
             child: Image.network(
               url,
+              width: double.infinity,
+              height: double.infinity,
               fit: BoxFit.contain,
-              errorBuilder: (context, error, stackTrace) => const Icon(
-                Icons.broken_image_rounded,
-                color: Colors.white54,
-                size: 64,
+              loadingBuilder: (context, child, progress) => progress == null
+                  ? child
+                  : const Center(
+                      child: CircularProgressIndicator(color: Colors.white70),
+                    ),
+              errorBuilder: (context, error, stackTrace) => const Center(
+                child: Icon(
+                  Icons.broken_image_rounded,
+                  color: Colors.white54,
+                  size: 64,
+                ),
               ),
             ),
           ),
