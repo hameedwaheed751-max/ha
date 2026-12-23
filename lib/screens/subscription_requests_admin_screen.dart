@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../models.dart';
 import 'agents_broadcast_screen.dart';
+import '../services/agent_login_delete_client.dart';
 import '../services/payment_request_service.dart';
 import '../services/subscription_request_service.dart';
 import '../services/trial_guard_service.dart';
@@ -435,7 +436,12 @@ class _SubscriptionRequestsAdminScreenState
       final receipts = result.receipts == 0
           ? ''
           : '، وصور الإيصالات ${result.receiptsDeleted} من ${result.receipts}';
-      return 'تم حذف بيانات ${_agentName(request)} وطلباته (${result.requests})$receipts';
+      // بعد البيانات، لأن الخادم يرفض حذف حساب دخول وكيل ما زالت بياناته موجودة.
+      final login = await AgentLoginDeleteClient().deleteLogin(request.uid);
+      final loginNote = login == AgentLoginDeleteOutcome.deleted
+          ? '، وحُذف حساب الدخول فيستطيع الاشتراك من جديد بأي كلمة مرور'
+          : '. تعذر حذف حساب الدخول، فيشترك من جديد بكلمة مروره القديمة';
+      return 'تم حذف بيانات ${_agentName(request)} وطلباته (${result.requests})$receipts$loginNote';
     }, 'فشل حذف الوكيل');
   }
 
@@ -1220,13 +1226,13 @@ class _DeleteAgentDialogState extends State<_DeleteAgentDialog> {
                 '• الملف الشخصي والاشتراك\n'
                 '• المشتركون والديون والتقارير والمهام\n'
                 '• إعدادات الساس وFTTH\n'
-                '• كل طلبات اشتراكه وصور إيصالاتها',
+                '• كل طلبات اشتراكه وصور إيصالاتها\n'
+                '• حساب الدخول (البريد وكلمة المرور)، فيستطيع الاشتراك من جديد '
+                'بالبريد نفسه وبأي كلمة مرور',
               ),
               const SizedBox(height: 8),
               const Text(
-                'يبقى: بصمات الباقة المجانية (حتى لا يعود بتجربة جديدة)، '
-                'وحساب الدخول. إذا اشترك من جديد بالبريد نفسه فبكلمة مروره '
-                'القديمة، أو يعيّن كلمة جديدة من «نسيت كلمة المرور؟».',
+                'يبقى: بصمات الباقة المجانية (حتى لا يعود بتجربة جديدة).',
               ),
               const SizedBox(height: 8),
               const Text(

@@ -6,6 +6,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../models.dart';
 import '../earthlink_mobile_service.dart';
 import '../fiberx_service.dart';
@@ -869,6 +870,29 @@ class _LoginScreenState extends State<LoginScreen> {
                                 foregroundColor: const Color(0xFF2E7D32),
                               ),
                               child: const Text('الاشتراك وإنشاء الحساب'),
+                            ),
+                            TextButton.icon(
+                              onPressed: () async {
+                                final opened = await launchUrl(
+                                  supportWhatsappUri(),
+                                  mode: LaunchMode.externalApplication,
+                                ).catchError((_) => false);
+                                if (!opened && context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text(
+                                        'تعذر فتح واتساب، راسل الدعم على '
+                                        '$supportWhatsappPhone',
+                                      ),
+                                    ),
+                                  );
+                                }
+                              },
+                              style: TextButton.styleFrom(
+                                foregroundColor: const Color(0xFF1E9E55),
+                              ),
+                              icon: const Icon(Icons.chat_rounded, size: 18),
+                              label: const Text('مشكلة بالدخول؟ راسل الدعم'),
                             ),
                           ],
                         ),

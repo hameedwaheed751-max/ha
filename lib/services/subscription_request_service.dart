@@ -283,8 +283,8 @@ class SubscriptionRequestService {
 
   /// يحذف كل بيانات الوكيل من Firebase دفعة واحدة: حسابه في agents
   /// ومساره القديم، وكل طلبات اشتراكه، ثم صور إيصالاته.
-  /// تبقى بصمات التجربة المجانية حتى لا يعود بتجربة جديدة، ويبقى حساب
-  /// الدخول لأن حذفه يحتاج صلاحيات الخادم.
+  /// تبقى بصمات التجربة المجانية حتى لا يعود بتجربة جديدة. حساب الدخول يحذفه
+  /// الـ gateway بعد هذا (AgentLoginDeleteClient) لأنه يحتاج صلاحيات الخادم.
   static Future<AgentDeletionResult> deleteAgentCompletely(String uid) async {
     _requireTrustedAdmin();
     final id = uid.trim();
