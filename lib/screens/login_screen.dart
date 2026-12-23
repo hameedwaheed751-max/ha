@@ -61,10 +61,9 @@ class _LoginScreenState extends State<LoginScreen> {
   Timer? _emailProbeDebounce;
   bool _pendingScreenOpening = false;
 
-  static const String _rememberMeKey = 'rememberMe';
-  static const String _savedEmailKey = 'savedLoginEmail';
-  static const String _savedPasswordKey = 'savedLoginPassword';
-  static const String _lastSignedInEmailKey = 'lastSignedInEmail';
+  static const String _rememberMeKey = LoginPrefs.rememberMe;
+  static const String _savedEmailKey = LoginPrefs.savedEmail;
+  static const String _lastSignedInEmailKey = LoginPrefs.lastSignedInEmail;
 
   @override
   void initState() {
@@ -118,8 +117,9 @@ class _LoginScreenState extends State<LoginScreen> {
     await AppStartup.ready;
     final rememberMe = prefs.getBool(_rememberMeKey) ?? false;
     final savedEmail = prefs.getString(_savedEmailKey) ?? '';
-    final savedPassword = prefs.getString(_savedPasswordKey) ?? '';
     final lastSignedInEmail = prefs.getString(_lastSignedInEmailKey) ?? '';
+    // النسخ القديمة حفظت كلمة المرور نصاً؛ الجلسة يحفظها Firebase فلا حاجة لها.
+    await forgetSavedPassword(prefs);
 
     final preferredEmail = savedEmail.isNotEmpty
         ? savedEmail
@@ -127,14 +127,8 @@ class _LoginScreenState extends State<LoginScreen> {
     if (preferredEmail.isNotEmpty) {
       _usernameController.text = preferredEmail;
     }
-    if (rememberMe && savedPassword.isNotEmpty) {
-      _passwordController.text = savedPassword;
-      _rememberMe = true;
-      if (mounted) setState(() {});
-    } else if (lastSignedInEmail.isNotEmpty && savedPassword.isEmpty) {
-      _rememberMe = false;
-      if (mounted) setState(() {});
-    }
+    _rememberMe = rememberMe;
+    if (mounted) setState(() {});
 
     if (rememberMe && FirebaseAuth.instance.currentUser != null && mounted) {
       await _loadAgentData();
@@ -503,16 +497,7 @@ class _LoginScreenState extends State<LoginScreen> {
       }
 
       final prefs = await SharedPreferences.getInstance();
-      if (_rememberMe) {
-        await prefs.setBool(_rememberMeKey, true);
-        await prefs.setString(_savedEmailKey, email);
-        await prefs.setString(_savedPasswordKey, password);
-      } else {
-        await prefs.setBool(_rememberMeKey, false);
-        await prefs.remove(_savedEmailKey);
-        await prefs.remove(_savedPasswordKey);
-      }
-      await prefs.setString(_lastSignedInEmailKey, email);
+      await saveLoginPreferences(prefs, email: email, remember: _rememberMe);
 
       // تحميل بيانات الوكيل بعد تسجيل الدخول
       await _loadAgentData();
@@ -728,9 +713,6 @@ class _LoginScreenState extends State<LoginScreen> {
                                               false,
                                             );
                                             await prefs.remove(_savedEmailKey);
-                                            await prefs.remove(
-                                              _savedPasswordKey,
-                                            );
                                           });
                                         }
                                       },
@@ -992,29 +974,17 @@ class _RegisterScreenState extends State<RegisterScreen> {
   }
 
   Future<void> _submitPaidSubscriptionRequest() async {
-    if (_fullNameController.text.trim().isEmpty ||
-        _phoneController.text.trim().isEmpty ||
-        _emailController.text.trim().isEmpty ||
-        _passwordController.text.isEmpty ||
-        _confirmPasswordController.text.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('يرجى ملء جميع الحقول قبل إرسال الطلب')),
-      );
-      return;
-    }
-
-    final emailProblem = validateLoginEmail(_emailController.text);
-    if (emailProblem != null) {
+    final problem = validateRegistration(
+      name: _fullNameController.text,
+      phone: _phoneController.text,
+      email: _emailController.text,
+      password: _passwordController.text,
+      confirm: _confirmPasswordController.text,
+    );
+    if (problem != null) {
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(SnackBar(content: Text(emailProblem)));
-      return;
-    }
-
-    if (_passwordController.text != _confirmPasswordController.text) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('كلمتا المرور غير متطابقتين')),
-      );
+      ).showSnackBar(SnackBar(content: Text(problem)));
       return;
     }
 
@@ -1240,6 +1210,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                             label: 'البريد الإلكتروني',
                             icon: Icons.email_rounded,
                             keyboardType: TextInputType.emailAddress,
+                            latin: true,
                           ),
                           const SizedBox(height: 12),
                           _styledField(
@@ -1400,12 +1371,17 @@ class _RegisterScreenState extends State<RegisterScreen> {
     required IconData icon,
     bool obscureText = false,
     TextInputType keyboardType = TextInputType.text,
+    bool latin = false,
   }) {
     return TextField(
       controller: controller,
       obscureText: obscureText,
       keyboardType: keyboardType,
-      textAlign: TextAlign.right,
+      // البريد يُكتب من اليسار وبلا تصحيح تلقائي حتى لا تغيّره لوحة المفاتيح.
+      textDirection: latin ? TextDirection.ltr : null,
+      autocorrect: !latin,
+      enableSuggestions: !latin,
+      textAlign: latin ? TextAlign.left : TextAlign.right,
       decoration: InputDecoration(
         labelText: label,
         prefixIcon: Icon(icon),

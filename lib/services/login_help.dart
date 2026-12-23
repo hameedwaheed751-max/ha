@@ -1,5 +1,8 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'trial_guard_service.dart' show TrialGuardService;
 
 /// رقم واتساب الدعم لمن يواجه مشكلة بالدخول.
 const supportWhatsappPhone = '07731163883';
@@ -46,6 +49,74 @@ String? _commonMessage(String code) => switch (code) {
   'invalid-email' => _notEmail,
   _ => null,
 };
+
+/// مفاتيح شاشة الدخول. كلمة المرور لم تعد تُحفظ: Firebase يحفظ الجلسة بنفسه.
+abstract final class LoginPrefs {
+  static const rememberMe = 'rememberMe';
+  static const savedEmail = 'savedLoginEmail';
+  static const lastSignedInEmail = 'lastSignedInEmail';
+
+  /// كانت النسخ القديمة تحفظ كلمة المرور نصاً هنا.
+  static const legacyPassword = 'savedLoginPassword';
+}
+
+Future<void> saveLoginPreferences(
+  SharedPreferences prefs, {
+  required String email,
+  required bool remember,
+}) async {
+  await prefs.setBool(LoginPrefs.rememberMe, remember);
+  if (remember) {
+    await prefs.setString(LoginPrefs.savedEmail, email);
+  } else {
+    await prefs.remove(LoginPrefs.savedEmail);
+  }
+  await prefs.remove(LoginPrefs.legacyPassword);
+  await prefs.setString(LoginPrefs.lastSignedInEmail, email);
+}
+
+Future<void> forgetSavedPassword(SharedPreferences prefs) =>
+    prefs.remove(LoginPrefs.legacyPassword);
+
+/// أول مشكلة في بيانات إنشاء الحساب، أو null إن صحّت كلها.
+String? validateRegistration({
+  required String name,
+  required String phone,
+  required String email,
+  required String password,
+  required String confirm,
+}) {
+  if (name.trim().isEmpty ||
+      phone.trim().isEmpty ||
+      email.trim().isEmpty ||
+      password.isEmpty ||
+      confirm.isEmpty) {
+    return 'يرجى ملء جميع الحقول قبل إرسال الطلب';
+  }
+  final digits = TrialGuardService.normalizePhone(phone);
+  if (digits.length != 10 || !digits.startsWith('7')) {
+    return 'أدخل رقم موبايل صحيح مثل 07701234567';
+  }
+  final emailProblem = validateLoginEmail(email);
+  if (emailProblem != null) return emailProblem;
+  if (password.length < 6) return 'كلمة المرور ضعيفة، استخدم 6 أحرف على الأقل';
+  if (password != confirm) return 'كلمتا المرور غير متطابقتين';
+  return null;
+}
+
+/// رسالة أي خطأ حساب في التطبيق، لا في الدخول فقط.
+String authErrorMessage(FirebaseAuthException error) {
+  if (error.code == 'requires-recent-login') {
+    return 'لأسباب أمنية سجّل الخروج ثم ادخل من جديد وأعد المحاولة';
+  }
+  if (error.code == 'weak-password' || error.code == 'email-already-in-use') {
+    return registrationErrorMessage(error);
+  }
+  final login = loginErrorMessage(error);
+  return login.startsWith('فشل تسجيل الدخول (')
+      ? 'تعذر إتمام العملية (${error.code})'
+      : login;
+}
 
 String loginErrorMessage(FirebaseAuthException error) {
   switch (error.code) {

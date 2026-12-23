@@ -10,6 +10,7 @@ import '../services/subscription_request_service.dart';
 import '../services/trial_guard_service.dart';
 import '../services/whatsapp_notification_dispatcher.dart';
 import '../widgets/agent_whatsapp_button.dart';
+import '../widgets/deleted_agent_login_button.dart';
 
 enum _AdminAction {
   changePlan,
@@ -746,6 +747,11 @@ class _SubscriptionRequestsAdminScreenState
               ),
             if (request.deletedSas.isNotEmpty)
               Text('الساس: ${request.deletedSas}'),
+            if (request.isDeleted && request.uid.isNotEmpty)
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: DeletedAgentLoginButton(uid: request.uid),
+              ),
             Text(
               'الباقة: ${SubscriptionRequestService.planLabelFor(request.selectedPlan)}',
             ),
