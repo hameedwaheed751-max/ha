@@ -7,36 +7,84 @@ import 'package:untitled/services/agent_login_delete_client.dart';
 import 'package:untitled/services/login_help.dart';
 import 'package:untitled/widgets/deleted_agent_login_button.dart';
 
+class _MemorySecrets implements LoginSecretStore {
+  String? value;
+  @override
+  Future<String?> read() async => value;
+  @override
+  Future<void> write(String password) async => value = password;
+  @override
+  Future<void> delete() async => value = null;
+}
+
 void main() {
-  group('تذكرني لا يحفظ كلمة المرور', () {
-    test('يحفظ البريد والاختيار فقط', () async {
+  group('تذكرني يحفظ كلمة المرور مشفّرة', () {
+    test('يحفظ البريد في الإعدادات وكلمة المرور في التخزين الآمن', () async {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
-      await saveLoginPreferences(prefs, email: 'ali@gmail.com', remember: true);
+      final secrets = _MemorySecrets();
+      await saveLoginPreferences(
+        prefs,
+        email: 'ali@gmail.com',
+        password: 'secret123',
+        remember: true,
+        secrets: secrets,
+      );
       expect(prefs.getBool(LoginPrefs.rememberMe), isTrue);
       expect(prefs.getString(LoginPrefs.savedEmail), 'ali@gmail.com');
       expect(prefs.getString(LoginPrefs.lastSignedInEmail), 'ali@gmail.com');
+      expect(secrets.value, 'secret123');
+      // لا نسخة مكشوفة في الإعدادات.
       expect(prefs.getKeys(), isNot(contains(LoginPrefs.legacyPassword)));
+      expect(
+        await loadSavedPassword(prefs, secrets: secrets),
+        'secret123',
+      );
     });
 
-    test('إلغاء تذكرني يمحو البريد المحفوظ ويبقي آخر بريد', () async {
+    test('إلغاء تذكرني يمحو كلمة المرور والبريد المحفوظ', () async {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
-      await saveLoginPreferences(prefs, email: 'ali@gmail.com', remember: false);
+      final secrets = _MemorySecrets()..value = 'old';
+      await saveLoginPreferences(
+        prefs,
+        email: 'ali@gmail.com',
+        password: 'secret123',
+        remember: false,
+        secrets: secrets,
+      );
       expect(prefs.getBool(LoginPrefs.rememberMe), isFalse);
       expect(prefs.getString(LoginPrefs.savedEmail), isNull);
       expect(prefs.getString(LoginPrefs.lastSignedInEmail), 'ali@gmail.com');
+      expect(secrets.value, isNull);
+      expect(await loadSavedPassword(prefs, secrets: secrets), isNull);
     });
 
-    test('كلمة مرور محفوظة من نسخة قديمة تُمحى عند الفتح', () async {
+    test('كلمة مرور مكشوفة من نسخة قديمة تنتقل للتخزين الآمن', () async {
       SharedPreferences.setMockInitialValues({
         LoginPrefs.legacyPassword: 'secret123',
         LoginPrefs.rememberMe: true,
       });
       final prefs = await SharedPreferences.getInstance();
-      await forgetSavedPassword(prefs);
+      final secrets = _MemorySecrets();
+      expect(
+        await loadSavedPassword(prefs, secrets: secrets),
+        'secret123',
+      );
       expect(prefs.getString(LoginPrefs.legacyPassword), isNull);
-      expect(prefs.getBool(LoginPrefs.rememberMe), isTrue);
+      expect(secrets.value, 'secret123');
+    });
+
+    test('بلا تذكرني لا تُرجع كلمة مرور وتُمحى القديمة', () async {
+      SharedPreferences.setMockInitialValues({
+        LoginPrefs.legacyPassword: 'secret123',
+        LoginPrefs.rememberMe: false,
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final secrets = _MemorySecrets()..value = 'x';
+      expect(await loadSavedPassword(prefs, secrets: secrets), isNull);
+      expect(prefs.getString(LoginPrefs.legacyPassword), isNull);
+      expect(secrets.value, isNull);
     });
   });
 

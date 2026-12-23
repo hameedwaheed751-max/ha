@@ -118,8 +118,7 @@ class _LoginScreenState extends State<LoginScreen> {
     final rememberMe = prefs.getBool(_rememberMeKey) ?? false;
     final savedEmail = prefs.getString(_savedEmailKey) ?? '';
     final lastSignedInEmail = prefs.getString(_lastSignedInEmailKey) ?? '';
-    // النسخ القديمة حفظت كلمة المرور نصاً؛ الجلسة يحفظها Firebase فلا حاجة لها.
-    await forgetSavedPassword(prefs);
+    final savedPassword = await loadSavedPassword(prefs);
 
     final preferredEmail = savedEmail.isNotEmpty
         ? savedEmail
@@ -128,6 +127,7 @@ class _LoginScreenState extends State<LoginScreen> {
       _usernameController.text = preferredEmail;
     }
     _rememberMe = rememberMe;
+    if (savedPassword != null) _passwordController.text = savedPassword;
     if (mounted) setState(() {});
 
     if (rememberMe && FirebaseAuth.instance.currentUser != null && mounted) {
@@ -497,7 +497,12 @@ class _LoginScreenState extends State<LoginScreen> {
       }
 
       final prefs = await SharedPreferences.getInstance();
-      await saveLoginPreferences(prefs, email: email, remember: _rememberMe);
+      await saveLoginPreferences(
+        prefs,
+        email: email,
+        password: password,
+        remember: _rememberMe,
+      );
 
       // تحميل بيانات الوكيل بعد تسجيل الدخول
       await _loadAgentData();
@@ -643,8 +648,11 @@ class _LoginScreenState extends State<LoginScreen> {
                             TextFormField(
                               controller: _passwordController,
                               obscureText: _obscurePassword,
-                              textAlign: TextAlign.right,
-                              textDirection: TextDirection.rtl,
+                              // كلمة المرور حروف لاتينية: تُكتب من اليسار كالبريد.
+                              textAlign: TextAlign.left,
+                              textDirection: TextDirection.ltr,
+                              autocorrect: false,
+                              enableSuggestions: false,
                               decoration: InputDecoration(
                                 labelText: 'كلمة المرور',
                                 hintText: 'أدخل كلمة المرور',
@@ -713,6 +721,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                               false,
                                             );
                                             await prefs.remove(_savedEmailKey);
+                                            await forgetSavedPassword();
                                           });
                                         }
                                       },
@@ -1218,6 +1227,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                             label: 'كلمة المرور',
                             icon: Icons.lock_rounded,
                             obscureText: true,
+                            latin: true,
                           ),
                           const SizedBox(height: 12),
                           _styledField(
@@ -1225,6 +1235,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                             label: 'تأكيد كلمة المرور',
                             icon: Icons.lock_reset_rounded,
                             obscureText: true,
+                            latin: true,
                           ),
                         ],
                       ),
@@ -1518,6 +1529,8 @@ Future<bool> _ensureRenewalAccountAuthenticated(
           controller: passwordController,
           obscureText: true,
           autofocus: true,
+          textDirection: TextDirection.ltr,
+          textAlign: TextAlign.left,
           decoration: const InputDecoration(
             labelText: 'كلمة مرور الحساب',
             border: OutlineInputBorder(),
