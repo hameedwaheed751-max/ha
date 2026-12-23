@@ -297,7 +297,7 @@
             ".validate": "newData.isBoolean() && (newData.val() === false || auth.uid === 'wE10WciDVudIOJziBurjhBxpDfO2')"
           },
           "imageUrl": {
-            ".validate": "newData.isString() && newData.val().length <= 1000 && newData.val().beginsWith('https://firebasestorage.googleapis.com/')"
+            ".validate": "newData.isString() && newData.val().length <= 1000 && (newData.val().beginsWith('https://firebasestorage.googleapis.com/') || newData.val().beginsWith('https://netagentiraq.duckdns.org/uploads/'))"
           },
           "replyTo": {
             ".validate": "newData.hasChildren(['id', 'senderName'])",

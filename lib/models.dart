@@ -5,10 +5,11 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:firebase_storage/firebase_storage.dart';
 import 'package:image_picker/image_picker.dart';
 import 'services/login_help.dart' show authErrorMessage;
 import 'services/user_role_service.dart';
+import 'services/product_service.dart'
+    show GatewayProductImageUploader, ProductImageUploader;
 import 'services/subscriber_portal_service.dart';
 import 'dart:async';
 
@@ -560,6 +561,32 @@ class ChatMessage {
         imageUrl: j['imageUrl']?.toString(),
         replyTo: ChatReply.fromJson(j['replyTo']),
       );
+}
+
+/// نتيجة رفع صورة الدردشة: الرابط، أو رسالة مفهومة للوكيل.
+class ChatImageUpload {
+  const ChatImageUpload.ok(String this.url) : error = null;
+  const ChatImageUpload.fail(String this.error) : url = null;
+  final String? url;
+  final String? error;
+}
+
+/// نوع الصورة من أول بايتاتها، كما يفحصها السيرفر؛ null لغير المدعوم.
+String? chatImageContentType(Uint8List bytes) {
+  bool at(int i, List<int> sig) {
+    if (bytes.length < i + sig.length) return false;
+    for (var k = 0; k < sig.length; k++) {
+      if (bytes[i + k] != sig[k]) return false;
+    }
+    return true;
+  }
+
+  if (at(0, const [0xff, 0xd8, 0xff])) return 'image/jpeg';
+  if (at(0, const [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) {
+    return 'image/png';
+  }
+  if (at(0, 'RIFF'.codeUnits) && at(8, 'WEBP'.codeUnits)) return 'image/webp';
+  return null;
 }
 
 class ChatReply {
@@ -1688,6 +1715,7 @@ class AppStore {
 
   /// حساب الماستر للوكيل، يظهر للمشترك في تطبيق مشترك نت ضمن «مزوّد الخدمة».
   static String masterAccount = '';
+
   /// محتوى باركود الماستر (نصّ مقروء من صورة الوكيل)، يرسمه مشترك نت.
   static String masterQr = '';
   static String officeLogoBase64 = '';
@@ -1999,7 +2027,10 @@ class AppStore {
       final allowBootstrap = subscribersRevision == 0 && subscribers.isEmpty;
       final hasRemotePackages =
           packagesPayload != null || packagesListPayload != null;
-      final remotePkgRevision = remotePackagesRevision(agentData, remoteRevision);
+      final remotePkgRevision = remotePackagesRevision(
+        agentData,
+        remoteRevision,
+      );
       // مثل المشتركين تماماً: نطبّق السحابة فقط إن كانت أحدث، وإلا نحمّل
       // الباقات المحلية بأسعارها. سابقاً كان الخروج المبكر يترك القائمة فارغة
       // ثم يكتبها فوق ملف الجهاز فتُمحى الأسعار المكتوبة.
@@ -4234,21 +4265,38 @@ class AppStore {
     }
   }
 
-  static Future<String?> uploadChatImage(XFile file) async {
+  /// حد السيرفر للصورة الواحدة (MAX_IMAGE_BYTES في الـ gateway).
+  static const int chatImageMaxBytes = 4 * 1024 * 1024;
+
+  /// مشروع Firebase بلا تخزين صور، فصور الدردشة تُرفع إلى سيرفر الوكيل
+  /// كصور المتجر. قابل للاستبدال في الاختبارات.
+  static ProductImageUploader chatImageUploader = GatewayProductImageUploader();
+
+  static Future<ChatImageUpload> uploadChatImage(XFile file) async {
+    final Uint8List bytes;
     try {
-      final storageRef = FirebaseStorage.instance.ref(
-        'chat/${DateTime.now().millisecondsSinceEpoch}_${file.name}',
-      );
-      final bytes = await file.readAsBytes();
-      final task = await storageRef.putData(
-        bytes,
-        SettableMetadata(contentType: 'image/jpeg'),
-      );
-      return task.ref.getDownloadURL();
+      bytes = await file.readAsBytes();
     } catch (e) {
-      debugPrint('Upload chat image error: $e');
-      return null;
+      debugPrint('Read chat image error: $e');
+      return const ChatImageUpload.fail('تعذر قراءة الصورة من الجهاز');
     }
+    final type = chatImageContentType(bytes);
+    if (type == null) {
+      return const ChatImageUpload.fail('اختر صورة بصيغة JPG أو PNG أو WEBP');
+    }
+    if (bytes.length > chatImageMaxBytes) {
+      return const ChatImageUpload.fail('الصورة كبيرة جداً، اختر صورة أصغر');
+    }
+    final result = await chatImageUploader.upload(bytes, contentType: type);
+    if (result.ok) return ChatImageUpload.ok(result.url!);
+    if (result.rateLimited) {
+      return const ChatImageUpload.fail(
+        'أرسلت صوراً كثيرة، انتظر قليلاً ثم حاول',
+      );
+    }
+    return const ChatImageUpload.fail(
+      'تعذر رفع الصورة، تحقق من الإنترنت وحاول مجدداً',
+    );
   }
 
   static void toggleTheme() {

@@ -36,13 +36,16 @@ function writeFile(root, uid, name, { ageMs = 0 } = {}) {
 }
 
 /** A fake firebase-admin Database serving fixed products/stores snapshots. */
-function fakeDb({ products = null, stores = null, fail = null }) {
+function fakeDb({ products = null, stores = null, chat = null, fail = null }) {
   return {
     ref(node) {
       return {
         once() {
           if (fail) return Promise.reject(fail);
-          const val = node === 'products' ? products : node === 'stores' ? stores : null;
+          const val = node === 'products' ? products
+            : node === 'stores' ? stores
+            : node === 'global_chat/chat' ? chat
+            : null;
           return Promise.resolve({ val: () => val });
         },
       };
@@ -186,4 +189,22 @@ test('runImageCleanup aborts without deleting if the database read fails', async
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+// صور الدردشة تُرفع إلى /uploads أيضاً؛ لا يجوز أن يحذفها المنظف.
+test('collectReferencedUrls keeps chat images', () => {
+  const set = collectReferencedUrls({
+    chat: {
+      m1: { imageUrl: `${GW}/uploads/u/chat.jpg`, text: '' },
+      m2: { text: 'بلا صورة' },
+      m3: null,
+    },
+  });
+  assert.deepEqual([...set], [`${GW}/uploads/u/chat.jpg`]);
+});
+
+test('readReferencedUrls also reads the chat messages', async () => {
+  const db = fakeDb({ chat: { m1: { imageUrl: `${GW}/uploads/u/c.png` } } });
+  const set = await readReferencedUrls(db);
+  assert.deepEqual([...set], [`${GW}/uploads/u/c.png`]);
 });

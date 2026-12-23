@@ -34,14 +34,20 @@ function asMap(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 }
 
-/** Every image URL referenced by a product (`images`) or store (`logoUrl`). Pure. */
-function collectReferencedUrls({ products, stores } = {}) {
+/**
+ * Every image URL referenced by a product (`images`), a store (`logoUrl`) or a
+ * chat message (`imageUrl`). Pure.
+ */
+function collectReferencedUrls({ products, stores, chat } = {}) {
   const set = new Set();
   for (const product of Object.values(asMap(products))) {
     if (product && typeof product === 'object') addUrls(set, product.images);
   }
   for (const store of Object.values(asMap(stores))) {
     if (store && typeof store === 'object') addUrls(set, store.logoUrl);
+  }
+  for (const message of Object.values(asMap(chat))) {
+    if (message && typeof message === 'object') addUrls(set, message.imageUrl);
   }
   return set;
 }
@@ -99,13 +105,14 @@ async function listUploadFiles(uploadsDir, publicBaseUrl) {
   return files;
 }
 
-/** Reads `products` and `stores` from a firebase-admin Database. */
+/** Reads `products`, `stores` and the chat from a firebase-admin Database. */
 async function readReferencedUrls(db) {
-  const [products, stores] = await Promise.all([
+  const [products, stores, chat] = await Promise.all([
     db.ref('products').once('value').then((snapshot) => snapshot.val()),
     db.ref('stores').once('value').then((snapshot) => snapshot.val()),
+    db.ref('global_chat/chat').once('value').then((snapshot) => snapshot.val()),
   ]);
-  return collectReferencedUrls({ products, stores });
+  return collectReferencedUrls({ products, stores, chat });
 }
 
 /**
