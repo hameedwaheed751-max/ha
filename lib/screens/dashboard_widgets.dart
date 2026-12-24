@@ -426,7 +426,7 @@ class DashboardBottomBar extends StatelessWidget {
   Widget _item(int index) {
     final item = _items[index];
     final selected = index == selectedIndex;
-    final color = selected ? AppColors.mint : const Color(0xFF9DB8AE);
+    final color = selected ? const Color(0xFF7CF0C9) : const Color(0xFF9FC9BC);
     return Expanded(
       child: Semantics(
         button: true,
@@ -439,16 +439,16 @@ class DashboardBottomBar extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Icon(item.$1, color: color, size: 24),
-              const SizedBox(height: 3),
+              const SizedBox(height: 4),
               Text(
                 item.$2,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontFamily: AppFonts.body,
-                  color: selected ? Colors.white : color,
+                  color: color,
                   fontSize: 11,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
                 ),
               ),
             ],
@@ -458,79 +458,91 @@ class DashboardBottomBar extends StatelessWidget {
     );
   }
 
-  Widget _renewButton() {
-    return Expanded(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.end,
-        children: [
-          Transform.translate(
-            offset: const Offset(0, -14),
-            child: Container(
-              width: 60,
-              height: 60,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: const LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [AppColors.goldLight, AppColors.goldDeep],
-                ),
-                border: Border.all(color: const Color(0xFF0E1C18), width: 4),
-                boxShadow: const [
-                  BoxShadow(
-                    color: Color(0x66E8922F),
-                    blurRadius: 16,
-                    offset: Offset(0, 6),
+  @override
+  Widget build(BuildContext context) {
+    final ring = Theme.of(context).scaffoldBackgroundColor;
+    return SafeArea(
+      top: false,
+      minimum: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: SizedBox(
+          height: 102,
+          child: Stack(
+            alignment: Alignment.bottomCenter,
+            children: [
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                height: 72,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: const Color(0xF006241F),
+                    borderRadius: BorderRadius.circular(24),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Color(0x59032420),
+                        blurRadius: 34,
+                        offset: Offset(0, 16),
+                      ),
+                    ],
                   ),
-                ],
+                  child: Row(
+                    children: [
+                      for (var i = 0; i < _items.length; i++)
+                        i == renewIndex ? const Spacer() : _item(i),
+                    ],
+                  ),
+                ),
               ),
-              child: Material(
-                color: Colors.transparent,
-                shape: const CircleBorder(),
-                clipBehavior: Clip.antiAlias,
-                child: InkWell(
-                  onTap: () => onSelected(renewIndex),
-                  child: const Tooltip(
-                    message: 'تجديد مشترك',
-                    child: Icon(
-                      Icons.autorenew_rounded,
-                      color: AppColors.goldInk,
-                      size: 30,
+              Positioned(
+                top: 0,
+                child: Container(
+                  width: 68,
+                  height: 68,
+                  decoration: BoxDecoration(
+                    color: ring,
+                    borderRadius: BorderRadius.circular(24),
+                  ),
+                  padding: const EdgeInsets.all(4),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(20),
+                      gradient: const LinearGradient(
+                        begin: Alignment.topRight,
+                        end: Alignment.bottomLeft,
+                        colors: [AppColors.goldLight, Color(0xFFF2A93B)],
+                      ),
+                      boxShadow: const [
+                        BoxShadow(
+                          color: Color(0x73F2A93B),
+                          blurRadius: 24,
+                          offset: Offset(0, 10),
+                        ),
+                      ],
+                    ),
+                    child: Material(
+                      color: Colors.transparent,
+                      borderRadius: BorderRadius.circular(20),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: () => onSelected(renewIndex),
+                        child: const Tooltip(
+                          message: 'تجديد مشترك',
+                          child: Center(
+                            child: Icon(
+                              Icons.autorenew_rounded,
+                              color: AppColors.goldInk,
+                              size: 30,
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return SafeArea(
-      top: false,
-      minimum: const EdgeInsets.only(bottom: 8),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
-        child: Container(
-          height: 70,
-          decoration: BoxDecoration(
-            color: const Color(0xFF0E1C18),
-            borderRadius: BorderRadius.circular(26),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x40042820),
-                blurRadius: 24,
-                offset: Offset(0, 10),
-              ),
-            ],
-          ),
-          child: Row(
-            children: [
-              for (var i = 0; i < _items.length; i++)
-                i == renewIndex ? _renewButton() : _item(i),
             ],
           ),
         ),

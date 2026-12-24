@@ -116,7 +116,10 @@ class AppHeaderBackground extends StatelessWidget {
                   gradient: RadialGradient(
                     center: const Alignment(-0.85, -0.9),
                     radius: 0.9,
-                    colors: [glow.withValues(alpha: 0.55), glow.withValues(alpha: 0)],
+                    colors: [
+                      glow.withValues(alpha: 0.55),
+                      glow.withValues(alpha: 0),
+                    ],
                   ),
                 ),
               ),

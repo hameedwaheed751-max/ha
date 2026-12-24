@@ -193,7 +193,8 @@ extension _DashboardMore on _DashboardScreenState {
           title: 'الدعم الفني',
           icon: Icons.support_agent_rounded,
           color: AppColors.emerald,
-          onTap: () => push(const SubscriberPortalRequestsScreen(initialTab: 1)),
+          onTap: () =>
+              push(const SubscriberPortalRequestsScreen(initialTab: 1)),
         ),
         MoreItem(
           title: 'الإشعارات',

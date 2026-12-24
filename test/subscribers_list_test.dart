@@ -53,9 +53,9 @@ void main() {
     expect(find.text('سالم'), findsOneWidget);
     expect(find.text('ماهر'), findsOneWidget);
 
-    await tester.ensureVisible(find.text('المنتهي (1)'));
+    await tester.ensureVisible(find.text('المنتهون '));
     await tester.pump();
-    await tester.tap(find.text('المنتهي (1)'));
+    await tester.tap(find.text('المنتهون '));
     await tester.pump();
 
     expect(find.text('سالم'), findsNothing);
@@ -66,7 +66,7 @@ void main() {
     await pumpList(tester);
     expect(find.text('تجديد'), findsNWidgets(2));
     expect(find.text('تفعيل'), findsOneWidget);
-    expect(find.text('قرب الانتهاء'), findsWidgets);
+    expect(find.text('بقي يومان'), findsOneWidget);
   });
 
   testWidgets('the view toggle switches to the table', (tester) async {

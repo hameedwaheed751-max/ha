@@ -13,21 +13,26 @@ abstract final class AppTheme {
 
   static ThemeData _build(Brightness brightness, PageTransitionsTheme pages) {
     final isDark = brightness == Brightness.dark;
-    final scheme = ColorScheme.fromSeed(
-      seedColor: AppColors.emerald,
-      brightness: brightness,
-    ).copyWith(
-      primary: isDark ? AppColors.mint : AppColors.emerald,
-      onPrimary: isDark ? AppColors.emeraldNight : Colors.white,
-      secondary: AppColors.gold,
-      onSecondary: AppColors.goldInk,
-      surface: isDark ? AppColors.darkSurface : AppColors.surface,
-      onSurface: isDark ? const Color(0xFFE4EFEA) : AppColors.ink,
-      onSurfaceVariant: isDark ? const Color(0xFF9DB3AA) : AppColors.inkSoft,
-      error: AppColors.red,
-    );
+    final scheme =
+        ColorScheme.fromSeed(
+          seedColor: AppColors.emerald,
+          brightness: brightness,
+        ).copyWith(
+          primary: isDark ? AppColors.mint : AppColors.emerald,
+          onPrimary: isDark ? AppColors.emeraldNight : Colors.white,
+          secondary: AppColors.gold,
+          onSecondary: AppColors.goldInk,
+          surface: isDark ? AppColors.darkSurface : AppColors.surface,
+          onSurface: isDark ? const Color(0xFFE4EFEA) : AppColors.ink,
+          onSurfaceVariant: isDark
+              ? const Color(0xFF9DB3AA)
+              : AppColors.inkSoft,
+          error: AppColors.red,
+        );
     final accent = isDark ? AppColors.mint : AppColors.emerald;
-    final fieldFill = isDark ? const Color(0xFF172B25) : const Color(0xFFF6F9F7);
+    final fieldFill = isDark
+        ? const Color(0xFF172B25)
+        : const Color(0xFFF6F9F7);
     final fieldBorder = isDark ? AppColors.darkLine : const Color(0xFFD7E5DE);
     final rounded12 = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(14),
@@ -120,7 +125,9 @@ abstract final class AppTheme {
       chipTheme: ChipThemeData(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(99)),
         side: BorderSide(color: fieldBorder),
-        selectedColor: isDark ? const Color(0xFF1C4A3C) : const Color(0xFFD8F1E6),
+        selectedColor: isDark
+            ? const Color(0xFF1C4A3C)
+            : const Color(0xFFD8F1E6),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
@@ -201,7 +208,9 @@ abstract final class AppTheme {
       ),
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: isDark ? AppColors.darkSurface : Colors.white,
-        indicatorColor: isDark ? const Color(0xFF1C4A3C) : const Color(0xFFD8F1E6),
+        indicatorColor: isDark
+            ? const Color(0xFF1C4A3C)
+            : const Color(0xFFD8F1E6),
       ),
       tabBarTheme: const TabBarThemeData(
         labelStyle: TextStyle(

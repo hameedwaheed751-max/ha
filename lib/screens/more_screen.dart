@@ -114,7 +114,9 @@ class _MoreScreenState extends State<MoreScreen> {
   }
 
   Widget _header(BuildContext context) {
-    final statusColor = widget.planActive ? AppColors.mint : const Color(0xFFFF8E7A);
+    final statusColor = widget.planActive
+        ? AppColors.mint
+        : const Color(0xFFFF8E7A);
     return AppHeaderBackground(
       child: SafeArea(
         bottom: false,
@@ -128,12 +130,18 @@ class _MoreScreenState extends State<MoreScreen> {
                   IconButton(
                     tooltip: 'رجوع',
                     onPressed: () => Navigator.maybePop(context),
-                    icon: const Icon(Icons.arrow_forward_rounded, color: Colors.white),
+                    icon: const Icon(
+                      Icons.arrow_forward_rounded,
+                      color: Colors.white,
+                    ),
                   ),
                   Expanded(
                     child: Text(
                       'المزيد',
-                      style: AppFonts.displayStyle(size: 20, color: Colors.white),
+                      style: AppFonts.displayStyle(
+                        size: 20,
+                        color: Colors.white,
+                      ),
                     ),
                   ),
                 ],
@@ -144,7 +152,9 @@ class _MoreScreenState extends State<MoreScreen> {
                 decoration: BoxDecoration(
                   color: Colors.white.withValues(alpha: 0.1),
                   borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.18),
+                  ),
                 ),
                 child: Row(
                   children: [
@@ -195,11 +205,16 @@ class _MoreScreenState extends State<MoreScreen> {
                       ),
                     ),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
                       decoration: BoxDecoration(
                         color: statusColor.withValues(alpha: 0.16),
                         borderRadius: BorderRadius.circular(99),
-                        border: Border.all(color: statusColor.withValues(alpha: 0.5)),
+                        border: Border.all(
+                          color: statusColor.withValues(alpha: 0.5),
+                        ),
                       ),
                       child: Text(
                         widget.planActive ? 'فعّال' : 'منتهي',
@@ -219,7 +234,9 @@ class _MoreScreenState extends State<MoreScreen> {
                   onPressed: widget.onRenewPlan,
                   style: OutlinedButton.styleFrom(
                     foregroundColor: Colors.white,
-                    side: BorderSide(color: Colors.white.withValues(alpha: 0.4)),
+                    side: BorderSide(
+                      color: Colors.white.withValues(alpha: 0.4),
+                    ),
                   ),
                   icon: const Icon(Icons.autorenew_rounded, size: 18),
                   label: const Text('تجديد اشتراكك'),
@@ -240,7 +257,10 @@ class _MoreScreenState extends State<MoreScreen> {
                   ),
                   focusedBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(16),
-                    borderSide: const BorderSide(color: AppColors.mint, width: 1.6),
+                    borderSide: const BorderSide(
+                      color: AppColors.mint,
+                      width: 1.6,
+                    ),
                   ),
                 ),
               ),
@@ -261,7 +281,8 @@ class _MoreScreenState extends State<MoreScreen> {
           child: LayoutBuilder(
             builder: (context, constraints) {
               final columns = constraints.maxWidth >= 640 ? 4 : 2;
-              final width = (constraints.maxWidth - (columns - 1) * 6) / columns;
+              final width =
+                  (constraints.maxWidth - (columns - 1) * 6) / columns;
               return Wrap(
                 spacing: 6,
                 runSpacing: 6,

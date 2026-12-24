@@ -276,6 +276,8 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
     if (_filter == 'expired') return 'المنتهي اشتراكهم';
     if (_filter == 'debts') return 'الديون';
     if (_filter == 'expiring3Days') return 'ينتهون خلال 3 أيام';
+    if (_filter == 'online') return 'المتصلون الآن';
+    if (_filter == 'today') return 'ينتهون اليوم';
     return 'المشتركين';
   }
 
@@ -292,7 +294,9 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
     if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
     if (!SasAutoSync.instance.claimErrorNotice()) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('تعذرت المزامنة: ${SasAutoSync.instance.error.value}')),
+      SnackBar(
+        content: Text('تعذرت المزامنة: ${SasAutoSync.instance.error.value}'),
+      ),
     );
   }
 
@@ -690,9 +694,7 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
                     'رسائل واتساب',
                     style: TextStyle(fontWeight: FontWeight.bold),
                   ),
-                  subtitle: Text(
-                    'تُرسَل كما عدّلتها في «أحداث رسائل واتساب»',
-                  ),
+                  subtitle: Text('تُرسَل كما عدّلتها في «أحداث رسائل واتساب»'),
                 ),
                 const Divider(height: 1),
                 ...titles.entries.map((entry) {
@@ -1689,22 +1691,41 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                   child: Row(
                     children: [
-                      const CircleAvatar(child: Icon(Icons.person_rounded)),
-                      const SizedBox(width: 10),
+                      Container(
+                        width: 46,
+                        height: 46,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: AppColors.chip(AppColors.emerald),
+                        ),
+                        child: Text(
+                          s.name.trim().isEmpty
+                              ? 'م'
+                              : s.name.trim().characters.first,
+                          style: AppFonts.displayStyle(
+                            size: 18,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
                               s.name,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 17,
-                              ),
+                              style: AppFonts.displayStyle(size: 17),
                             ),
                             Text(
                               s.user,
-                              style: TextStyle(color: Colors.grey.shade600),
+                              textDirection: TextDirection.ltr,
+                              style: TextStyle(
+                                color: Theme.of(
+                                  ctx,
+                                ).colorScheme.onSurfaceVariant,
+                              ),
                             ),
                           ],
                         ),
@@ -1729,14 +1750,24 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
                   },
                 ),
                 if (s.inSeveralSas)
-                  _op(Icons.alt_route_rounded, Colors.indigo, 'الساس المرجع', () {
+                  _op(
+                    Icons.alt_route_rounded,
+                    Colors.indigo,
+                    'الساس المرجع',
+                    () {
+                      Navigator.pop(ctx);
+                      _pickReferenceSas(s);
+                    },
+                  ),
+                _op(
+                  Icons.person_add_rounded,
+                  Colors.teal,
+                  'إضافة مشترك جديد',
+                  () {
                     Navigator.pop(ctx);
-                    _pickReferenceSas(s);
-                  }),
-                _op(Icons.person_add_rounded, Colors.teal, 'إضافة مشترك جديد', () {
-                  Navigator.pop(ctx);
-                  add();
-                }),
+                    add();
+                  },
+                ),
                 _op(
                   Icons.check_circle_rounded,
                   Colors.green,
@@ -1759,15 +1790,25 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
                   },
                 ),
                 if (s.source == 'earthlink')
-                  _op(Icons.swap_horiz_rounded, Colors.purple, 'تغيير الباقة', () {
-                    // تغيير الباقة في إيرثلنك عبر chnageaccounttype (نداء مستقل).
-                    _changeEarthlinkPlan(s, modalContext: ctx);
-                  }),
+                  _op(
+                    Icons.swap_horiz_rounded,
+                    Colors.purple,
+                    'تغيير الباقة',
+                    () {
+                      // تغيير الباقة في إيرثلنك عبر chnageaccounttype (نداء مستقل).
+                      _changeEarthlinkPlan(s, modalContext: ctx);
+                    },
+                  ),
                 if (s.source == 'fiberx')
-                  _op(Icons.swap_horiz_rounded, Colors.purple, 'تغيير الباقة', () {
-                    // تغيير الباقة في فايبر اكس = التفعيل بباقة أخرى.
-                    _openFiberXActivation(s, modalContext: ctx);
-                  }),
+                  _op(
+                    Icons.swap_horiz_rounded,
+                    Colors.purple,
+                    'تغيير الباقة',
+                    () {
+                      // تغيير الباقة في فايبر اكس = التفعيل بباقة أخرى.
+                      _openFiberXActivation(s, modalContext: ctx);
+                    },
+                  ),
                 // تمديد إيرثلنك عبر مساره الخاص (`/user/extend`) لا RADIUS.
                 if (s.source == 'earthlink')
                   _op(Icons.calendar_month_rounded, Colors.orange, 'تمديد', () {
@@ -1782,10 +1823,15 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
                 // «تغيير الباقة» الخاص بـRADIUS فقط؛ إيرثلنك وفايبر اكس لهما
                 // خيارهما أعلاه (تفادي ظهور خيارين لنفس المشترك).
                 if (isSas && s.source != 'earthlink' && s.source != 'fiberx')
-                  _op(Icons.swap_horiz_rounded, Colors.purple, 'تغيير الباقة', () {
-                    Navigator.pop(ctx);
-                    _changePackage(s);
-                  }),
+                  _op(
+                    Icons.swap_horiz_rounded,
+                    Colors.purple,
+                    'تغيير الباقة',
+                    () {
+                      Navigator.pop(ctx);
+                      _changePackage(s);
+                    },
+                  ),
                 if (isSas)
                   _op(Icons.block_rounded, Colors.red, 'تعطيل', () async {
                     // لا نغيّر الحالة محلياً إلا بعد نجاح التعطيل الحقيقي في SAS.
@@ -1973,10 +2019,15 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
                   Navigator.pop(ctx);
                   phoneCall(s);
                 }),
-                _op(Icons.chat_rounded, const Color(0xFF2E7D32), 'رسائل واتساب', () {
-                  Navigator.pop(ctx);
-                  messageTemplates(s);
-                }),
+                _op(
+                  Icons.chat_rounded,
+                  const Color(0xFF2E7D32),
+                  'رسائل واتساب',
+                  () {
+                    Navigator.pop(ctx);
+                    messageTemplates(s);
+                  },
+                ),
                 _op(Icons.receipt_long_rounded, Colors.blue, 'طباعة الوصل', () {
                   Navigator.pop(ctx);
                   Navigator.push(
@@ -1999,9 +2050,15 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
     );
   }
 
+  /// سطر في قائمة «عمليات سريعة»: أيقونة ملوّنة بتدرج كما في بقية التطبيق.
   Widget _op(IconData i, Color c, String t, VoidCallback f) => ListTile(
-    leading: Icon(i, color: c),
-    title: Text(t),
+    contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 2),
+    leading: AppIconChip(icon: i, color: c, size: 38),
+    title: Text(
+      t,
+      style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600),
+    ),
+    trailing: const Icon(Icons.chevron_left_rounded),
     onTap: f,
   );
 
@@ -3318,6 +3375,13 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
       case 'expiring3Days':
         if (s.disabled || s.expired) return false;
         return s.endsWithinDays(3, now);
+      case 'online':
+        return s.isOnline;
+      case 'today':
+        if (s.disabled || s.expired) return false;
+        return s.endDate.year == now.year &&
+            s.endDate.month == now.month &&
+            s.endDate.day == now.day;
       default:
         return true;
     }
@@ -3367,30 +3431,181 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
   };
 
   Widget _filterChip(String value, String label) {
-    const green = Color(0xFF0E6B39);
-    final colors = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final active = _filter == value;
-    return Padding(
-      padding: const EdgeInsetsDirectional.only(end: 6),
-      child: Material(
-        color: active ? green : colors.surface,
-        shape: StadiumBorder(
-          side: BorderSide(color: active ? green : colors.outlineVariant),
-        ),
-        child: InkWell(
-          customBorder: const StadiumBorder(),
-          onTap: () => _setFilter(value),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
-            child: Text(
-              '$label (${_countOf(value)})',
-              style: TextStyle(
-                color: active ? Colors.white : colors.onSurface,
-                fontSize: 12,
-                fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+    final ink = isDark ? const Color(0xFFE4EFEA) : AppColors.ink;
+    final background = active
+        ? (isDark ? AppColors.mint : AppColors.ink)
+        : (isDark ? AppColors.darkSurface : Colors.white);
+    return Material(
+      color: background,
+      shape: StadiumBorder(
+        side: active
+            ? BorderSide.none
+            : BorderSide(
+                color: isDark ? AppColors.darkLine : const Color(0xFFD5E0DB),
               ),
+      ),
+      child: InkWell(
+        customBorder: const StadiumBorder(),
+        onTap: () => _setFilter(value),
+        child: SizedBox(
+          height: 36,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '$label ',
+                  style: TextStyle(
+                    color: active
+                        ? (isDark ? AppColors.emeraldNight : Colors.white)
+                        : ink,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Text(
+                  '${_countOf(value)}',
+                  style: TextStyle(
+                    color: active
+                        ? (isDark
+                              ? AppColors.emeraldDeep
+                              : const Color(0xFF7CF0C9))
+                        : AppColors.inkSoft,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+
+  /// رأس الشاشة: رجوع، العنوان، مزامنة ساس، ثم البحث داخل الرأس.
+  Widget _screenHeader() {
+    Widget glass(IconData icon, String tooltip, VoidCallback onTap) => Tooltip(
+      message: tooltip,
+      child: Material(
+        color: Colors.white.withValues(alpha: 0.12),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(color: Colors.white.withValues(alpha: 0.2)),
+        ),
+        child: InkWell(
+          onTap: onTap,
+          customBorder: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: SizedBox(
+            width: 44,
+            height: 44,
+            child: Icon(icon, color: Colors.white, size: 22),
+          ),
+        ),
+      ),
+    );
+
+    return AppHeaderBackground(
+      child: SafeArea(
+        bottom: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SasAutoSyncBar(),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 14, 20, 22),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      if (Navigator.of(context).canPop()) ...[
+                        glass(
+                          Icons.arrow_forward_rounded,
+                          'رجوع',
+                          () => Navigator.of(context).maybePop(),
+                        ),
+                        const SizedBox(width: 10),
+                      ],
+                      Expanded(
+                        child: Text(
+                          pageTitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppFonts.displayStyle(
+                            size: 20,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                      ValueListenableBuilder<bool>(
+                        valueListenable: SasAutoSync.instance.running,
+                        builder: (context, running, _) => glass(
+                          running
+                              ? Icons.hourglass_top_rounded
+                              : Icons.sync_rounded,
+                          'مزامنة ساس',
+                          () async {
+                            if (running) return;
+                            await SasAutoSync.instance.trigger(force: true);
+                            if (mounted) _reloadSubscribers();
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  TextField(
+                    controller: _searchController,
+                    style: const TextStyle(color: AppColors.ink),
+                    onChanged: (v) {
+                      q = v;
+                      selected = null;
+                      _visibleCards = 50;
+                      _reloadSubscribers();
+                    },
+                    decoration: InputDecoration(
+                      hintText: 'الاسم، الهاتف، اسم المستخدم أو IP',
+                      fillColor: Colors.white,
+                      prefixIcon: const Icon(
+                        Icons.search_rounded,
+                        color: AppColors.emerald,
+                      ),
+                      suffixIcon: q.isEmpty
+                          ? null
+                          : IconButton(
+                              tooltip: 'مسح البحث',
+                              onPressed: () {
+                                q = '';
+                                _searchController.clear();
+                                selected = null;
+                                _reloadSubscribers();
+                              },
+                              icon: const Icon(Icons.clear_rounded),
+                            ),
+                      contentPadding: const EdgeInsets.symmetric(vertical: 14),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        borderSide: BorderSide.none,
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        borderSide: const BorderSide(
+                          color: AppColors.mint,
+                          width: 1.6,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -3417,192 +3632,97 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
   }
 
   Widget _listHeader({required bool useCards, required int shownCount}) {
-    const green = Color(0xFF0E6B39);
     final colors = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final stats = <(String, String, String, Color)>[
-      ('الإجمالي', 'all', 'subscribers_count', const Color(0xFF1565C0)),
-      ('نشط', 'active', 'active_subscribers', const Color(0xFF1B8A4B)),
-      (
-        'قرب الانتهاء',
-        'expiring3Days',
-        'expiring_3_days',
-        const Color(0xFFE67E00),
-      ),
-      ('ديون', 'debts', 'debts', const Color(0xFFD32F2F)),
-    ];
-
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
             children: [
-              const Icon(Icons.groups_rounded, color: green, size: 26),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'قائمة المشتركين',
-                  style: Theme.of(
-                    context,
-                  ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w900),
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 6,
-                ),
-                decoration: BoxDecoration(
-                  color: green.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: green.withValues(alpha: 0.28)),
-                ),
-                child: Text(
-                  '$shownCount مشترك',
-                  style: TextStyle(
-                    color: isDark ? const Color(0xFF7BE0A0) : green,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
+              _filterChip('all', 'الكل'),
+              _filterChip('active', 'الفعّالون'),
+              _filterChip('online', 'أونلاين'),
+              _filterChip('expired', 'المنتهون'),
+              _filterChip('expiring3Days', 'خلال 3 أيام'),
+              _filterChip('today', 'ينتهون اليوم'),
+              _filterChip('debts', 'عليهم ديون'),
             ],
           ),
-          const SizedBox(height: 10),
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (var i = 0; i < stats.length; i++) ...[
-                  if (i > 0) const SizedBox(width: 7),
-                  Expanded(
-                    child: DashboardStatCard(
-                      label: stats[i].$1,
-                      value: '${_countOf(stats[i].$2)}',
-                      assetName: 'assets/dashboard/${stats[i].$3}.png',
-                      color: stats[i].$4,
-                      iconSize: 34,
-                      onTap: () => _setFilter(stats[i].$2),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: _searchController,
-            onChanged: (v) {
-              q = v;
-              selected = null;
-              _visibleCards = 50;
-              _reloadSubscribers();
-            },
-            decoration: InputDecoration(
-              hintText: 'ابحث بالاسم أو اسم المستخدم أو IP...',
-              prefixIcon: const Icon(Icons.search_rounded),
-              suffixIcon: q.isEmpty
-                  ? null
-                  : IconButton(
-                      onPressed: () {
-                        q = '';
-                        _searchController.clear();
-                        selected = null;
-                        _reloadSubscribers();
-                      },
-                      icon: const Icon(Icons.clear_rounded),
-                    ),
-              filled: true,
-              fillColor: colors.surface,
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 16,
-                vertical: 12,
-              ),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(26),
-                borderSide: BorderSide(color: colors.outlineVariant),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(26),
-                borderSide: BorderSide(color: colors.outlineVariant),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(26),
-                borderSide: const BorderSide(color: green, width: 1.5),
-              ),
-            ),
-          ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
           Row(
             children: [
-              Expanded(
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      _filterChip('all', 'الكل'),
-                      _filterChip('active', 'النشط'),
-                      _filterChip('expiring3Days', 'قرب الانتهاء'),
-                      _filterChip('expired', 'المنتهي'),
-                      _filterChip('debts', 'الديون'),
-                    ],
+              Flexible(
+                flex: 3,
+                child: PopupMenuButton<String>(
+                  tooltip: 'ترتيب',
+                  onSelected: _sort,
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(value: 'name', child: Text('الاسم')),
+                    PopupMenuItem(value: 'date', child: Text('تاريخ الانتهاء')),
+                    PopupMenuItem(value: 'debt', child: Text('الدين')),
+                  ],
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: colors.surface,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: colors.outlineVariant),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            'ترتيب: $_sortLabel',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Icon(
+                          _sortAsc
+                              ? Icons.arrow_upward_rounded
+                              : Icons.arrow_downward_rounded,
+                          size: 15,
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
-              const SizedBox(width: 4),
+              const SizedBox(width: 6),
               IconButton.outlined(
                 tooltip: 'تصفية متقدمة',
                 visualDensity: VisualDensity.compact,
                 onPressed: _showAdvancedSearch,
                 icon: const Icon(Icons.filter_alt_rounded, size: 20),
               ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              PopupMenuButton<String>(
-                tooltip: 'ترتيب',
-                onSelected: _sort,
-                itemBuilder: (_) => const [
-                  PopupMenuItem(value: 'name', child: Text('الاسم')),
-                  PopupMenuItem(value: 'date', child: Text('تاريخ الانتهاء')),
-                  PopupMenuItem(value: 'debt', child: Text('الدين')),
-                ],
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: colors.surface,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: colors.outlineVariant),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        'ترتيب: $_sortLabel',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      Icon(
-                        _sortAsc
-                            ? Icons.arrow_upward_rounded
-                            : Icons.arrow_downward_rounded,
-                        size: 15,
-                      ),
-                    ],
+              const SizedBox(width: 6),
+              Expanded(
+                flex: 2,
+                child: Text(
+                  '$shownCount مشترك',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.end,
+                  style: TextStyle(
+                    color: colors.onSurfaceVariant,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
               ),
-              const Spacer(),
+              const SizedBox(width: 6),
               _viewButton(
                 false,
                 Icons.table_rows_rounded,
@@ -3848,20 +3968,6 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
           icon: const Icon(Icons.person_add_alt_1_rounded),
           label: const Text('مشترك جديد'),
         ),
-        appBar: AppBar(
-          title: Text(pageTitle),
-          centerTitle: true,
-          clipBehavior: Clip.antiAlias,
-          flexibleSpace: const AppHeaderBackground(
-            radius: 0,
-            child: SizedBox.expand(),
-          ),
-          // المزامنة تلقائية: خط رفيع أثناءها بدل الزر.
-          bottom: const PreferredSize(
-            preferredSize: Size.fromHeight(3),
-            child: SasAutoSyncBar(),
-          ),
-        ),
         body: Scrollbar(
           controller: _verticalScrollController,
           thumbVisibility: true,
@@ -3871,6 +3977,7 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
             padding: const EdgeInsets.only(bottom: 88),
             child: Column(
               children: [
+                _screenHeader(),
                 _listHeader(useCards: useCards, shownCount: data.length),
                 const SizedBox(height: 8),
                 if (data.isEmpty)
@@ -4152,7 +4259,10 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
                                   crossAxisAlignment: CrossAxisAlignment.center,
                                   textDirection: TextDirection.rtl,
                                   children: [
-                                    const Icon(Icons.language_rounded, size: 18),
+                                    const Icon(
+                                      Icons.language_rounded,
+                                      size: 18,
+                                    ),
                                     const SizedBox(width: 8),
                                     const Text(
                                       'IP',
@@ -4280,6 +4390,81 @@ class _SubscriberCard extends StatelessWidget {
     ).showSnackBar(const SnackBar(content: Text('تم نسخ عنوان IP')));
   }
 
+  /// نص الحالة بلغة التصميم: «فعّال · 12 يوماً»، «ينتهي اليوم»، «منتهٍ».
+  String _statusText(Subscriber s) {
+    final status = _status;
+    if (status.$1 == 'منتهي') return 'منتهٍ';
+    final now = DateTime.now();
+    final days = DateTime(
+      s.endDate.year,
+      s.endDate.month,
+      s.endDate.day,
+    ).difference(DateTime(now.year, now.month, now.day)).inDays;
+    if (status.$1 == 'قرب الانتهاء') {
+      if (days <= 0) return 'ينتهي اليوم';
+      if (days == 1) return 'ينتهي غداً';
+      if (days == 2) return 'بقي يومان';
+      return 'بقي $days أيام';
+    }
+    if (status.$1 == 'نشط') {
+      if (days >= 11) return 'فعّال · $days يوماً';
+      if (days >= 3) return 'فعّال · $days أيام';
+      return 'فعّال';
+    }
+    return status.$1;
+  }
+
+  /// ألوان الحالة: خلفية الشارة ونصها وتدرج الصورة ولون شريط الأيام.
+  (Color, Color, List<Color>, Color) get _palette {
+    final label = _status.$1;
+    if (label == 'منتهي') {
+      return (
+        const Color(0xFFFDE8E8),
+        const Color(0xFF9E2A2A),
+        const [Color(0xFFFF8E7A), Color(0xFFE0364B)],
+        const Color(0xFFE0364B),
+      );
+    }
+    if (label == 'قرب الانتهاء' || label == 'معطل') {
+      return (
+        const Color(0xFFFFF1DC),
+        const Color(0xFF8A4F00),
+        const [Color(0xFFFFC259), Color(0xFFF07A12)],
+        const Color(0xFFF07A12),
+      );
+    }
+    if (label == 'نشط') {
+      return (
+        const Color(0xFFE7F4EE),
+        const Color(0xFF0B5C40),
+        const [Color(0xFF2ED3A0), Color(0xFF0B7A5C)],
+        const Color(0xFF0F9F74),
+      );
+    }
+    return (
+      const Color(0xFFEEF1F4),
+      const Color(0xFF475569),
+      const [Color(0xFFA7B4C2), Color(0xFF64748B)],
+      const Color(0xFF94A3B8),
+    );
+  }
+
+  Widget _metaPill(BuildContext context, String text, IconData icon) {
+    final colors = Theme.of(context).colorScheme;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 14, color: colors.onSurfaceVariant),
+        const SizedBox(width: 4),
+        Text(
+          text,
+          textDirection: _textDirectionOf(text),
+          style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = subscriber;
@@ -4287,30 +4472,25 @@ class _SubscriberCard extends StatelessWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final hasDebt = s.remaining > 0.0001;
     final hasIp = s.ip.trim().isNotEmpty;
-    final status = _status;
-    final title = s.name.trim().isEmpty ? s.user : s.name;
+    final palette = _palette;
+    final title = s.name.trim().isEmpty ? s.user : s.name.trim();
+    final initial = title.isEmpty ? 'م' : title.characters.first;
     final end =
         '${s.endDate.day.toString().padLeft(2, '0')}/${s.endDate.month.toString().padLeft(2, '0')}/${s.endDate.year}';
-    final radius = BorderRadius.circular(16);
+    final left = s.endDate.difference(DateTime.now()).inHours / 24;
+    final progress = s.expired ? 0.02 : (left / 30).clamp(0.03, 1.0);
+    final radius = BorderRadius.circular(20);
+    final muted = colors.onSurfaceVariant;
 
     return Container(
-      margin: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 10),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF1E293B) : Colors.white,
+        color: isDark ? AppColors.darkSurface : Colors.white,
         borderRadius: radius,
-        border: Border.all(
-          color: selected
-              ? _green
-              : colors.outlineVariant.withValues(alpha: 0.6),
-          width: selected ? 1.5 : 1,
-        ),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x120B5D2E),
-            blurRadius: 8,
-            offset: Offset(0, 3),
-          ),
-        ],
+        border: selected
+            ? Border.all(color: AppColors.emerald, width: 1.6)
+            : (isDark ? Border.all(color: AppColors.darkLine) : null),
+        boxShadow: isDark ? null : AppShadows.card,
       ),
       child: Material(
         color: Colors.transparent,
@@ -4318,33 +4498,60 @@ class _SubscriberCard extends StatelessWidget {
           onTap: onOpen,
           borderRadius: radius,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(10, 10, 10, 6),
+            padding: const EdgeInsets.fromLTRB(14, 14, 14, 8),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Row(
                   children: [
-                    Container(
-                      width: 44,
-                      height: 44,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [
-                            status.$2.withValues(alpha: 0.55),
-                            status.$2,
-                          ],
-                        ),
-                      ),
-                      child: const Icon(
-                        Icons.person_rounded,
-                        color: Colors.white,
-                        size: 28,
+                    Tooltip(
+                      message: s.isOnline ? 'متصل الآن' : 'غير متصل',
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          Container(
+                            width: 46,
+                            height: 46,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              gradient: LinearGradient(
+                                begin: Alignment.topRight,
+                                end: Alignment.bottomLeft,
+                                colors: palette.$3,
+                              ),
+                            ),
+                            child: Text(
+                              initial,
+                              style: AppFonts.displayStyle(
+                                size: 18,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                          if (s.isOnline)
+                            Positioned(
+                              bottom: 0,
+                              left: 0,
+                              child: Container(
+                                width: 13,
+                                height: 13,
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF22C55E),
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: isDark
+                                        ? AppColors.darkSurface
+                                        : Colors.white,
+                                    width: 2,
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
-                    const SizedBox(width: 10),
+                    const SizedBox(width: 12),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -4355,190 +4562,120 @@ class _SubscriberCard extends StatelessWidget {
                             overflow: TextOverflow.ellipsis,
                             textDirection: _textDirectionOf(title),
                             textAlign: TextAlign.right,
-                            style: const TextStyle(
-                              fontSize: 14.5,
-                              fontWeight: FontWeight.w900,
+                            style: TextStyle(
+                              color: colors.onSurface,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
                             ),
                           ),
                           const SizedBox(height: 2),
-                          Row(
-                            children: [
-                              Flexible(
-                                flex: 3,
-                                child: Text(
-                                  s.user,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  textDirection: _textDirectionOf(s.user),
-                                  style: TextStyle(
-                                    color: colors.onSurface,
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w600,
+                          Text.rich(
+                            TextSpan(
+                              children: [
+                                TextSpan(
+                                  text: s.user,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w500,
                                   ),
                                 ),
-                              ),
-                              Text(
-                                ' • ',
-                                style: TextStyle(
-                                  color: colors.onSurfaceVariant,
-                                  fontSize: 11.5,
-                                ),
-                              ),
-                              Flexible(
-                                flex: 2,
-                                child: Text(
-                                  s.packageDisplay,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  textDirection: _textDirectionOf(
-                                    s.packageDisplay,
+                                if (s.packageDisplay.trim().isNotEmpty)
+                                  TextSpan(text: ' · ${s.packageDisplay}'),
+                                if (hasDebt)
+                                  TextSpan(
+                                    text: ' · عليه ${moneyText(s.remaining)}',
+                                    style: TextStyle(
+                                      color: isDark
+                                          ? const Color(0xFFFF8E9E)
+                                          : AppColors.redInk,
+                                      fontWeight: FontWeight.w700,
+                                    ),
                                   ),
-                                  style: TextStyle(
-                                    color: colors.onSurfaceVariant,
-                                    fontSize: 11.5,
-                                  ),
-                                ),
-                              ),
-                            ],
+                              ],
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: muted, fontSize: 12),
                           ),
                         ],
                       ),
                     ),
-                    const SizedBox(width: 6),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        _pill(status.$1, status.$3, status.$2),
-                        const SizedBox(height: 4),
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              s.isOnline
-                                  ? Icons.wifi_rounded
-                                  : Icons.wifi_off_rounded,
-                              size: 14,
-                              color: s.isOnline
-                                  ? const Color(0xFF1E88E5)
-                                  : colors.onSurfaceVariant,
-                            ),
-                            const SizedBox(width: 3),
-                            Text(
-                              s.isOnline ? 'متصل' : 'غير متصل',
-                              style: TextStyle(
-                                color: s.isOnline
-                                    ? const Color(0xFF1E88E5)
-                                    : colors.onSurfaceVariant,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 7),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    // الموجود في أكثر من ساس: الضغط يختار الساس المرجع.
-                    if (s.inSeveralSas)
-                      InkWell(
-                        key: ValueKey('pick-sas-${s.subscriberId}'),
-                        onTap: onPickSas,
-                        borderRadius: BorderRadius.circular(14),
-                        child: _pill(
-                          '${SasSettings.labelFor(s.sasAccount)} ▾ (${s.sasPresence.length} ساس)',
-                          Icons.alt_route_rounded,
-                          Colors.indigo,
-                        ),
-                      )
-                    else if (s.sasAccount.isNotEmpty)
-                      _pill(
-                        SasSettings.labelFor(s.sasAccount),
-                        Icons.dns_rounded,
-                        Colors.indigo,
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
                       ),
-                    if (hasDebt)
-                      _pill(
-                        'دين: ${moneyText(s.remaining)}',
-                        Icons.payments_rounded,
-                        _red,
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? palette.$2.withValues(alpha: 0.28)
+                            : palette.$1,
+                        borderRadius: BorderRadius.circular(99),
                       ),
-                    if (!s.expired)
-                      _pill(
-                        remainingTimeText(s.endDate),
-                        Icons.hourglass_bottom_rounded,
-                        s.endsWithinDays(7) ? _amber : _green,
-                      ),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.event_rounded,
-                          size: 14,
-                          color: colors.onSurfaceVariant,
-                        ),
-                        const SizedBox(width: 3),
-                        Text(end, style: const TextStyle(fontSize: 11.5)),
-                      ],
-                    ),
-                  ],
-                ),
-                Divider(
-                  height: 13,
-                  color: colors.outlineVariant.withValues(alpha: 0.5),
-                ),
-                Row(
-                  children: [
-                    if (!hasDebt) ...[
-                      const Icon(
-                        Icons.check_circle_outline_rounded,
-                        size: 15,
-                        color: _green,
-                      ),
-                      const SizedBox(width: 3),
-                      const Text(
-                        'مسدد',
+                      child: Text(
+                        _statusText(s),
                         style: TextStyle(
-                          color: _green,
-                          fontSize: 11.5,
+                          color: isDark
+                              ? Color.lerp(palette.$2, Colors.white, 0.6)
+                              : palette.$2,
+                          fontSize: 12,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
-                      const SizedBox(width: 8),
-                    ],
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(99),
+                  child: LinearProgressIndicator(
+                    value: progress.toDouble(),
+                    minHeight: 6,
+                    color: palette.$4,
+                    backgroundColor: isDark
+                        ? AppColors.darkLine
+                        : const Color(0xFFF1F4F2),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
                     Expanded(
-                      child: Row(
+                      child: Wrap(
+                        spacing: 12,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          Flexible(
-                            child: Text(
-                              hasIp ? 'IP ${s.ip.trim()}' : 'IP —',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              textDirection: TextDirection.ltr,
-                              style: const TextStyle(
-                                color: Color(0xFF1E88E5),
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
+                          _metaPill(context, end, Icons.event_rounded),
+                          // الموجود في أكثر من ساس: الضغط يختار الساس المرجع.
+                          if (s.inSeveralSas)
+                            InkWell(
+                              key: ValueKey('pick-sas-${s.subscriberId}'),
+                              onTap: onPickSas,
+                              borderRadius: BorderRadius.circular(14),
+                              child: _pill(
+                                '${SasSettings.labelFor(s.sasAccount)} ▾ (${s.sasPresence.length} ساس)',
+                                Icons.alt_route_rounded,
+                                Colors.indigo,
                               ),
+                            )
+                          else if (s.sasAccount.isNotEmpty)
+                            _metaPill(
+                              context,
+                              SasSettings.labelFor(s.sasAccount),
+                              Icons.dns_rounded,
                             ),
-                          ),
                           if (hasIp)
-                            IconButton(
-                              tooltip: 'نسخ IP',
-                              visualDensity: VisualDensity.compact,
-                              padding: EdgeInsets.zero,
-                              constraints: const BoxConstraints(
-                                minWidth: 30,
-                                minHeight: 30,
+                            InkWell(
+                              onTap: () => _copyIp(context),
+                              borderRadius: BorderRadius.circular(8),
+                              child: Tooltip(
+                                message: 'نسخ IP',
+                                child: _metaPill(
+                                  context,
+                                  s.ip.trim(),
+                                  Icons.copy_rounded,
+                                ),
                               ),
-                              onPressed: () => _copyIp(context),
-                              icon: const Icon(Icons.copy_rounded, size: 15),
                             ),
                         ],
                       ),
@@ -4547,33 +4684,36 @@ class _SubscriberCard extends StatelessWidget {
                       TextButton(
                         onPressed: onPay,
                         style: TextButton.styleFrom(
+                          foregroundColor: isDark
+                              ? const Color(0xFFFF8E9E)
+                              : AppColors.redInk,
                           visualDensity: VisualDensity.compact,
                           padding: const EdgeInsets.symmetric(horizontal: 8),
-                          minimumSize: const Size(0, 34),
+                          minimumSize: const Size(0, 36),
                         ),
                         child: const Text('تسديد'),
                       ),
-                    FilledButton.icon(
+                    const SizedBox(width: 4),
+                    FilledButton(
                       onPressed: onActivate,
-                      icon: Icon(
-                        s.expired
-                            ? Icons.play_arrow_rounded
-                            : Icons.bolt_rounded,
-                        size: 16,
-                      ),
-                      label: Text(
-                        s.expired ? 'تفعيل' : 'تجديد',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
                       style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xFF12873F),
+                        backgroundColor: s.expired
+                            ? AppColors.emerald
+                            : AppColors.blue,
                         foregroundColor: Colors.white,
                         visualDensity: VisualDensity.compact,
-                        minimumSize: const Size(0, 34),
-                        padding: const EdgeInsets.symmetric(horizontal: 11),
+                        minimumSize: const Size(0, 36),
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      child: Text(
+                        s.expired ? 'تفعيل' : 'تجديد',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
                     IconButton(
