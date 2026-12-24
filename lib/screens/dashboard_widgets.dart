@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import '../models.dart';
+import '../theme/app_design.dart';
 
 String dashboardReferenceAssetPath(String path) =>
     kIsWeb ? Uri.encodeFull(path) : path;
@@ -396,6 +397,8 @@ class DashboardStatCard extends StatelessWidget {
   }
 }
 
+/// الشريط السفلي العائم: الرئيسية، المشتركين، تجديد (الزر الذهبي)، المتجر،
+/// المزيد. الأرقام ثابتة وكل شاشة تقرر ماذا يفتح كل زر.
 class DashboardBottomBar extends StatelessWidget {
   const DashboardBottomBar({
     super.key,
@@ -403,13 +406,18 @@ class DashboardBottomBar extends StatelessWidget {
     this.selectedIndex = 0,
   });
 
-  static const addIndex = 2;
+  static const homeIndex = 0;
+  static const subscribersIndex = 1;
+  static const renewIndex = 2;
+  static const storeIndex = 3;
+  static const moreIndex = 4;
+
   static const _items = [
     (Icons.home_rounded, 'الرئيسية'),
     (Icons.groups_rounded, 'المشتركين'),
-    (Icons.add_rounded, 'إضافة'),
+    (Icons.autorenew_rounded, 'تجديد'),
     (Icons.storefront_rounded, 'المتجر'),
-    (Icons.settings_rounded, 'الإعدادات'),
+    (Icons.grid_view_rounded, 'المزيد'),
   ];
 
   final ValueChanged<int> onSelected;
@@ -418,127 +426,120 @@ class DashboardBottomBar extends StatelessWidget {
   Widget _item(int index) {
     final item = _items[index];
     final selected = index == selectedIndex;
-    final isAdd = index == addIndex;
+    final color = selected ? AppColors.mint : const Color(0xFF9DB8AE);
     return Expanded(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 7),
-        child: Material(
-          color: selected
-              ? Colors.white.withValues(alpha: 0.16)
-              : Colors.transparent,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-            side: selected
-                ? BorderSide(color: Colors.white.withValues(alpha: 0.28))
-                : BorderSide.none,
-          ),
-          child: InkWell(
-            onTap: () => onSelected(index),
-            borderRadius: BorderRadius.circular(14),
-            child: Column(
-              mainAxisAlignment: isAdd
-                  ? MainAxisAlignment.end
-                  : MainAxisAlignment.center,
-              children: [
-                if (!isAdd) Icon(item.$1, color: Colors.white, size: 23),
-                const SizedBox(height: 2),
-                Text(
-                  item.$2,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: selected ? 1 : 0.85),
-                    fontSize: 11,
-                    fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-                  ),
+      child: Semantics(
+        button: true,
+        selected: selected,
+        label: item.$2,
+        child: InkWell(
+          onTap: () => onSelected(index),
+          borderRadius: BorderRadius.circular(18),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(item.$1, color: color, size: 24),
+              const SizedBox(height: 3),
+              Text(
+                item.$2,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontFamily: AppFonts.body,
+                  color: selected ? Colors.white : color,
+                  fontSize: 11,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
                 ),
-                if (isAdd) const SizedBox(height: 3),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return Stack(
-      alignment: Alignment.topCenter,
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(top: 20),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: const Color(0xFF0B5D2E),
-              borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(24),
+  Widget _renewButton() {
+    return Expanded(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: [
+          Transform.translate(
+            offset: const Offset(0, -14),
+            child: Container(
+              width: 60,
+              height: 60,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: const LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [AppColors.goldLight, AppColors.goldDeep],
+                ),
+                border: Border.all(color: const Color(0xFF0E1C18), width: 4),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x66E8922F),
+                    blurRadius: 16,
+                    offset: Offset(0, 6),
+                  ),
+                ],
               ),
-              image: DecorationImage(
-                image: AssetImage(
-                  dashboardReferenceAssetPath('assets/dashboard/waves.jpg'),
-                ),
-                fit: BoxFit.cover,
-                colorFilter: const ColorFilter.mode(
-                  Color(0x33062E18),
-                  BlendMode.srcOver,
-                ),
-              ),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x330B5D2E),
-                  blurRadius: 12,
-                  offset: Offset(0, -3),
-                ),
-              ],
-            ),
-            child: SafeArea(
-              top: false,
-              child: SizedBox(
-                height: 68,
-                child: Row(
-                  children: [for (var i = 0; i < _items.length; i++) _item(i)],
-                ),
-              ),
-            ),
-          ),
-        ),
-        Positioned(
-          top: 0,
-          child: Container(
-            width: 62,
-            height: 62,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: const LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [Color(0xFF4CD964), Color(0xFF12873F)],
-              ),
-              border: Border.all(color: Colors.white, width: 3),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x5512873F),
-                  blurRadius: 10,
-                  offset: Offset(0, 4),
-                ),
-              ],
-            ),
-            child: Material(
-              color: Colors.transparent,
-              shape: const CircleBorder(),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: () => onSelected(addIndex),
-                child: const Tooltip(
-                  message: 'إضافة',
-                  child: Icon(Icons.add_rounded, color: Colors.white, size: 36),
+              child: Material(
+                color: Colors.transparent,
+                shape: const CircleBorder(),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: () => onSelected(renewIndex),
+                  child: const Tooltip(
+                    message: 'تجديد مشترك',
+                    child: Icon(
+                      Icons.autorenew_rounded,
+                      color: AppColors.goldInk,
+                      size: 30,
+                    ),
+                  ),
                 ),
               ),
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      top: false,
+      minimum: const EdgeInsets.only(bottom: 8),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+        child: Container(
+          height: 70,
+          decoration: BoxDecoration(
+            color: const Color(0xFF0E1C18),
+            borderRadius: BorderRadius.circular(26),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x40042820),
+                blurRadius: 24,
+                offset: Offset(0, 10),
+              ),
+            ],
+          ),
+          child: Row(
+            children: [
+              for (var i = 0; i < _items.length; i++)
+                i == renewIndex ? _renewButton() : _item(i),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// تفتح شاشة «المزيد» من أي شاشة: تسجّلها الرئيسية لأن عناصرها تعتمد عليها.
+abstract final class DashboardMore {
+  static VoidCallback? open;
 }

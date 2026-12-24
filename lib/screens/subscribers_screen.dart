@@ -24,10 +24,10 @@ import 'add_subscriber_screen.dart';
 import 'ftth_activation_dialog.dart';
 import 'ftth_payment_screen.dart';
 import 'dashboard_widgets.dart';
+import '../theme/app_design.dart';
 import 'partial_payment_flow.dart';
 import 'purchases_home_screen.dart';
 import 'receipt_screen.dart';
-import 'settings_screen.dart';
 import 'subscriber_details_screen.dart';
 
 class SubscribersScreen extends StatefulWidget {
@@ -3343,18 +3343,17 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
     switch (index) {
       case 0:
         Navigator.of(context).popUntil((route) => route.isFirst);
-      case DashboardBottomBar.addIndex:
-        add();
+      case DashboardBottomBar.renewIndex:
+        // تجديد: المشتركون الذين تقترب نهايتهم أولاً، والبحث يصل للباقين.
+        _setFilter('expiring3Days');
       case 3:
         Navigator.push(
           context,
           MaterialPageRoute(builder: (_) => const PurchasesHomeScreen()),
         );
-      case 4:
-        Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => const SettingsScreen()),
-        );
+      case DashboardBottomBar.moreIndex:
+        Navigator.of(context).popUntil((route) => route.isFirst);
+        DashboardMore.open?.call();
     }
   }
 
@@ -3839,28 +3838,23 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
-        backgroundColor: isDark
-            ? const Color(0xFF0F172A)
-            : const Color(0xFFF1F8F3),
         bottomNavigationBar: DashboardBottomBar(
-          selectedIndex: 1,
+          selectedIndex: DashboardBottomBar.subscribersIndex,
           onSelected: _onBottomNavigation,
+        ),
+        floatingActionButton: FloatingActionButton.extended(
+          heroTag: 'subscribers-add',
+          onPressed: add,
+          icon: const Icon(Icons.person_add_alt_1_rounded),
+          label: const Text('مشترك جديد'),
         ),
         appBar: AppBar(
           title: Text(pageTitle),
           centerTitle: true,
-          backgroundColor: const Color(0xFF0B5D2E),
-          foregroundColor: Colors.white,
-          elevation: 0,
           clipBehavior: Clip.antiAlias,
-          shape: const RoundedRectangleBorder(
-            borderRadius: BorderRadius.vertical(bottom: Radius.circular(22)),
-          ),
-          flexibleSpace: SizedBox.expand(
-            child: Image.asset(
-              dashboardReferenceAssetPath('assets/dashboard/waves.jpg'),
-              fit: BoxFit.cover,
-            ),
+          flexibleSpace: const AppHeaderBackground(
+            radius: 0,
+            child: SizedBox.expand(),
           ),
           // المزامنة تلقائية: خط رفيع أثناءها بدل الزر.
           bottom: const PreferredSize(
@@ -3873,6 +3867,8 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
           thumbVisibility: true,
           child: SingleChildScrollView(
             controller: _verticalScrollController,
+            // مساحة تحت آخر بطاقة حتى لا يغطيها زر «مشترك جديد».
+            padding: const EdgeInsets.only(bottom: 88),
             child: Column(
               children: [
                 _listHeader(useCards: useCards, shownCount: data.length),
