@@ -1781,41 +1781,6 @@ class _DashboardScreenState extends State<DashboardScreen>
                     }),
                   ],
                 ),
-                ExpansionTile(
-                  leading: Icon(
-                    Icons.history_rounded,
-                    color: Theme.of(context).brightness == Brightness.dark
-                        ? const Color(0xFFA5B4FC)
-                        : AppColors.emerald,
-                  ),
-                  iconColor: Theme.of(context).brightness == Brightness.dark
-                      ? const Color(0xFFA5B4FC)
-                      : AppColors.emerald,
-                  collapsedIconColor:
-                      Theme.of(context).brightness == Brightness.dark
-                      ? const Color(0xFFA5B4FC)
-                      : AppColors.emerald,
-                  title: Text(
-                    'Log',
-                    style: TextStyle(
-                      color: Theme.of(context).brightness == Brightness.dark
-                          ? const Color(0xFFE2E8F0)
-                          : const Color(0xFF1F2937),
-                      fontSize: 16,
-                    ),
-                  ),
-                  children: [
-                    _subTile('سجل العمليات', () {
-                      Navigator.pop(context);
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => const ActivityLogScreen(),
-                        ),
-                      );
-                    }),
-                  ],
-                ),
                 _drawerTile(
                   icon: Icons.cloud_sync_rounded,
                   title: 'ربط SAS Radius',
@@ -2458,10 +2423,10 @@ class _DashboardScreenState extends State<DashboardScreen>
           () => _openCards(fromDrawer: false),
         ),
       (
-        'التنبيهات',
-        Icons.notifications_active_rounded,
-        const Color(0xFFE25A1C),
-        () => _pushDashboard(const AlertsScreen()),
+        'سجل العمليات',
+        Icons.history_rounded,
+        const Color(0xFF6D5BD0),
+        () => _pushDashboard(const ActivityLogScreen()),
       ),
     ];
     return AppCard(
