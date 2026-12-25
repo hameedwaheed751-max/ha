@@ -4465,17 +4465,26 @@ class _SubscriberCard extends StatelessWidget {
     );
   }
 
-  Widget _metaPill(BuildContext context, String text, IconData icon) {
-    final colors = Theme.of(context).colorScheme;
+  Widget _metaPill(
+    BuildContext context,
+    String text,
+    IconData icon, {
+    Color? color,
+  }) {
+    final tone = color ?? Theme.of(context).colorScheme.onSurfaceVariant;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(icon, size: 14, color: colors.onSurfaceVariant),
+        Icon(icon, size: 14, color: tone),
         const SizedBox(width: 4),
         Text(
           text,
           textDirection: _textDirectionOf(text),
-          style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
+          style: TextStyle(
+            color: tone,
+            fontSize: 12,
+            fontWeight: color == null ? null : FontWeight.w600,
+          ),
         ),
       ],
     );
@@ -4585,22 +4594,46 @@ class _SubscriberCard extends StatelessWidget {
                             ),
                           ),
                           const SizedBox(height: 2),
-                          Text.rich(
-                            TextSpan(
-                              children: [
-                                TextSpan(
-                                  text: s.user,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w500,
+                          // اليوزر والباقة نصّان مستقلان كلٌّ باتجاهه، حتى لا
+                          // ينقلب ترتيب يوزر لاتيني أو مختلط داخل سطر عربي.
+                          Row(
+                            children: [
+                              Flexible(
+                                flex: 3,
+                                child: Text(
+                                  s.user,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  textDirection: _textDirectionOf(s.user),
+                                  style: TextStyle(
+                                    color: colors.onSurface,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
                                   ),
                                 ),
-                                if (s.packageDisplay.trim().isNotEmpty)
-                                  TextSpan(text: ' · ${s.packageDisplay}'),
+                              ),
+                              if (s.packageDisplay.trim().isNotEmpty) ...[
+                                Text(
+                                  ' · ',
+                                  style: TextStyle(color: muted, fontSize: 12),
+                                ),
+                                Flexible(
+                                  flex: 2,
+                                  child: Text(
+                                    s.packageDisplay,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    textDirection: _textDirectionOf(
+                                      s.packageDisplay,
+                                    ),
+                                    style: TextStyle(
+                                      color: muted,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ),
                               ],
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(color: muted, fontSize: 12),
+                            ],
                           ),
                         ],
                       ),
@@ -4710,6 +4743,8 @@ class _SubscriberCard extends StatelessWidget {
                             context,
                             s.ip.trim(),
                             Icons.copy_rounded,
+                            // المتصل: IP بالأزرق كما في البطاقة السابقة.
+                            color: s.isOnline ? const Color(0xFF1E88E5) : null,
                           ),
                         ),
                       ),
@@ -4733,8 +4768,15 @@ class _SubscriberCard extends StatelessWidget {
                         child: const Text('تسديد'),
                       ),
                     const SizedBox(width: 4),
-                    FilledButton(
+                    FilledButton.icon(
                       onPressed: onActivate,
+                      // برق للتجديد ومثلث للتفعيل كما في البطاقة السابقة.
+                      icon: Icon(
+                        s.expired
+                            ? Icons.play_arrow_rounded
+                            : Icons.bolt_rounded,
+                        size: 17,
+                      ),
                       style: FilledButton.styleFrom(
                         backgroundColor: s.expired
                             ? AppColors.emerald
@@ -4742,12 +4784,12 @@ class _SubscriberCard extends StatelessWidget {
                         foregroundColor: Colors.white,
                         visualDensity: VisualDensity.compact,
                         minimumSize: const Size(0, 36),
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(12),
                         ),
                       ),
-                      child: Text(
+                      label: Text(
                         s.expired ? 'تفعيل' : 'تجديد',
                         style: const TextStyle(
                           fontSize: 13,

@@ -82,6 +82,27 @@ void main() {
     expect(find.textContaining(' · عليه'), findsNothing);
   });
 
+  testWidgets('the username is its own text and the buttons carry icons', (
+    tester,
+  ) async {
+    await pumpList(tester);
+    // اليوزر نص مستقل باتجاهه، لا مدموجاً مع الباقة في سطر واحد.
+    expect(find.text('سالم@test'), findsOneWidget);
+    expect(find.byIcon(Icons.bolt_rounded), findsNWidgets(2));
+    expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
+  });
+
+  testWidgets('the IP is blue only for an online subscriber', (tester) async {
+    AppStore.subscribers.first.liveOnline = true;
+    await pumpList(tester);
+    final ips = tester
+        .widgetList<Text>(find.text('100.74.18.165'))
+        .map((t) => t.style?.color)
+        .toList();
+    expect(ips.where((c) => c == const Color(0xFF1E88E5)).length, 1);
+    expect(ips.length, 3);
+  });
+
   testWidgets('no floating add button over the list', (tester) async {
     await pumpList(tester);
     expect(find.byType(FloatingActionButton), findsNothing);

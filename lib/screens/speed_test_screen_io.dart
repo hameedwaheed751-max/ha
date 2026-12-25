@@ -2,6 +2,8 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+
+import '../theme/speed_palette.dart';
 import 'package:flutter_network_speed_test/flutter_network_speed_test.dart';
 
 import '../services/speed_test_history.dart';
@@ -15,6 +17,8 @@ class SpeedTestScreen extends StatefulWidget {
 }
 
 class _SpeedTestScreenState extends State<SpeedTestScreen> {
+  SpeedPalette get _sp => SpeedPalette.of(context);
+
   bool _isTesting = false;
   bool _cancelled = false;
   int _testRun = 0;
@@ -217,14 +221,14 @@ class _SpeedTestScreenState extends State<SpeedTestScreen> {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
-        backgroundColor: const Color(0xFF032420),
+        backgroundColor: _sp.bg,
         appBar: AppBar(
-          backgroundColor: const Color(0xFF032420),
-          foregroundColor: Colors.white,
+          backgroundColor: _sp.bg,
+          foregroundColor: _sp.text,
           elevation: 0,
-          title: const Text(
+          title: Text(
             'اختبار السرعة',
-            style: TextStyle(fontWeight: FontWeight.w900),
+            style: TextStyle(fontWeight: FontWeight.w900, color: _sp.text),
           ),
           centerTitle: true,
         ),
@@ -278,7 +282,7 @@ class _SpeedTestScreenState extends State<SpeedTestScreen> {
                                 _upload,
                                 'Mbps',
                                 _speedScale(_upload),
-                                const Color(0xFF7CF0C9),
+                                _sp.accentSoft,
                                 false,
                               ),
                             ),
@@ -291,10 +295,7 @@ class _SpeedTestScreenState extends State<SpeedTestScreen> {
                       Text(
                         _error!,
                         textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          color: Color(0xFFFF829F),
-                          fontSize: 12,
-                        ),
+                        style: TextStyle(color: _sp.error, fontSize: 12),
                       ),
                     ],
                     const SizedBox(height: 28),
@@ -318,11 +319,8 @@ class _SpeedTestScreenState extends State<SpeedTestScreen> {
                                       : 'إعادة الاختبار'),
                           ),
                           style: OutlinedButton.styleFrom(
-                            foregroundColor: Colors.white,
-                            side: const BorderSide(
-                              color: Color(0xFF7FA89B),
-                              width: 1.4,
-                            ),
+                            foregroundColor: _sp.text,
+                            side: BorderSide(color: _sp.buttonSide, width: 1.4),
                             padding: const EdgeInsets.symmetric(
                               horizontal: 28,
                               vertical: 14,
@@ -357,10 +355,7 @@ class _SpeedTestScreenState extends State<SpeedTestScreen> {
                     Text(
                       _isTesting ? 'جارٍ إجراء الاختبار...' : _stage,
                       textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        color: Color(0xFF9FC9BC),
-                        fontSize: 12,
-                      ),
+                      style: TextStyle(color: _sp.muted, fontSize: 12),
                     ),
                     const SizedBox(height: 10),
                     ClipRRect(
@@ -368,8 +363,8 @@ class _SpeedTestScreenState extends State<SpeedTestScreen> {
                       child: LinearProgressIndicator(
                         value: _overallProgress,
                         minHeight: 8,
-                        backgroundColor: const Color(0xFF0C3A32),
-                        color: const Color(0xFF7CF0C9),
+                        backgroundColor: _sp.track,
+                        color: _sp.accentSoft,
                       ),
                     ),
                     if (_history.isNotEmpty) ...[
@@ -391,24 +386,24 @@ class _SpeedTestScreenState extends State<SpeedTestScreen> {
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: const Color(0xFF0A3A30),
+        color: _sp.panelStrong,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: const Color(0xFF0F7A55)),
-        boxShadow: const [BoxShadow(color: Color(0x5535D3A4), blurRadius: 26)],
+        boxShadow: [BoxShadow(color: _sp.shadow, blurRadius: 26)],
       ),
       child: Column(
         children: [
           Icon(
             _isTesting ? Icons.speed_rounded : Icons.network_check_rounded,
-            color: const Color(0xFF35D3A4),
+            color: _sp.accent,
             size: 52,
           ),
           const SizedBox(height: 8),
           Text(
             _stage,
             textAlign: TextAlign.center,
-            style: const TextStyle(
-              color: Colors.white,
+            style: TextStyle(
+              color: _sp.text,
               fontSize: 18,
               fontWeight: FontWeight.w900,
             ),
@@ -417,12 +412,12 @@ class _SpeedTestScreenState extends State<SpeedTestScreen> {
           Text(
             _stageHint,
             textAlign: TextAlign.center,
-            style: const TextStyle(color: Color(0xFF9FC9BC), fontSize: 12),
+            style: TextStyle(color: _sp.muted, fontSize: 12),
           ),
           const SizedBox(height: 12),
           Text(
             '$percent%',
-            style: const TextStyle(color: Color(0xFF7CF0C9), fontSize: 16),
+            style: TextStyle(color: _sp.accentSoft, fontSize: 16),
           ),
           const SizedBox(height: 10),
           ClipRRect(
@@ -430,8 +425,8 @@ class _SpeedTestScreenState extends State<SpeedTestScreen> {
             child: LinearProgressIndicator(
               value: _overallProgress,
               minHeight: 7,
-              backgroundColor: const Color(0xFF0E4438),
-              color: const Color(0xFF35D3A4),
+              backgroundColor: _sp.track,
+              color: _sp.accent,
             ),
           ),
         ],
@@ -443,16 +438,16 @@ class _SpeedTestScreenState extends State<SpeedTestScreen> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 18),
       decoration: BoxDecoration(
-        color: const Color(0xFF082D27),
+        color: _sp.panel,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFF1F5A4C)),
+        border: Border.all(color: _sp.border),
       ),
       child: Row(
         children: [
           Expanded(
             child: _networkItem(Icons.language_rounded, 'عنوان IP', _localIp),
           ),
-          Container(width: 1, height: 42, color: const Color(0xFF1F5A4C)),
+          Container(width: 1, height: 42, color: _sp.border),
           Expanded(
             child: _networkItem(
               Icons.signal_cellular_alt_rounded,
@@ -460,7 +455,7 @@ class _SpeedTestScreenState extends State<SpeedTestScreen> {
               _networkName,
             ),
           ),
-          Container(width: 1, height: 42, color: const Color(0xFF1F5A4C)),
+          Container(width: 1, height: 42, color: _sp.border),
           Expanded(
             child: _networkItem(
               Icons.public_rounded,
@@ -479,15 +474,15 @@ class _SpeedTestScreenState extends State<SpeedTestScreen> {
         Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, color: const Color(0xFF7CF0C9), size: 18),
+            Icon(icon, color: _sp.accentSoft, size: 18),
             const SizedBox(width: 6),
             Flexible(
               child: Text(
                 value,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: Colors.white,
+                style: TextStyle(
+                  color: _sp.text,
                   fontSize: 13,
                   fontWeight: FontWeight.w700,
                 ),
@@ -496,10 +491,7 @@ class _SpeedTestScreenState extends State<SpeedTestScreen> {
           ],
         ),
         const SizedBox(height: 6),
-        Text(
-          label,
-          style: const TextStyle(color: Color(0xFF9FC9BC), fontSize: 10),
-        ),
+        Text(label, style: TextStyle(color: _sp.muted, fontSize: 10)),
       ],
     );
   }
@@ -518,14 +510,14 @@ class _SpeedTestScreenState extends State<SpeedTestScreen> {
       'جيد' => const Color(0xFFFFCF25),
       'متوسط' => const Color(0xFFFF8A34),
       'ضعيف' => const Color(0xFFE74B55),
-      _ => const Color(0xFF3E5E55),
+      _ => _sp.track,
     };
     return Column(
       children: [
         Text(
           title,
-          style: const TextStyle(
-            color: Colors.white,
+          style: TextStyle(
+            color: _sp.text,
             fontSize: 15,
             fontWeight: FontWeight.w700,
           ),
@@ -544,6 +536,7 @@ class _SpeedTestScreenState extends State<SpeedTestScreen> {
                   painter: _GaugePainter(
                     progress: (animatedValue / maximum).clamp(0, 1),
                     color: color,
+                    trackColor: _sp.border,
                   ),
                   child: Center(
                     child: Padding(
@@ -556,8 +549,8 @@ class _SpeedTestScreenState extends State<SpeedTestScreen> {
                               value == null
                                   ? '--'
                                   : animatedValue.toStringAsFixed(1),
-                              style: const TextStyle(
-                                color: Colors.white,
+                              style: TextStyle(
+                                color: _sp.text,
                                 fontSize: 29,
                                 fontWeight: FontWeight.w900,
                               ),
@@ -566,10 +559,7 @@ class _SpeedTestScreenState extends State<SpeedTestScreen> {
                           FittedBox(
                             child: Text(
                               unit,
-                              style: const TextStyle(
-                                color: Color(0xFF9FC9BC),
-                                fontSize: 14,
-                              ),
+                              style: TextStyle(color: _sp.muted, fontSize: 14),
                             ),
                           ),
                         ],
@@ -592,8 +582,11 @@ class _SpeedTestScreenState extends State<SpeedTestScreen> {
           child: Text(
             rating,
             textAlign: TextAlign.center,
-            style: const TextStyle(
-              color: Color(0xFF041C18),
+            style: TextStyle(
+              // قبل القياس الشارة بلون المسار، فنصّها بلون الوصف المناسب للوضع.
+              color: rating == 'بانتظار القياس'
+                  ? _sp.muted
+                  : const Color(0xFF041C18),
               fontWeight: FontWeight.w900,
             ),
           ),
@@ -626,10 +619,15 @@ class _SpeedTestScreenState extends State<SpeedTestScreen> {
 }
 
 class _GaugePainter extends CustomPainter {
-  const _GaugePainter({required this.progress, required this.color});
+  const _GaugePainter({
+    required this.progress,
+    required this.color,
+    required this.trackColor,
+  });
 
   final double progress;
   final Color color;
+  final Color trackColor;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -639,7 +637,7 @@ class _GaugePainter extends CustomPainter {
     const sweepAngle = math.pi * 1.5;
     final rect = Rect.fromCircle(center: center, radius: radius);
     final track = Paint()
-      ..color = const Color(0xFF1F5A4C)
+      ..color = trackColor
       ..style = PaintingStyle.stroke
       ..strokeWidth = 10
       ..strokeCap = StrokeCap.round;
@@ -662,5 +660,7 @@ class _GaugePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _GaugePainter oldDelegate) =>
-      oldDelegate.progress != progress || oldDelegate.color != color;
+      oldDelegate.progress != progress ||
+      oldDelegate.color != color ||
+      oldDelegate.trackColor != trackColor;
 }
