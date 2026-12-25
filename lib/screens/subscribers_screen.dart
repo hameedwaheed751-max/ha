@@ -2019,15 +2019,10 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
                   Navigator.pop(ctx);
                   phoneCall(s);
                 }),
-                _op(
-                  Icons.chat_rounded,
-                  const Color(0xFF2E7D32),
-                  'رسائل واتساب',
-                  () {
-                    Navigator.pop(ctx);
-                    messageTemplates(s);
-                  },
-                ),
+                _op(Icons.chat_rounded, AppColors.emerald, 'رسائل واتساب', () {
+                  Navigator.pop(ctx);
+                  messageTemplates(s);
+                }),
                 _op(Icons.receipt_long_rounded, Colors.blue, 'طباعة الوصل', () {
                   Navigator.pop(ctx);
                   Navigator.push(
@@ -2103,28 +2098,28 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
       floatingLabelStyle: TextStyle(color: colors.primary),
       prefixIcon: Icon(
         icon,
-        color: isDark ? const Color(0xFF86EFAC) : const Color(0xFF2E7D32),
+        color: isDark ? AppColors.mint : AppColors.emerald,
       ),
       filled: true,
       fillColor: isDark
-          ? const Color(0xFF1E293B)
+          ? AppColors.darkSurface
           : colors.surfaceContainerHighest,
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
         borderSide: BorderSide(
-          color: isDark ? const Color(0xFF475569) : Colors.green.shade200,
+          color: isDark ? AppColors.darkLine : AppColors.mintSoft,
         ),
       ),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
         borderSide: BorderSide(
-          color: isDark ? const Color(0xFF475569) : Colors.green.shade200,
+          color: isDark ? AppColors.darkLine : AppColors.mintSoft,
           width: 1.2,
         ),
       ),
       focusedBorder: const OutlineInputBorder(
         borderRadius: BorderRadius.all(Radius.circular(14)),
-        borderSide: BorderSide(color: Color(0xFF2E7D32), width: 2),
+        borderSide: BorderSide(color: AppColors.emerald, width: 2),
       ),
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
     );
@@ -3212,9 +3207,9 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
                       dropdownColor: Theme.of(
                         context,
                       ).colorScheme.surfaceContainer,
-                      iconEnabledColor: const Color(0xFF2E7D32),
+                      iconEnabledColor: AppColors.emerald,
                       style: const TextStyle(
-                        color: Color(0xFF2E7D32),
+                        color: AppColors.emerald,
                         fontWeight: FontWeight.w600,
                       ),
                       items:
@@ -3244,9 +3239,9 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
                       dropdownColor: Theme.of(
                         context,
                       ).colorScheme.surfaceContainer,
-                      iconEnabledColor: const Color(0xFF2E7D32),
+                      iconEnabledColor: AppColors.emerald,
                       style: const TextStyle(
-                        color: Color(0xFF2E7D32),
+                        color: AppColors.emerald,
                         fontWeight: FontWeight.w600,
                       ),
                       items: const ['الكل', 'متصل', 'غير متصل']
@@ -3267,9 +3262,9 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
                       dropdownColor: Theme.of(
                         context,
                       ).colorScheme.surfaceContainer,
-                      iconEnabledColor: const Color(0xFF2E7D32),
+                      iconEnabledColor: AppColors.emerald,
                       style: const TextStyle(
-                        color: Color(0xFF2E7D32),
+                        color: AppColors.emerald,
                         fontWeight: FontWeight.w600,
                       ),
                       items: ['الكل', ...packages]
@@ -3289,9 +3284,9 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
                       dropdownColor: Theme.of(
                         context,
                       ).colorScheme.surfaceContainer,
-                      iconEnabledColor: const Color(0xFF2E7D32),
+                      iconEnabledColor: AppColors.emerald,
                       style: const TextStyle(
-                        color: Color(0xFF2E7D32),
+                        color: AppColors.emerald,
                         fontWeight: FontWeight.w600,
                       ),
                       items: ['الكل', ...parents]
@@ -3612,7 +3607,7 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
   }
 
   Widget _viewButton(bool cards, IconData icon, String tooltip, bool active) {
-    const green = Color(0xFF0E6B39);
+    const green = AppColors.emerald;
     return IconButton(
       tooltip: tooltip,
       visualDensity: VisualDensity.compact,
@@ -3768,7 +3763,7 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
     final data = _filteredSubscribers;
     final useCards = _cardView ?? MediaQuery.sizeOf(context).width < 520;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final greenSoft = const Color(0xFFD8F3DC);
+    final greenSoft = const Color(0xFFE7F4EE);
     final dataSource = _SubscribersDataSource(
       context: context,
       data: data,
@@ -3962,19 +3957,12 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
           selectedIndex: DashboardBottomBar.subscribersIndex,
           onSelected: _onBottomNavigation,
         ),
-        floatingActionButton: FloatingActionButton.extended(
-          heroTag: 'subscribers-add',
-          onPressed: add,
-          icon: const Icon(Icons.person_add_alt_1_rounded),
-          label: const Text('مشترك جديد'),
-        ),
         body: Scrollbar(
           controller: _verticalScrollController,
           thumbVisibility: true,
           child: SingleChildScrollView(
             controller: _verticalScrollController,
-            // مساحة تحت آخر بطاقة حتى لا يغطيها زر «مشترك جديد».
-            padding: const EdgeInsets.only(bottom: 88),
+            padding: const EdgeInsets.only(bottom: 24),
             child: Column(
               children: [
                 _screenHeader(),
@@ -4052,7 +4040,7 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
                             dataTableTheme: DataTableThemeData(
                               headingRowColor: WidgetStateProperty.all(
                                 isDark
-                                    ? const Color(0xFF263449)
+                                    ? AppColors.darkLine
                                     : greenSoft.withValues(alpha: 0.85),
                               ),
                               headingRowHeight: 56,
@@ -4061,8 +4049,8 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
                               dividerThickness: 1,
                               headingTextStyle: TextStyle(
                                 color: isDark
-                                    ? const Color(0xFF86D18F)
-                                    : const Color(0xFF2E7D32),
+                                    ? AppColors.mint
+                                    : AppColors.emerald,
                                 fontWeight: FontWeight.bold,
                               ),
                             ),
@@ -4449,6 +4437,34 @@ class _SubscriberCard extends StatelessWidget {
     );
   }
 
+  /// حالة الاتصال نصاً ظاهراً: «متصل» بنقطة خضراء أو «غير متصل» بنقطة رمادية.
+  Widget _connectionPill(BuildContext context, bool online) {
+    final colors = Theme.of(context).colorScheme;
+    final color = online ? const Color(0xFF16A34A) : colors.onSurfaceVariant;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: online ? const Color(0xFF22C55E) : const Color(0xFFB0BEC5),
+          ),
+        ),
+        const SizedBox(width: 5),
+        Text(
+          online ? 'متصل' : 'غير متصل',
+          style: TextStyle(
+            color: color,
+            fontSize: 12,
+            fontWeight: online ? FontWeight.w700 : FontWeight.w500,
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _metaPill(BuildContext context, String text, IconData icon) {
     final colors = Theme.of(context).colorScheme;
     return Row(
@@ -4580,16 +4596,6 @@ class _SubscriberCard extends StatelessWidget {
                                 ),
                                 if (s.packageDisplay.trim().isNotEmpty)
                                   TextSpan(text: ' · ${s.packageDisplay}'),
-                                if (hasDebt)
-                                  TextSpan(
-                                    text: ' · عليه ${moneyText(s.remaining)}',
-                                    style: TextStyle(
-                                      color: isDark
-                                          ? const Color(0xFFFF8E9E)
-                                          : AppColors.redInk,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
                               ],
                             ),
                             maxLines: 1,
@@ -4600,27 +4606,58 @@ class _SubscriberCard extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: isDark
-                            ? palette.$2.withValues(alpha: 0.28)
-                            : palette.$1,
-                        borderRadius: BorderRadius.circular(99),
-                      ),
-                      child: Text(
-                        _statusText(s),
-                        style: TextStyle(
-                          color: isDark
-                              ? Color.lerp(palette.$2, Colors.white, 0.6)
-                              : palette.$2,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: isDark
+                                ? palette.$2.withValues(alpha: 0.28)
+                                : palette.$1,
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                          child: Text(
+                            _statusText(s),
+                            style: TextStyle(
+                              color: isDark
+                                  ? Color.lerp(palette.$2, Colors.white, 0.6)
+                                  : palette.$2,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
                         ),
-                      ),
+                        // الدين شارة مستقلة حمراء حتى لا يختفي مع طول السطر.
+                        if (hasDebt)
+                          Container(
+                            key: ValueKey('debt-${s.subscriberId}'),
+                            margin: const EdgeInsets.only(top: 5),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: isDark
+                                  ? AppColors.red.withValues(alpha: 0.22)
+                                  : const Color(0xFFFDE8E8),
+                              borderRadius: BorderRadius.circular(99),
+                            ),
+                            child: Text(
+                              'دين ${moneyText(s.remaining)}',
+                              style: TextStyle(
+                                color: isDark
+                                    ? const Color(0xFFFF8E9E)
+                                    : AppColors.redInk,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
                   ],
                 ),
@@ -4637,49 +4674,51 @@ class _SubscriberCard extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 8),
-                Row(
+                // سطر المعلومات بعرض البطاقة كاملاً، والأزرار في سطر مستقل تحته.
+                Wrap(
+                  spacing: 14,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    Expanded(
-                      child: Wrap(
-                        spacing: 12,
-                        runSpacing: 4,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          _metaPill(context, end, Icons.event_rounded),
-                          // الموجود في أكثر من ساس: الضغط يختار الساس المرجع.
-                          if (s.inSeveralSas)
-                            InkWell(
-                              key: ValueKey('pick-sas-${s.subscriberId}'),
-                              onTap: onPickSas,
-                              borderRadius: BorderRadius.circular(14),
-                              child: _pill(
-                                '${SasSettings.labelFor(s.sasAccount)} ▾ (${s.sasPresence.length} ساس)',
-                                Icons.alt_route_rounded,
-                                Colors.indigo,
-                              ),
-                            )
-                          else if (s.sasAccount.isNotEmpty)
-                            _metaPill(
-                              context,
-                              SasSettings.labelFor(s.sasAccount),
-                              Icons.dns_rounded,
-                            ),
-                          if (hasIp)
-                            InkWell(
-                              onTap: () => _copyIp(context),
-                              borderRadius: BorderRadius.circular(8),
-                              child: Tooltip(
-                                message: 'نسخ IP',
-                                child: _metaPill(
-                                  context,
-                                  s.ip.trim(),
-                                  Icons.copy_rounded,
-                                ),
-                              ),
-                            ),
-                        ],
+                    _connectionPill(context, s.isOnline),
+                    _metaPill(context, end, Icons.event_rounded),
+                    // الموجود في أكثر من ساس: الضغط يختار الساس المرجع.
+                    if (s.inSeveralSas)
+                      InkWell(
+                        key: ValueKey('pick-sas-${s.subscriberId}'),
+                        onTap: onPickSas,
+                        borderRadius: BorderRadius.circular(14),
+                        child: _pill(
+                          '${SasSettings.labelFor(s.sasAccount)} ▾ (${s.sasPresence.length} ساس)',
+                          Icons.alt_route_rounded,
+                          Colors.indigo,
+                        ),
+                      )
+                    else if (s.sasAccount.isNotEmpty)
+                      _metaPill(
+                        context,
+                        SasSettings.labelFor(s.sasAccount),
+                        Icons.dns_rounded,
                       ),
-                    ),
+                    if (hasIp)
+                      InkWell(
+                        onTap: () => _copyIp(context),
+                        borderRadius: BorderRadius.circular(8),
+                        child: Tooltip(
+                          message: 'نسخ IP',
+                          child: _metaPill(
+                            context,
+                            s.ip.trim(),
+                            Icons.copy_rounded,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
                     if (hasDebt)
                       TextButton(
                         onPressed: onPay,
@@ -4890,7 +4929,7 @@ class _SubscribersDataSource extends DataTableSource {
               decoration: BoxDecoration(
                 color: s.remaining > 0.0001
                     ? const Color(0xFFFFEBEE)
-                    : const Color(0xFFE8F5E9),
+                    : const Color(0xFFE7F4EE),
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(
                   color: s.remaining > 0.0001
@@ -4909,7 +4948,7 @@ class _SubscribersDataSource extends DataTableSource {
                     size: 16,
                     color: s.remaining > 0.0001
                         ? const Color(0xFFC62828)
-                        : const Color(0xFF2E7D32),
+                        : AppColors.emerald,
                   ),
                   const SizedBox(width: 6),
                   Flexible(
@@ -4923,7 +4962,7 @@ class _SubscribersDataSource extends DataTableSource {
                         fontSize: 12,
                         color: s.remaining > 0.0001
                             ? const Color(0xFFC62828)
-                            : const Color(0xFF2E7D32),
+                            : AppColors.emerald,
                       ),
                     ),
                   ),

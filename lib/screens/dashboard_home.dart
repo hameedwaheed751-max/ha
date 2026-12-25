@@ -48,8 +48,9 @@ extension _DashboardHome on _DashboardScreenState {
   String _shortMoney(double v) {
     String trim(String s) =>
         s.contains('.') ? s.replaceFirst(RegExp(r'\.?0+$'), '') : s;
-    if (v.abs() >= 1000000)
+    if (v.abs() >= 1000000) {
       return '${trim((v / 1000000).toStringAsFixed(2))} مليون';
+    }
     if (v.abs() >= 10000) return '${trim((v / 1000).toStringAsFixed(0))} ألف';
     return moneyText(v);
   }
@@ -471,21 +472,17 @@ extension _DashboardHome on _DashboardScreenState {
     );
   }
 
-  /// الشريط الذهبي: مجموع أرصدة الشركات المربوطة ونقاطها؛ الضغط يفتح التفصيل.
+  /// الشريط الذهبي: «الرصيد» برقم واحد هو رصيد الساس الرئيسي (أول ساس مربوط)
+  /// ونقاطه، بلا رصيد ساس ثانٍ؛ الضغط يفتح التفصيل.
   Widget _walletStrip() {
     final items = providerWallets?.items ?? const <ProviderWallet>[];
-    final balances = items.where((w) => w.balance != null);
-    final points = items.where((w) => w.rewardPoints != null);
-    final balanceText = sasWalletLoading && balances.isEmpty
+    final main = items.where((w) => w.balance != null).firstOrNull;
+    final balanceText = sasWalletLoading && main == null
         ? '…'
-        : balances.isEmpty
+        : main == null
         ? '—'
-        : _money(balances.fold<double>(0, (s, w) => s + w.balance!));
-    final pointsText = points.isEmpty
-        ? null
-        : points
-              .fold<double>(0, (s, w) => s + w.rewardPoints!)
-              .toStringAsFixed(0);
+        : _money(main.balance!);
+    final pointsText = main?.rewardPoints?.toStringAsFixed(0);
     return Padding(
       padding: const EdgeInsets.only(top: 10),
       child: Material(
@@ -512,7 +509,7 @@ extension _DashboardHome on _DashboardScreenState {
                 Expanded(
                   child: Text.rich(
                     TextSpan(
-                      text: items.length > 1 ? 'أرصدة الشركات ' : 'رصيد ساس ',
+                      text: 'الرصيد ',
                       children: [
                         TextSpan(
                           text: balanceText,

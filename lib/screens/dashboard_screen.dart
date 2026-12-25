@@ -475,7 +475,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       child: Container(
         decoration: BoxDecoration(
           color: Theme.of(context).brightness == Brightness.dark
-              ? const Color(0xFF1E293B)
+              ? AppColors.darkSurface
               : Colors.white,
           borderRadius: BorderRadius.circular(20),
           border: Border.all(
@@ -663,7 +663,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                               decoration: BoxDecoration(
                                 gradient: const LinearGradient(
                                   colors: [
-                                    Color(0xFF2E7D32),
+                                    AppColors.emerald,
                                     Color(0xFF1F5D2F),
                                   ],
                                   begin: Alignment.topLeft,
@@ -1115,10 +1115,10 @@ class _DashboardScreenState extends State<DashboardScreen>
             width: 40,
             height: 40,
             decoration: BoxDecoration(
-              color: const Color(0xFF2E7D32).withValues(alpha: 0.12),
+              color: AppColors.emerald.withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(12),
             ),
-            child: Icon(icon, color: const Color(0xFF2E7D32), size: 20),
+            child: Icon(icon, color: AppColors.emerald, size: 20),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -1159,7 +1159,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       padding: const EdgeInsets.only(bottom: 10),
       child: Row(
         children: [
-          Icon(icon, size: 19, color: const Color(0xFF2E7D32)),
+          Icon(icon, size: 19, color: AppColors.emerald),
           const SizedBox(width: 8),
           Text(
             title,
@@ -1207,7 +1207,7 @@ class _DashboardScreenState extends State<DashboardScreen>
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: Color(0xFF2E7D32), width: 1.4),
+          borderSide: const BorderSide(color: AppColors.emerald, width: 1.4),
         ),
       ),
     );
@@ -1390,7 +1390,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       margin: const EdgeInsets.only(top: 14),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF334155) : const Color(0xFFF8FAFC),
+        color: isDark ? AppColors.darkLine : const Color(0xFFF8FAFC),
         borderRadius: BorderRadius.circular(14),
         border: Border(left: BorderSide(color: statusColor, width: 4)),
         boxShadow: [
@@ -1479,7 +1479,7 @@ class _DashboardScreenState extends State<DashboardScreen>
           bottomLeft: Radius.circular(22),
         ),
       ),
-      backgroundColor: isDark ? const Color(0xFF0F172A) : Colors.white,
+      backgroundColor: isDark ? AppColors.darkCanvas : Colors.white,
       child: SafeArea(
         child: Directionality(
           textDirection: TextDirection.rtl,
@@ -2776,7 +2776,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     VoidCallback onTap,
   ) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final greenTone = const Color(0xFF2E7D32);
+    final greenTone = AppColors.emerald;
     final accent = color == greenTone ? greenTone : color;
 
     return InkWell(
@@ -3951,7 +3951,7 @@ class _DebtsTableScreenState extends State<DebtsTableScreen> {
   @override
   Widget build(BuildContext context) {
     final q = _debtQuery.trim().toLowerCase();
-    final green = const Color(0xFF2E7D32);
+    final green = AppColors.emerald;
     final greenSoft = const Color(0xFFD8F3DC);
     final debtorsCount = AppStore.subscribers
         .where((s) => s.remaining > 0.0001)
@@ -4006,7 +4006,7 @@ class _DebtsTableScreenState extends State<DebtsTableScreen> {
           flexibleSpace: Stack(
             fit: StackFit.expand,
             children: [
-              const ColoredBox(color: Color(0xFF2E7D32)),
+              const ColoredBox(color: AppColors.emerald),
               Image.asset(
                 'assets/reference/NetAgent_Glossy_Green_3D.png',
                 fit: BoxFit.cover,

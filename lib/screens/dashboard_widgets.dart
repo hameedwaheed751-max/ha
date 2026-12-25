@@ -147,7 +147,7 @@ class DashboardSectionTitle extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     return Row(
       children: [
-        Icon(icon, color: color ?? const Color(0xFF2E7D32), size: 20),
+        Icon(icon, color: color ?? AppColors.emerald, size: 20),
         const SizedBox(width: 7),
         Text(
           title,
@@ -188,7 +188,7 @@ class DashboardMetricCard extends StatelessWidget {
       constraints: BoxConstraints(minHeight: minHeight),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF1E293B) : Colors.white,
+        color: isDark ? AppColors.darkSurface : Colors.white,
         borderRadius: BorderRadius.circular(18),
         border: Border.all(
           color: isDark
@@ -304,7 +304,7 @@ class DashboardStatCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final surface = isDark ? const Color(0xFF1E293B) : Colors.white;
+    final surface = isDark ? AppColors.darkSurface : Colors.white;
     final radius = BorderRadius.circular(18);
 
     return Material(

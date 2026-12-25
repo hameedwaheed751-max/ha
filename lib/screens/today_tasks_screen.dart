@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../models.dart';
+import '../theme/app_design.dart';
 
 enum _DailyTaskFilter { all, activation, payment, debtAdded, debtRemoved }
 
@@ -76,7 +77,7 @@ class _TodayTasksScreenState extends State<TodayTasksScreen> {
           flexibleSpace: Stack(
             fit: StackFit.expand,
             children: [
-              const ColoredBox(color: Color(0xFF2E7D32)),
+              const ColoredBox(color: AppColors.emerald),
               Image.asset(
                 'assets/reference/NetAgent_Glossy_Green_3D.png',
                 fit: BoxFit.cover,

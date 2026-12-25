@@ -69,6 +69,24 @@ void main() {
     expect(find.text('بقي يومان'), findsOneWidget);
   });
 
+  testWidgets('cards show connection state and a separate debt pill', (
+    tester,
+  ) async {
+    AppStore.subscribers.first
+      ..liveOnline = true
+      ..carriedDebt = 25000;
+    await pumpList(tester);
+    expect(find.text('متصل'), findsOneWidget);
+    expect(find.text('غير متصل'), findsNWidgets(2));
+    expect(find.text('دين ${moneyText(25000)}'), findsOneWidget);
+    expect(find.textContaining(' · عليه'), findsNothing);
+  });
+
+  testWidgets('no floating add button over the list', (tester) async {
+    await pumpList(tester);
+    expect(find.byType(FloatingActionButton), findsNothing);
+  });
+
   testWidgets('the view toggle switches to the table', (tester) async {
     await pumpList(tester);
     await tester.tap(find.byTooltip('عرض الجدول'));

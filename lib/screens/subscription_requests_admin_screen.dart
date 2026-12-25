@@ -10,6 +10,7 @@ import '../services/subscription_request_service.dart';
 import '../services/trial_guard_service.dart';
 import '../services/whatsapp_notification_dispatcher.dart';
 import '../widgets/agent_whatsapp_button.dart';
+import '../theme/app_design.dart';
 import '../widgets/deleted_agent_login_button.dart';
 
 enum _AdminAction {
@@ -565,7 +566,7 @@ class _SubscriptionRequestsAdminScreenState
         '${ended ? 'انتهى الاشتراك' : 'ينتهي الاشتراك'}: ${_dateText(end)}',
         style: TextStyle(
           fontWeight: FontWeight.w700,
-          color: ended ? const Color(0xFFC62828) : const Color(0xFF2E7D32),
+          color: ended ? const Color(0xFFC62828) : AppColors.emerald,
         ),
       );
     },
@@ -818,7 +819,7 @@ class _SubscriptionRequestsAdminScreenState
                       icon: const Icon(Icons.check_circle_rounded),
                       label: const Text('قبول'),
                       style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xFF2E7D32),
+                        backgroundColor: AppColors.emerald,
                         foregroundColor: Colors.white,
                       ),
                     ),
@@ -976,7 +977,7 @@ class _SubscriptionRequestsAdminScreenState
   Color _statusColor(String status) {
     switch (status) {
       case 'approved':
-        return const Color(0xFF2E7D32);
+        return AppColors.emerald;
       case 'rejected':
         return const Color(0xFFC62828);
       default:

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../models.dart';
+import '../theme/app_design.dart';
 import '../services/provider_wallets.dart';
 
 /// لوحة أرصدة الشركات في الداشبورد: صف لكل شركة مربوطة، بتنسيق موحّد،
@@ -60,7 +61,7 @@ class ProviderWalletsView extends StatelessWidget {
       margin: const EdgeInsets.symmetric(vertical: 4),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
-        color: dark ? const Color(0xFF1E293B) : Colors.white,
+        color: dark ? AppColors.darkSurface : Colors.white,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: color.withValues(alpha: 0.28)),
       ),

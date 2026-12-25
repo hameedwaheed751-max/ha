@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../models.dart';
 import '../sas_api_service.dart';
+import '../theme/app_design.dart';
 import '../services/subscriber_financial_ledger.dart';
 
 class AddSubscriberScreen extends StatefulWidget {
@@ -321,28 +322,28 @@ class _AddSubscriberScreenState extends State<AddSubscriberScreen> {
       floatingLabelStyle: TextStyle(color: colors.primary),
       prefixIcon: Icon(
         icon,
-        color: isDark ? const Color(0xFF86EFAC) : const Color(0xFF2E7D32),
+        color: isDark ? AppColors.mint : AppColors.emerald,
       ),
       filled: true,
       fillColor: isDark
-          ? const Color(0xFF1E293B)
+          ? AppColors.darkSurface
           : colors.surfaceContainerHighest,
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
         borderSide: BorderSide(
-          color: isDark ? const Color(0xFF475569) : Colors.green.shade200,
+          color: isDark ? AppColors.darkLine : AppColors.mintSoft,
         ),
       ),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
         borderSide: BorderSide(
-          color: isDark ? const Color(0xFF475569) : Colors.green.shade200,
+          color: isDark ? AppColors.darkLine : AppColors.mintSoft,
           width: 1.2,
         ),
       ),
       focusedBorder: const OutlineInputBorder(
         borderRadius: BorderRadius.all(Radius.circular(14)),
-        borderSide: BorderSide(color: Color(0xFF2E7D32), width: 2),
+        borderSide: BorderSide(color: AppColors.emerald, width: 2),
       ),
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
     );
@@ -360,7 +361,7 @@ class _AddSubscriberScreenState extends State<AddSubscriberScreen> {
         flexibleSpace: Stack(
           fit: StackFit.expand,
           children: [
-            const ColoredBox(color: Color(0xFF2E7D32)),
+            const ColoredBox(color: AppColors.emerald),
             Image.asset(
               'assets/reference/NetAgent_Glossy_Green_3D.png',
               fit: BoxFit.cover,
@@ -491,10 +492,7 @@ class _AddSubscriberScreenState extends State<AddSubscriberScreen> {
               TextField(
                 controller: paymentDate,
                 textAlign: TextAlign.right,
-                decoration: dec(
-                  'تاريخ التسديد',
-                  Icons.event_available_rounded,
-                ),
+                decoration: dec('تاريخ التسديد', Icons.event_available_rounded),
               ),
             ],
             const SizedBox(height: 12),
