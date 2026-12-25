@@ -472,16 +472,19 @@ extension _DashboardHome on _DashboardScreenState {
     );
   }
 
-  /// الشريط الذهبي: «الرصيد» برقم واحد هو رصيد الساس الرئيسي (أول ساس مربوط)
-  /// ونقاطه، بلا رصيد ساس ثانٍ؛ الضغط يفتح التفصيل.
+  /// الشريط الذهبي: «الرصيد» ثم رصيد كل ساس برقمه (باسمه المختصر إن كانت
+  /// أكثر من ساس) ونقاط الرئيسي؛ الضغط يفتح تفصيل بقية الشركات.
   Widget _walletStrip() {
-    final items = providerWallets?.items ?? const <ProviderWallet>[];
-    final main = items.where((w) => w.balance != null).firstOrNull;
-    final balanceText = sasWalletLoading && main == null
-        ? '…'
-        : main == null
-        ? '—'
-        : _money(main.balance!);
+    final wallets = providerWallets ?? const ProviderWallets([]);
+    final sas = wallets.sasItems;
+    final main = sas.firstOrNull;
+    String valueOf(ProviderWallet w) =>
+        w.balance == null ? (sasWalletLoading ? '…' : '—') : _money(w.balance!);
+    final balanceText = sas.isEmpty
+        ? (sasWalletLoading ? '…' : '—')
+        : sas.length == 1
+        ? valueOf(sas.first)
+        : [for (final w in sas) '${w.shortTitle}: ${valueOf(w)}'].join('  ·  ');
     final pointsText = main?.rewardPoints?.toStringAsFixed(0);
     return Padding(
       padding: const EdgeInsets.only(top: 10),
@@ -520,7 +523,7 @@ extension _DashboardHome on _DashboardScreenState {
                         ),
                       ],
                     ),
-                    maxLines: 1,
+                    maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       color: Color(0xFFFFE7B8),
@@ -592,7 +595,9 @@ extension _DashboardHome on _DashboardScreenState {
                   ),
                   const SizedBox(height: 8),
                   ProviderWalletsView(
-                    wallets: providerWallets ?? const ProviderWallets([]),
+                    // الساسات الأخرى ظاهرة في الشريط؛ لا تتكرر هنا.
+                    wallets: (providerWallets ?? const ProviderWallets([]))
+                        .withoutExtraSas,
                     loading: sasWalletLoading,
                   ),
                 ],

@@ -127,4 +127,36 @@ void main() {
     expect(wallets.isEmpty, isTrue);
     expect(wallets.several, isFalse);
   });
+
+  group('home strip and detail sheet', () {
+    const sas1 = ProviderWallet(
+      provider: WalletProvider.radius,
+      company: 'الأفق — الأساسي',
+      balance: 500000,
+    );
+    const sas2 = ProviderWallet(
+      provider: WalletProvider.radius,
+      company: 'ساس 2',
+      balance: 200000,
+    );
+    const el = ProviderWallet(
+      provider: WalletProvider.earthlink,
+      company: 'إيرثلنك',
+      balance: 90000,
+    );
+    const wallets = ProviderWallets([sas1, el, sas2]);
+
+    test('the strip lists every SAS, not other companies', () {
+      expect(wallets.sasItems, [sas1, sas2]);
+    });
+
+    test('the detail sheet keeps only the main SAS plus other companies', () {
+      expect(wallets.withoutExtraSas.items, [sas1, el]);
+    });
+
+    test('a short strip label drops the company prefix', () {
+      expect(sas1.shortTitle, 'الأساسي');
+      expect(sas2.shortTitle, 'ساس 2');
+    });
+  });
 }

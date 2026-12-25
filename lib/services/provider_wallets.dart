@@ -39,6 +39,12 @@ class ProviderWallet {
   final String? note;
 
   bool get hasBalance => balance != null;
+
+  /// اسم مختصر لشريط الرئيسية: ما بعد «—» إن وُجد (بلا اسم الشركة).
+  String get shortTitle {
+    final i = company.lastIndexOf('—');
+    return i < 0 ? company.trim() : company.substring(i + 1).trim();
+  }
 }
 
 /// أرصدة كل الشركات المربوطة (RADIUS + إيرثلنك + فايبر اكس + FTTH)، كلٌّ من
@@ -50,6 +56,25 @@ class ProviderWallets {
 
   bool get isEmpty => items.isEmpty;
   bool get several => items.length > 1;
+
+  /// ساسات الوكيل وحدها بترتيبها، لشريط الرصيد في الرئيسية.
+  List<ProviderWallet> get sasItems =>
+      items.where((w) => w.provider == WalletProvider.radius).toList();
+
+  /// للنافذة التفصيلية: الساس الرئيسي (أول ساس) وبقية الشركات، بلا تكرار
+  /// الساسات الأخرى الظاهرة في الشريط.
+  ProviderWallets get withoutExtraSas {
+    final kept = <ProviderWallet>[];
+    var seenSas = false;
+    for (final w in items) {
+      if (w.provider == WalletProvider.radius) {
+        if (seenSas) continue;
+        seenSas = true;
+      }
+      kept.add(w);
+    }
+    return ProviderWallets(kept);
+  }
 
   /// يقرأ أرصدة كل المزوّدين المربوطين بالتوازي. المحمّلات قابلة للحقن
   /// للاختبار؛ القيم الافتراضية تقرأ الإعدادات الحقيقية وتسجّل الدخول.
