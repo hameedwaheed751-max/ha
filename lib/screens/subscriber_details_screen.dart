@@ -1365,8 +1365,9 @@ class _SubscriberDetailsScreenState extends State<SubscriberDetailsScreen>
       decoration: BoxDecoration(
         color: dark ? AppColors.darkSurface : AppColors.surface,
         borderRadius: BorderRadius.circular(16),
-        border: dark ? Border.all(color: AppColors.darkLine) : null,
-        boxShadow: dark ? null : AppShadows.card,
+        border: Border.all(
+          color: dark ? AppColors.darkLine : AppColors.cardLine,
+        ),
       ),
       child: TabBar(
         controller: tabs,

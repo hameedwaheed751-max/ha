@@ -480,13 +480,6 @@ class DashboardBottomBar extends StatelessWidget {
                   decoration: BoxDecoration(
                     color: const Color(0xF006241F),
                     borderRadius: BorderRadius.circular(24),
-                    boxShadow: const [
-                      BoxShadow(
-                        color: Color(0x59032420),
-                        blurRadius: 34,
-                        offset: Offset(0, 16),
-                      ),
-                    ],
                   ),
                   child: Row(
                     children: [
@@ -514,13 +507,6 @@ class DashboardBottomBar extends StatelessWidget {
                         end: Alignment.bottomLeft,
                         colors: [AppColors.goldLight, Color(0xFFF2A93B)],
                       ),
-                      boxShadow: const [
-                        BoxShadow(
-                          color: Color(0x73F2A93B),
-                          blurRadius: 24,
-                          offset: Offset(0, 10),
-                        ),
-                      ],
                     ),
                     child: Material(
                       color: Colors.transparent,

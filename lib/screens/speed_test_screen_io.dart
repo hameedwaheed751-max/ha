@@ -389,7 +389,6 @@ class _SpeedTestScreenState extends State<SpeedTestScreen> {
         color: _sp.panelStrong,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: const Color(0xFF0F7A55)),
-        boxShadow: [BoxShadow(color: _sp.shadow, blurRadius: 26)],
       ),
       child: Column(
         children: [

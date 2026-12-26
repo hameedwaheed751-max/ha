@@ -4514,8 +4514,9 @@ class _SubscriberCard extends StatelessWidget {
         borderRadius: radius,
         border: selected
             ? Border.all(color: AppColors.emerald, width: 1.6)
-            : (isDark ? Border.all(color: AppColors.darkLine) : null),
-        boxShadow: isDark ? null : AppShadows.card,
+            : Border.all(
+                color: isDark ? AppColors.darkLine : AppColors.cardLine,
+              ),
       ),
       child: Material(
         color: Colors.transparent,

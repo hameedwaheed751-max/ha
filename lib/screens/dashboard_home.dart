@@ -621,8 +621,9 @@ extension _DashboardHome on _DashboardScreenState {
             decoration: BoxDecoration(
               color: isDark ? AppColors.darkSurface : Colors.white,
               borderRadius: BorderRadius.circular(18),
-              border: isDark ? Border.all(color: AppColors.darkLine) : null,
-              boxShadow: AppShadows.lifted,
+              border: Border.all(
+                color: isDark ? AppColors.darkLine : AppColors.cardLine,
+              ),
             ),
             alignment: Alignment.center,
             child: TextField(
@@ -676,13 +677,6 @@ extension _DashboardHome on _DashboardScreenState {
                 end: Alignment.bottomLeft,
                 colors: [Color(0xFF12A77A), Color(0xFF0B6B52)],
               ),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x590B6B52),
-                  blurRadius: 28,
-                  offset: Offset(0, 12),
-                ),
-              ],
             ),
             child: Icon(icon, color: Colors.white, size: 24),
           ),

@@ -20,6 +20,9 @@ abstract final class AppColors {
   static const ink = Color(0xFF10201B);
   static const inkSoft = Color(0xFF4E6159);
   static const line = Color(0xFFEDF2EF);
+
+  /// حد البطاقات في الوضع الفاتح، بدل الظل المموّه الثقيل على الأجهزة الضعيفة.
+  static const cardLine = Color(0xFFDCE6E1);
   static const canvas = Color(0xFFEEF3F1);
   static const surface = Colors.white;
 
@@ -76,15 +79,6 @@ abstract final class AppFonts {
     color: color,
     height: height,
   );
-}
-
-abstract final class AppShadows {
-  static const card = [
-    BoxShadow(color: Color(0x0F10201B), blurRadius: 18, offset: Offset(0, 6)),
-  ];
-  static const lifted = [
-    BoxShadow(color: Color(0x29042820), blurRadius: 28, offset: Offset(0, 12)),
-  ];
 }
 
 /// خلفية الرأس المتدرّجة مع توهّجين، بحافة سفلية مستديرة.
@@ -169,20 +163,13 @@ class AppIconChip extends StatelessWidget {
       decoration: BoxDecoration(
         gradient: AppColors.chip(color),
         borderRadius: BorderRadius.circular(size * 0.33),
-        boxShadow: [
-          BoxShadow(
-            color: color.withValues(alpha: 0.3),
-            blurRadius: 14,
-            offset: const Offset(0, 6),
-          ),
-        ],
       ),
       child: Icon(icon, color: Colors.white, size: iconSize ?? size * 0.52),
     );
   }
 }
 
-/// بطاقة بيضاء مستديرة بظل خفيف، تتبع الوضع الليلي.
+/// بطاقة بيضاء مستديرة بحد رفيع (بلا ظل مموّه)، تتبع الوضع الليلي.
 class AppCard extends StatelessWidget {
   const AppCard({
     super.key,
@@ -211,8 +198,9 @@ class AppCard extends StatelessWidget {
         child: Ink(
           decoration: BoxDecoration(
             borderRadius: shape,
-            border: isDark ? Border.all(color: AppColors.darkLine) : null,
-            boxShadow: isDark ? null : AppShadows.card,
+            border: Border.all(
+              color: isDark ? AppColors.darkLine : AppColors.cardLine,
+            ),
           ),
           padding: padding,
           child: child,
