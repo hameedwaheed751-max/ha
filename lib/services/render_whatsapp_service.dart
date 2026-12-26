@@ -352,7 +352,8 @@ class RenderWhatsAppService {
       '{{مبلغ الاشتراك}}': variables['price'] ?? '',
       '{{المبلغ}}': variables['amount'] ?? '',
       '{{التاريخ}}': variables['date'] ?? '',
-      '{{الواصل}}': variables['paid'] ?? '',
+      // «الواصل» هو مبلغ هذه الدفعة إن وُجد، لا واصل اشتراك الشهر.
+      '{{الواصل}}': variables['paid_amount'] ?? variables['paid'] ?? '',
       '{{المتبقي}}': variables['remaining'] ?? '',
       '{{اسم الوكيل}}': variables['agentName'] ?? variables['office'] ?? '',
     };
@@ -525,6 +526,9 @@ class RenderWhatsAppService {
     for (final entry in aliases.entries) {
       if (entry.value.contains(key)) {
         final candidates = <String>{
+          // الواصل: مبلغ الدفعة (paid_amount) يتقدّم على واصل الشهر (paid)،
+          // فرسالة تسديد دين سابق تُظهر المبلغ المستلم فعلاً.
+          if (entry.key == 'paid') 'paid_amount',
           entry.key,
           entry.key.replaceAll(RegExp(r'(?<!^)([A-Z])'), '_\\1').toLowerCase(),
           entry.key.replaceAll(RegExp(r'[^a-zA-Z0-9]+'), '').toLowerCase(),

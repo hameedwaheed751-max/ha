@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+
+import '../theme/speed_palette.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -61,17 +63,17 @@ class SpeedTestHistoryPanel extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.fromLTRB(14, 14, 14, 6),
       decoration: BoxDecoration(
-        color: const Color(0xFF0C1428),
+        color: SpeedPalette.of(context).panel,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFF263451)),
+        border: Border.all(color: SpeedPalette.of(context).border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text(
+          Text(
             'آخر الاختبارات على هذا الجهاز',
             style: TextStyle(
-              color: Colors.white,
+              color: SpeedPalette.of(context).text,
               fontSize: 14,
               fontWeight: FontWeight.w800,
             ),
@@ -89,8 +91,8 @@ class SpeedTestHistoryPanel extends StatelessWidget {
                         record.dateLabel,
                         textDirection: TextDirection.ltr,
                         textAlign: TextAlign.right,
-                        style: const TextStyle(
-                          color: Color(0xFF9BA8C2),
+                        style: TextStyle(
+                          color: SpeedPalette.of(context).muted,
                           fontSize: 12,
                         ),
                       ),

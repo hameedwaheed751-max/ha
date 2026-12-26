@@ -18,6 +18,7 @@ import '../services/onboarding_gate.dart';
 import '../services/payment_request_service.dart';
 import '../services/trial_guard_service.dart';
 import '../services/user_role_service.dart';
+import '../theme/app_design.dart';
 import 'sas_onboarding_screen.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -524,9 +525,7 @@ class _LoginScreenState extends State<LoginScreen> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text(
-            'تعذر إكمال الدخول، تأكد من الإنترنت وأعد المحاولة',
-          ),
+          content: Text('تعذر إكمال الدخول، تأكد من الإنترنت وأعد المحاولة'),
         ),
       );
     } finally {
@@ -550,7 +549,7 @@ class _LoginScreenState extends State<LoginScreen> {
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
               colors: [
-                const Color(0xFFE8F5E9).withValues(alpha: 0.85),
+                const Color(0xFFE7F4EE).withValues(alpha: 0.85),
                 colorScheme.surface,
               ],
             ),
@@ -588,7 +587,7 @@ class _LoginScreenState extends State<LoginScreen> {
                               child: Icon(
                                 Icons.router_rounded,
                                 size: 40,
-                                color: const Color(0xFF2E7D32),
+                                color: AppColors.emerald,
                               ),
                             ),
                             const SizedBox(height: 18),
@@ -620,7 +619,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                 errorMaxLines: 3,
                                 prefixIcon: const Icon(
                                   Icons.email_rounded,
-                                  color: Color(0xFF2E7D32),
+                                  color: AppColors.emerald,
                                 ),
                                 filled: true,
                                 fillColor: colorScheme.surfaceContainerHighest
@@ -631,13 +630,13 @@ class _LoginScreenState extends State<LoginScreen> {
                                 enabledBorder: OutlineInputBorder(
                                   borderRadius: BorderRadius.circular(16),
                                   borderSide: BorderSide(
-                                    color: Colors.green.shade200,
+                                    color: AppColors.mintSoft,
                                   ),
                                 ),
                                 focusedBorder: OutlineInputBorder(
                                   borderRadius: BorderRadius.circular(16),
                                   borderSide: const BorderSide(
-                                    color: Color(0xFF2E7D32),
+                                    color: AppColors.emerald,
                                     width: 1.8,
                                   ),
                                 ),
@@ -658,7 +657,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                 hintText: 'أدخل كلمة المرور',
                                 prefixIcon: const Icon(
                                   Icons.lock_rounded,
-                                  color: Color(0xFF2E7D32),
+                                  color: AppColors.emerald,
                                 ),
                                 suffixIcon: IconButton(
                                   onPressed: () => setState(
@@ -668,7 +667,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                     _obscurePassword
                                         ? Icons.visibility_rounded
                                         : Icons.visibility_off_rounded,
-                                    color: const Color(0xFF2E7D32),
+                                    color: AppColors.emerald,
                                   ),
                                 ),
                                 filled: true,
@@ -680,13 +679,13 @@ class _LoginScreenState extends State<LoginScreen> {
                                 enabledBorder: OutlineInputBorder(
                                   borderRadius: BorderRadius.circular(16),
                                   borderSide: BorderSide(
-                                    color: Colors.green.shade200,
+                                    color: AppColors.mintSoft,
                                   ),
                                 ),
                                 focusedBorder: OutlineInputBorder(
                                   borderRadius: BorderRadius.circular(16),
                                   borderSide: const BorderSide(
-                                    color: Color(0xFF2E7D32),
+                                    color: AppColors.emerald,
                                     width: 1.8,
                                   ),
                                 ),
@@ -788,7 +787,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                           }
                                         },
                                   style: FilledButton.styleFrom(
-                                    backgroundColor: const Color(0xFF2E7D32),
+                                    backgroundColor: AppColors.emerald,
                                     foregroundColor: Colors.white,
                                     shape: RoundedRectangleBorder(
                                       borderRadius: BorderRadius.circular(16),
@@ -822,7 +821,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                 child: FilledButton(
                                   onPressed: _isLoading ? null : _submitLogin,
                                   style: FilledButton.styleFrom(
-                                    backgroundColor: const Color(0xFF2E7D32),
+                                    backgroundColor: AppColors.emerald,
                                     foregroundColor: Colors.white,
                                     shape: RoundedRectangleBorder(
                                       borderRadius: BorderRadius.circular(16),
@@ -858,7 +857,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                 );
                               },
                               style: TextButton.styleFrom(
-                                foregroundColor: const Color(0xFF2E7D32),
+                                foregroundColor: AppColors.emerald,
                               ),
                               child: const Text('الاشتراك وإنشاء الحساب'),
                             ),
@@ -1145,10 +1144,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(24),
                         gradient: LinearGradient(
-                          colors: [
-                            const Color(0xFF1E88E5),
-                            const Color(0xFF43A047),
-                          ],
+                          colors: [const Color(0xFF1E88E5), AppColors.emerald],
                           begin: Alignment.topRight,
                           end: Alignment.bottomLeft,
                         ),
@@ -1245,7 +1241,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                       width: double.infinity,
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFE8F5E9),
+                        color: const Color(0xFFE7F4EE),
                         borderRadius: BorderRadius.circular(16),
                         border: Border.all(color: const Color(0xFFC8E6C9)),
                       ),
@@ -1253,7 +1249,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                         children: [
                           const Icon(
                             Icons.payment_rounded,
-                            color: Color(0xFF2E7D32),
+                            color: AppColors.emerald,
                           ),
                           const SizedBox(width: 10),
                           Expanded(
@@ -1306,7 +1302,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                           ),
                         ),
                         style: FilledButton.styleFrom(
-                          backgroundColor: const Color(0xFF2E7D32),
+                          backgroundColor: AppColors.emerald,
                           foregroundColor: Colors.white,
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(16),
@@ -1405,7 +1401,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: Color(0xFF2E7D32), width: 1.4),
+          borderSide: const BorderSide(color: AppColors.emerald, width: 1.4),
         ),
       ),
     );
@@ -1786,7 +1782,7 @@ class _RenewalRequestStatusScreenState
                             Container(
                               padding: const EdgeInsets.all(10),
                               decoration: BoxDecoration(
-                                color: const Color(0xFFE8F5E9),
+                                color: const Color(0xFFE7F4EE),
                                 borderRadius: BorderRadius.circular(12),
                                 border: Border.all(
                                   color: const Color(0xFFA5D6A7),
@@ -1797,7 +1793,7 @@ class _RenewalRequestStatusScreenState
                                 textAlign: TextAlign.center,
                                 style: const TextStyle(
                                   fontWeight: FontWeight.w700,
-                                  color: Color(0xFF2E7D32),
+                                  color: AppColors.emerald,
                                 ),
                               ),
                             ),
@@ -2068,7 +2064,7 @@ class _SubscriptionPlansScreenState extends State<SubscriptionPlansScreen> {
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(24),
                         gradient: const LinearGradient(
-                          colors: [Color(0xFF1E88E5), Color(0xFF43A047)],
+                          colors: [Color(0xFF1E88E5), AppColors.emerald],
                           begin: Alignment.topRight,
                           end: Alignment.bottomLeft,
                         ),
@@ -2128,7 +2124,7 @@ class _SubscriptionPlansScreenState extends State<SubscriptionPlansScreen> {
                                 plan: PaymentPlanCatalog.free15Days,
                                 title: 'مجاني 15 يوم',
                                 subtitle: 'تجربة أولية',
-                                accent: const Color(0xFF2E7D32),
+                                accent: AppColors.emerald,
                               ),
                             _planTile(
                               context,
@@ -2258,10 +2254,7 @@ class _MasterAccountScreenState extends State<MasterAccountScreen> {
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(24),
                         gradient: LinearGradient(
-                          colors: [
-                            const Color(0xFF1565C0),
-                            const Color(0xFF2E7D32),
-                          ],
+                          colors: [const Color(0xFF1565C0), AppColors.emerald],
                           begin: Alignment.topRight,
                           end: Alignment.bottomLeft,
                         ),
@@ -2468,7 +2461,7 @@ class _MasterAccountScreenState extends State<MasterAccountScreen> {
                               children: [
                                 const Icon(
                                   Icons.info_rounded,
-                                  color: Color(0xFF2E7D32),
+                                  color: AppColors.emerald,
                                   size: 18,
                                 ),
                                 const SizedBox(width: 8),
@@ -2569,7 +2562,7 @@ class _MasterAccountScreenState extends State<MasterAccountScreen> {
                               _isSubmitting ? 'جاري الإرسال...' : 'تأكيد الدفع',
                             ),
                             style: FilledButton.styleFrom(
-                              backgroundColor: const Color(0xFF2E7D32),
+                              backgroundColor: AppColors.emerald,
                               foregroundColor: Colors.white,
                               padding: const EdgeInsets.symmetric(vertical: 14),
                               shape: RoundedRectangleBorder(
@@ -2600,7 +2593,7 @@ class _MasterAccountScreenState extends State<MasterAccountScreen> {
           Text(
             value,
             style: const TextStyle(
-              color: Color(0xFF2E7D32),
+              color: AppColors.emerald,
               fontWeight: FontWeight.w700,
             ),
           ),

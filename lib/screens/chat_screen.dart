@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:image_picker/image_picker.dart';
 import '../models.dart';
+import '../theme/app_design.dart';
 import '../services/user_role_service.dart';
 
 class ChatScreen extends StatefulWidget {
@@ -288,10 +289,10 @@ class _ChatScreenState extends State<ChatScreen> {
       child: Scaffold(
         resizeToAvoidBottomInset: true,
         backgroundColor: isDark
-            ? const Color(0xFF0F172A)
+            ? AppColors.darkCanvas
             : const Color(0xfff5f7fb),
         appBar: AppBar(
-          backgroundColor: isDark ? const Color(0xFF1E293B) : Colors.white,
+          backgroundColor: isDark ? AppColors.darkSurface : Colors.white,
           automaticallyImplyLeading: false,
           leading: IconButton(
             tooltip: 'رجوع',
@@ -414,14 +415,14 @@ class _ChatScreenState extends State<ChatScreen> {
                                           ? const Color(0xFF2563EB)
                                           : Colors.blue.shade600)
                                     : (isDark
-                                          ? const Color(0xFF1E293B)
+                                          ? AppColors.darkSurface
                                           : Colors.white),
                                 borderRadius: BorderRadius.circular(16),
                                 border: Border.all(
                                   color: highlighted
                                       ? Colors.amber
                                       : (isDark
-                                            ? const Color(0xFF334155)
+                                            ? AppColors.darkLine
                                             : Colors.grey.shade200),
                                   width: highlighted ? 2 : 1,
                                 ),
@@ -573,7 +574,7 @@ class _ChatScreenState extends State<ChatScreen> {
             if (_replyTo != null)
               Container(
                 key: const ValueKey('reply-bar'),
-                color: isDark ? const Color(0xFF1E293B) : Colors.white,
+                color: isDark ? AppColors.darkSurface : Colors.white,
                 padding: const EdgeInsets.fromLTRB(12, 8, 4, 0),
                 child: Row(
                   children: [
@@ -903,7 +904,7 @@ class ReplyQuote extends StatelessWidget {
     final accent = onMine ? Colors.white : const Color(0xFF7C3AED);
     final background = onMine
         ? Colors.white.withValues(alpha: 0.18)
-        : (isDark ? const Color(0xFF0F172A) : const Color(0xFFF1F5F9));
+        : (isDark ? AppColors.darkCanvas : const Color(0xFFF1F5F9));
     final textColor = onMine
         ? Colors.white70
         : (isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569));
@@ -970,7 +971,7 @@ class ChatDaySeparator extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
           decoration: BoxDecoration(
-            color: isDark ? const Color(0xFF1E293B) : const Color(0xFFE2E8F0),
+            color: isDark ? AppColors.darkSurface : const Color(0xFFE2E8F0),
             borderRadius: BorderRadius.circular(12),
           ),
           child: Text(
@@ -1045,13 +1046,11 @@ class ChatComposer extends StatelessWidget {
     final iconColor = isDark ? const Color(0xFFA5B4FC) : Colors.blue.shade700;
     return Container(
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF1E293B) : Colors.white,
+        color: isDark ? AppColors.darkSurface : Colors.white,
         border: showTopBorder
             ? Border(
                 top: BorderSide(
-                  color: isDark
-                      ? const Color(0xFF334155)
-                      : Colors.grey.shade200,
+                  color: isDark ? AppColors.darkLine : Colors.grey.shade200,
                 ),
               )
             : null,
@@ -1091,7 +1090,7 @@ class ChatComposer extends StatelessWidget {
                       borderRadius: BorderRadius.circular(24),
                       borderSide: BorderSide(
                         color: isDark
-                            ? const Color(0xFF334155)
+                            ? AppColors.darkLine
                             : Colors.grey.shade300,
                       ),
                     ),

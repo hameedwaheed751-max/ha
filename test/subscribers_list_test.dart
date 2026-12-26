@@ -53,9 +53,9 @@ void main() {
     expect(find.text('سالم'), findsOneWidget);
     expect(find.text('ماهر'), findsOneWidget);
 
-    await tester.ensureVisible(find.text('المنتهي (1)'));
+    await tester.ensureVisible(find.text('المنتهون '));
     await tester.pump();
-    await tester.tap(find.text('المنتهي (1)'));
+    await tester.tap(find.text('المنتهون '));
     await tester.pump();
 
     expect(find.text('سالم'), findsNothing);
@@ -66,7 +66,46 @@ void main() {
     await pumpList(tester);
     expect(find.text('تجديد'), findsNWidgets(2));
     expect(find.text('تفعيل'), findsOneWidget);
-    expect(find.text('قرب الانتهاء'), findsWidgets);
+    expect(find.text('بقي يومان'), findsOneWidget);
+  });
+
+  testWidgets('cards show connection state and a separate debt pill', (
+    tester,
+  ) async {
+    AppStore.subscribers.first
+      ..liveOnline = true
+      ..carriedDebt = 25000;
+    await pumpList(tester);
+    expect(find.text('متصل'), findsOneWidget);
+    expect(find.text('غير متصل'), findsNWidgets(2));
+    expect(find.text('دين ${moneyText(25000)}'), findsOneWidget);
+    expect(find.textContaining(' · عليه'), findsNothing);
+  });
+
+  testWidgets('the username is its own text and the buttons carry icons', (
+    tester,
+  ) async {
+    await pumpList(tester);
+    // اليوزر نص مستقل باتجاهه، لا مدموجاً مع الباقة في سطر واحد.
+    expect(find.text('سالم@test'), findsOneWidget);
+    expect(find.byIcon(Icons.bolt_rounded), findsNWidgets(2));
+    expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
+  });
+
+  testWidgets('the IP is blue only for an online subscriber', (tester) async {
+    AppStore.subscribers.first.liveOnline = true;
+    await pumpList(tester);
+    final ips = tester
+        .widgetList<Text>(find.text('100.74.18.165'))
+        .map((t) => t.style?.color)
+        .toList();
+    expect(ips.where((c) => c == const Color(0xFF1E88E5)).length, 1);
+    expect(ips.length, 3);
+  });
+
+  testWidgets('no floating add button over the list', (tester) async {
+    await pumpList(tester);
+    expect(find.byType(FloatingActionButton), findsNothing);
   });
 
   testWidgets('the view toggle switches to the table', (tester) async {

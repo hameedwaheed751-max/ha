@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../models.dart';
+import '../theme/app_design.dart';
 
 enum _DailyTaskFilter { all, activation, payment, debtAdded, debtRemoved }
 
@@ -68,23 +69,7 @@ class _TodayTasksScreenState extends State<TodayTasksScreen> {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
-        appBar: AppBar(
-          title: const Text('المهام اليومية'),
-          foregroundColor: Colors.white,
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          flexibleSpace: Stack(
-            fit: StackFit.expand,
-            children: [
-              const ColoredBox(color: Color(0xFF2E7D32)),
-              Image.asset(
-                'assets/reference/NetAgent_Glossy_Green_3D.png',
-                fit: BoxFit.cover,
-                alignment: Alignment.center,
-              ),
-            ],
-          ),
-        ),
+        appBar: const AppGradientAppBar(title: Text('المهام اليومية')),
         body: LayoutBuilder(
           builder: (context, constraints) {
             final horizontalPadding = constraints.maxWidth < 600 ? 12.0 : 24.0;
@@ -103,11 +88,11 @@ class _TodayTasksScreenState extends State<TodayTasksScreen> {
                     children: [
                       _reportHeader(summary),
                       const SizedBox(height: 16),
-                      const Text(
+                      Text(
                         'ملخص اليوم',
-                        style: TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w800,
+                        style: AppFonts.displayStyle(
+                          size: 17,
+                          color: Theme.of(context).colorScheme.onSurface,
                         ),
                       ),
                       const SizedBox(height: 10),
@@ -120,9 +105,15 @@ class _TodayTasksScreenState extends State<TodayTasksScreen> {
                       else
                         DecoratedBox(
                           decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: const Color(0xFFE2E8F0)),
+                            color: Theme.of(context).colorScheme.surface,
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(
+                              color:
+                                  Theme.of(context).brightness ==
+                                      Brightness.dark
+                                  ? AppColors.darkLine
+                                  : AppColors.cardLine,
+                            ),
                           ),
                           child: Column(
                             children: [
@@ -163,8 +154,8 @@ class _TodayTasksScreenState extends State<TodayTasksScreen> {
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: const Color(0xFF12372A),
-        borderRadius: BorderRadius.circular(8),
+        gradient: AppColors.headerGradient,
+        borderRadius: BorderRadius.circular(22),
       ),
       child: Wrap(
         spacing: 24,
@@ -177,11 +168,7 @@ class _TodayTasksScreenState extends State<TodayTasksScreen> {
             children: [
               Text(
                 'تقرير ${_date(_selectedDate)}',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 20,
-                  fontWeight: FontWeight.w800,
-                ),
+                style: AppFonts.displayStyle(size: 19, color: Colors.white),
               ),
               const SizedBox(height: 6),
               Text(
@@ -292,7 +279,7 @@ class _TodayTasksScreenState extends State<TodayTasksScreen> {
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(18),
         border: Border.all(color: color.withValues(alpha: 0.3)),
       ),
       child: Row(
@@ -301,8 +288,8 @@ class _TodayTasksScreenState extends State<TodayTasksScreen> {
             width: 44,
             height: 44,
             decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.1),
-              borderRadius: BorderRadius.circular(8),
+              color: color.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(13),
             ),
             child: Icon(icon, color: color),
           ),

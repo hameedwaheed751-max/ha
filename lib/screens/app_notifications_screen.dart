@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models.dart';
 import '../services/app_notifications.dart';
 import 'subscriber_details_screen.dart';
+import '../theme/app_design.dart';
 import 'subscribers_screen.dart';
 
 class AppNotificationsScreen extends StatefulWidget {
@@ -79,7 +80,7 @@ class _AppNotificationsScreenState extends State<AppNotificationsScreen> {
     final (icon, color) = switch (item.type) {
       AppNotificationType.activated => (
         Icons.check_circle_rounded,
-        const Color(0xFF2E7D32),
+        AppColors.emerald,
       ),
       AppNotificationType.expired => (
         Icons.event_busy_rounded,

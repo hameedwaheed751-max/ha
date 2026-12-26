@@ -12,6 +12,7 @@ import 'manual_entry_flow.dart';
 import 'partial_payment_flow.dart';
 import 'receipt_screen.dart';
 import 'subscriber_portal_invite.dart';
+import '../theme/app_design.dart';
 
 class CancelEntryDialog extends StatefulWidget {
   const CancelEntryDialog({
@@ -201,7 +202,7 @@ class _SubscriberDetailsScreenState extends State<SubscriberDetailsScreen>
       context,
       label: '$label - $period ($count)',
       amount: amount,
-      color: Colors.teal,
+      color: AppColors.emerald,
       icon: icon,
     );
   }
@@ -240,7 +241,7 @@ class _SubscriberDetailsScreenState extends State<SubscriberDetailsScreen>
             context,
             label: 'واصل الشهر الحالي',
             amount: s.paid,
-            color: Colors.green,
+            color: AppColors.green,
             icon: Icons.check_circle_outline_rounded,
           ),
         ),
@@ -250,7 +251,7 @@ class _SubscriberDetailsScreenState extends State<SubscriberDetailsScreen>
             context,
             label: 'إجمالي المتبقي مع الدين المرحّل',
             amount: s.remaining,
-            color: s.remaining > 0 ? colors.error : Colors.green,
+            color: s.remaining > 0 ? colors.error : AppColors.green,
             icon: s.remaining > 0
                 ? Icons.pending_actions_rounded
                 : Icons.task_alt_rounded,
@@ -512,10 +513,7 @@ class _SubscriberDetailsScreenState extends State<SubscriberDetailsScreen>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Text(
-          'الديون المضافة والمشتريات',
-          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-        ),
+        _sectionTitle('الديون المضافة والمشتريات'),
         const SizedBox(height: 8),
         if (entries.isEmpty)
           const Padding(
@@ -544,8 +542,8 @@ class _SubscriberDetailsScreenState extends State<SubscriberDetailsScreen>
     final color = isCancelled
         ? Colors.blueGrey
         : unpaid > 0.0001
-        ? Colors.red
-        : Colors.green;
+        ? AppColors.red
+        : AppColors.green;
     TextSpan amountSpan(double amount, Color amountColor) => TextSpan(
       text: moneyText(amount),
       style: TextStyle(
@@ -554,7 +552,7 @@ class _SubscriberDetailsScreenState extends State<SubscriberDetailsScreen>
       ),
     );
 
-    return Card(
+    return _recordCard(
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Row(
@@ -586,9 +584,9 @@ class _SubscriberDetailsScreenState extends State<SubscriberDetailsScreen>
                       TextSpan(
                         children: [
                           const TextSpan(text: 'الواصل '),
-                          amountSpan(collected, Colors.green.shade700),
+                          amountSpan(collected, AppColors.green),
                           const TextSpan(text: ' • المتبقي '),
-                          amountSpan(unpaid, Colors.red.shade700),
+                          amountSpan(unpaid, AppColors.redInk),
                         ],
                       ),
                     ),
@@ -783,7 +781,7 @@ class _SubscriberDetailsScreenState extends State<SubscriberDetailsScreen>
           context,
           label: 'إجمالي الدين على المشترك',
           amount: s.remaining,
-          color: s.remaining > 0.0001 ? Colors.red : Colors.green,
+          color: s.remaining > 0.0001 ? AppColors.red : AppColors.green,
           icon: Icons.account_balance_wallet_rounded,
         ),
         const SizedBox(height: 10),
@@ -793,7 +791,7 @@ class _SubscriberDetailsScreenState extends State<SubscriberDetailsScreen>
               child: _debtOperationTotal(
                 label: 'الديون المضافة هذا الشهر',
                 amount: totalAdded,
-                color: Colors.red,
+                color: AppColors.red,
               ),
             ),
             const SizedBox(width: 10),
@@ -801,7 +799,7 @@ class _SubscriberDetailsScreenState extends State<SubscriberDetailsScreen>
               child: _debtOperationTotal(
                 label: 'الواصل هذا الشهر',
                 amount: totalCollected,
-                color: Colors.green,
+                color: AppColors.green,
               ),
             ),
             const SizedBox(width: 10),
@@ -841,10 +839,7 @@ class _SubscriberDetailsScreenState extends State<SubscriberDetailsScreen>
         const SizedBox(height: 14),
         _manualEntriesSection(manualEntries),
         const SizedBox(height: 14),
-        const Text(
-          'سجل العمليات',
-          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-        ),
+        _sectionTitle('سجل العمليات'),
         const SizedBox(height: 8),
         if (otherOperations.isEmpty)
           const Padding(
@@ -859,12 +854,12 @@ class _SubscriberDetailsScreenState extends State<SubscriberDetailsScreen>
           final color = isDebtEdit
               ? Colors.blue
               : isDebtAdded
-              ? Colors.red
+              ? AppColors.red
               : isDebtRemoved
               ? Colors.blueGrey
               : isActivation
-              ? Colors.teal
-              : Colors.green;
+              ? AppColors.emerald
+              : AppColors.green;
           final title = isDebtEdit
               ? 'تعديل مبالغ الاشتراك'
               : isDebtAdded
@@ -876,7 +871,7 @@ class _SubscriberDetailsScreenState extends State<SubscriberDetailsScreen>
               : event.type == DailyTaskEvent.debtEntryCollectionType
               ? 'واصل عند التفعيل'
               : 'تسديد دين';
-          return Card(
+          return _recordCard(
             child: ListTile(
               leading: CircleAvatar(
                 backgroundColor: color.withValues(alpha: 0.12),
@@ -909,7 +904,7 @@ class _SubscriberDetailsScreenState extends State<SubscriberDetailsScreen>
                             TextSpan(
                               text: moneyText(event.remainingAfter),
                               style: TextStyle(
-                                color: Colors.red.shade700,
+                                color: AppColors.redInk,
                                 fontWeight: FontWeight.w700,
                               ),
                             ),
@@ -1010,51 +1005,399 @@ class _SubscriberDetailsScreenState extends State<SubscriberDetailsScreen>
     return n.toStringAsFixed(0);
   }
 
+  bool get _isDark => Theme.of(context).brightness == Brightness.dark;
+
+  Widget _sectionTitle(String text) => Padding(
+    padding: const EdgeInsets.fromLTRB(4, 4, 4, 2),
+    child: Text(
+      text,
+      style: AppFonts.displayStyle(
+        size: 16,
+        color: Theme.of(context).colorScheme.onSurface,
+      ),
+    ),
+  );
+
+  /// بطاقة سجل (فاتورة، دفعة، عملية دين) بحواف مستديرة وظل خفيف.
+  Widget _recordCard({required Widget child}) => Padding(
+    padding: const EdgeInsets.only(bottom: 8),
+    child: AppCard(padding: EdgeInsets.zero, radius: 18, child: child),
+  );
+
   Widget infoRow(
     String label,
     String value,
     IconData icon, {
     Color? valueColor,
     VoidCallback? onTap,
-  }) => Container(
-    margin: const EdgeInsets.only(bottom: 8),
-    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-    decoration: BoxDecoration(
-      color: Colors.white,
-      border: Border.all(color: const Color(0xFFE0E0E0)),
-    ),
-    child: Row(
-      children: [
-        Icon(icon, color: const Color(0xFF607D8B), size: 21),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Text(label, style: TextStyle(color: Colors.grey.shade700)),
-        ),
-        Flexible(
-          child: onTap == null
-              ? Text(
-                  value.isEmpty ? '—' : value,
-                  textAlign: TextAlign.left,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    color: valueColor,
-                  ),
-                )
-              : InkWell(
-                  onTap: onTap,
-                  child: Text(
-                    value.isEmpty ? '—' : value,
-                    textAlign: TextAlign.left,
-                    style: TextStyle(
-                      fontWeight: FontWeight.w600,
-                      color: valueColor ?? Colors.blue,
+  }) {
+    final dark = _isDark;
+    final shown = value.isEmpty ? '—' : value;
+    final valueStyle = TextStyle(
+      fontWeight: FontWeight.w700,
+      color: valueColor ?? (onTap == null ? null : AppColors.blue),
+    );
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: dark ? AppColors.darkSurface : AppColors.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: dark ? AppColors.darkLine : AppColors.line),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(
+              color: AppColors.emerald.withValues(alpha: dark ? 0.22 : 0.10),
+              borderRadius: BorderRadius.circular(11),
+            ),
+            child: Icon(
+              icon,
+              size: 19,
+              color: dark ? AppColors.mint : AppColors.emerald,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              label,
+              style: TextStyle(
+                color: dark ? AppColors.mintSoft : AppColors.inkSoft,
+              ),
+            ),
+          ),
+          Flexible(
+            child: onTap == null
+                ? Text(shown, textAlign: TextAlign.left, style: valueStyle)
+                : InkWell(
+                    onTap: onTap,
+                    child: Text(
+                      shown,
+                      textAlign: TextAlign.left,
+                      style: valueStyle,
                     ),
                   ),
-                ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  static final _arabicText = RegExp(r'[\u0600-\u06FF]');
+
+  /// الأيام المتبقية حتى الانتهاء (سالبة بعده).
+  int get _daysLeft {
+    final now = DateTime.now();
+    return DateTime(
+      s.endDate.year,
+      s.endDate.month,
+      s.endDate.day,
+    ).difference(DateTime(now.year, now.month, now.day)).inDays;
+  }
+
+  /// الحالة بنفس ألوان بطاقة المشترك: النص ولون الحلقة.
+  (String, Color) get _headerStatus {
+    if (s.isFormer) return ('مشترك سابق', const Color(0xFF94A3B8));
+    if (s.awaitingActivation) return ('غير مفعّل', const Color(0xFF94A3B8));
+    if (s.disabled) return ('معطل', AppColors.orange);
+    if (s.expired) return ('منتهٍ', AppColors.red);
+    if (s.endsWithinDays(3)) return ('قرب الانتهاء', AppColors.orange);
+    if (s.isActive) return ('فعّال', AppColors.mint);
+    return ('غير فعال', const Color(0xFF94A3B8));
+  }
+
+  Widget _headerPill(String text, Color dot) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+    decoration: BoxDecoration(
+      color: Colors.white.withValues(alpha: 0.14),
+      borderRadius: BorderRadius.circular(20),
+      border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 7,
+          height: 7,
+          decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 5),
+        Text(
+          text,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+          ),
         ),
       ],
     ),
   );
+
+  Widget _headerStat(String label, String value, {Color? color}) => Expanded(
+    child: Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: Colors.white.withValues(alpha: 0.75),
+              fontSize: 11,
+            ),
+          ),
+          const SizedBox(height: 3),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: AlignmentDirectional.centerStart,
+            child: Text(
+              value,
+              style: AppFonts.displayStyle(
+                size: 15,
+                color: color ?? Colors.white,
+              ),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  Widget _header(BuildContext context) {
+    final (statusText, ringColor) = _headerStatus;
+    final days = _daysLeft;
+    final fraction = (days / 30).clamp(0.0, 1.0).toDouble();
+    final initial = s.name.trim().isEmpty
+        ? '؟'
+        : s.name.trim().characters.first;
+    final userDirection = _arabicText.hasMatch(s.user)
+        ? TextDirection.rtl
+        : TextDirection.ltr;
+    final daysText = days < 0
+        ? 'منتهٍ'
+        : days == 0
+        ? 'اليوم'
+        : days == 1
+        ? 'يوم واحد'
+        : days == 2
+        ? 'يومان'
+        : days <= 10
+        ? '$days أيام'
+        : '$days يوماً';
+    final hasDebt = s.remaining > 0.0001;
+    final canPop = Navigator.of(context).canPop();
+
+    return AppHeaderBackground(
+      radius: 30,
+      child: SafeArea(
+        bottom: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  if (canPop)
+                    Tooltip(
+                      message: 'رجوع',
+                      child: Material(
+                        color: Colors.white.withValues(alpha: 0.12),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          side: BorderSide(
+                            color: Colors.white.withValues(alpha: 0.2),
+                          ),
+                        ),
+                        child: InkWell(
+                          onTap: () => Navigator.of(context).maybePop(),
+                          customBorder: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: const SizedBox(
+                            width: 42,
+                            height: 42,
+                            child: Icon(
+                              Icons.arrow_forward_rounded,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'معلومات المشترك',
+                      style: AppFonts.displayStyle(
+                        size: 18,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                  // دعوة مشترك نت أو إلغاء ربطه، في رأس الشاشة.
+                  SubscriberPortalInviteAction(subscriber: s),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  SizedBox(
+                    key: const Key('details-days-ring'),
+                    width: 70,
+                    height: 70,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        SizedBox.expand(
+                          child: CircularProgressIndicator(
+                            value: fraction,
+                            strokeWidth: 4,
+                            strokeCap: StrokeCap.round,
+                            color: ringColor,
+                            backgroundColor: Colors.white.withValues(
+                              alpha: 0.16,
+                            ),
+                          ),
+                        ),
+                        Container(
+                          width: 56,
+                          height: 56,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: Colors.white.withValues(alpha: 0.16),
+                          ),
+                          child: Text(
+                            initial,
+                            style: AppFonts.displayStyle(
+                              size: 24,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          s.name,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppFonts.displayStyle(
+                            size: 20,
+                            color: Colors.white,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          s.user,
+                          key: const Key('details-user'),
+                          textDirection: userDirection,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.75),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            _headerPill(statusText, ringColor),
+                            _headerPill(
+                              s.isOnline ? 'متصل' : 'غير متصل',
+                              s.isOnline
+                                  ? AppColors.mint
+                                  : const Color(0xFF94A3B8),
+                            ),
+                            if (s.source == 'sas')
+                              _headerPill('SAS', const Color(0xFF7DD3FC)),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  _headerStat('الأيام المتبقية', daysText),
+                  const SizedBox(width: 8),
+                  _headerStat('ينتهي في', f(s.endDate)),
+                  const SizedBox(width: 8),
+                  _headerStat(
+                    hasDebt ? 'الدين' : 'المتبقي',
+                    moneyText(s.remaining),
+                    color: hasDebt ? const Color(0xFFFFB4B4) : null,
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _tabBar(BuildContext context) {
+    final dark = _isDark;
+    return Container(
+      margin: const EdgeInsets.fromLTRB(14, 12, 14, 2),
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: dark ? AppColors.darkSurface : AppColors.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: dark ? AppColors.darkLine : AppColors.cardLine,
+        ),
+      ),
+      child: TabBar(
+        controller: tabs,
+        isScrollable: true,
+        tabAlignment: TabAlignment.start,
+        dividerColor: Colors.transparent,
+        indicatorSize: TabBarIndicatorSize.tab,
+        indicator: BoxDecoration(
+          color: AppColors.emerald,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        labelColor: Colors.white,
+        unselectedLabelColor: dark ? AppColors.mintSoft : AppColors.inkSoft,
+        labelStyle: const TextStyle(
+          fontFamily: AppFonts.body,
+          fontWeight: FontWeight.w700,
+          fontSize: 13,
+        ),
+        splashBorderRadius: BorderRadius.circular(12),
+        labelPadding: const EdgeInsets.symmetric(horizontal: 11),
+        tabs: const [
+          Tab(height: 38, text: 'عام'),
+          Tab(height: 38, text: 'عمليات الديون'),
+          Tab(height: 38, text: 'فواتير'),
+          Tab(height: 38, text: 'مدفوعات'),
+          Tab(height: 38, text: 'تعديل'),
+        ],
+      ),
+    );
+  }
 
   Widget emptyTab(IconData icon, String title, String text) => Center(
     child: Padding(
@@ -1086,15 +1429,6 @@ class _SubscriberDetailsScreenState extends State<SubscriberDetailsScreen>
         : s.isActive
         ? 'فعال'
         : 'منتهي';
-    final online = s.isOnline;
-    Color statusColor;
-    if (s.disabled) {
-      statusColor = Colors.orange;
-    } else if (s.endDate.isBefore(DateTime.now())) {
-      statusColor = online ? Colors.red : Colors.orange;
-    } else {
-      statusColor = online ? Colors.blue : Colors.green;
-    }
     final isSas = s.source == 'sas';
 
     final lastConnection = _sas([
@@ -1110,101 +1444,10 @@ class _SubscriberDetailsScreenState extends State<SubscriberDetailsScreen>
       textDirection: TextDirection.rtl,
       child: Scaffold(
         backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-        appBar: AppBar(title: const Text('معلومات المشترك'), centerTitle: true),
         body: Column(
           children: [
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.fromLTRB(18, 22, 18, 18),
-              color: const Color(0xFF34434D),
-              child: Row(
-                children: [
-                  const CircleAvatar(
-                    radius: 34,
-                    child: Icon(Icons.person_rounded, size: 40),
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          s.name,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 21,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          s.user,
-                          style: const TextStyle(color: Colors.white70),
-                        ),
-                        const SizedBox(height: 7),
-                        Wrap(
-                          spacing: 8,
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 4,
-                              ),
-                              decoration: BoxDecoration(
-                                color: statusColor.withValues(alpha: 0.18),
-                                borderRadius: BorderRadius.circular(20),
-                              ),
-                              child: Text(
-                                status,
-                                style: TextStyle(
-                                  color: statusColor,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                            if (isSas)
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 4,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: Colors.blue.withValues(alpha: 0.18),
-                                  borderRadius: BorderRadius.circular(20),
-                                ),
-                                child: const Text(
-                                  'SAS',
-                                  style: TextStyle(
-                                    color: Colors.lightBlueAccent,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                  // دعوة مشترك نت أو إلغاء ربطه، داخل البطاقة بجانب الاسم.
-                  SubscriberPortalInviteAction(subscriber: s),
-                ],
-              ),
-            ),
-            Material(
-              color: Theme.of(context).colorScheme.surface,
-              child: TabBar(
-                controller: tabs,
-                isScrollable: true,
-                tabAlignment: TabAlignment.start,
-                tabs: const [
-                  Tab(text: 'عام'),
-                  Tab(text: 'عمليات الديون'),
-                  Tab(text: 'فواتير'),
-                  Tab(text: 'مدفوعات'),
-                  Tab(text: 'تعديل'),
-                ],
-              ),
-            ),
+            _header(context),
+            _tabBar(context),
             Expanded(
               child: TabBarView(
                 controller: tabs,
@@ -1219,7 +1462,9 @@ class _SubscriberDetailsScreenState extends State<SubscriberDetailsScreen>
                         'IP',
                         s.ip,
                         Icons.language_rounded,
-                        valueColor: Colors.blue,
+                        valueColor: _isDark
+                            ? const Color(0xFF60A5FA)
+                            : AppColors.blue,
                         onTap: () async {
                           final ip = s.ip.trim();
                           if (ip.isEmpty) return;
@@ -1277,7 +1522,11 @@ class _SubscriberDetailsScreenState extends State<SubscriberDetailsScreen>
                           Icons.calendar_month_rounded,
                         ),
                       if (isSas)
-                        infoRow('آخر اتصال', lastConnection, Icons.history_rounded),
+                        infoRow(
+                          'آخر اتصال',
+                          lastConnection,
+                          Icons.history_rounded,
+                        ),
                     ],
                   ),
                   _debtOperationsTab(),
@@ -1358,19 +1607,13 @@ class _SubscriberDetailsScreenState extends State<SubscriberDetailsScreen>
                             icon: Icons.receipt_long_rounded,
                           ),
                           const SizedBox(height: 12),
-                          const Text(
-                            'سجل الفواتير',
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 16,
-                            ),
-                          ),
+                          _sectionTitle('سجل الفواتير'),
                           const SizedBox(height: 8),
                           if (invoices.isEmpty)
                             const Text('لا توجد فواتير في هذه الفترة')
                           else
                             ...invoices.map(
-                              (inv) => Card(
+                              (inv) => _recordCard(
                                 child: ListTile(
                                   leading: const CircleAvatar(
                                     child: Icon(Icons.receipt_long_rounded),
@@ -1467,13 +1710,7 @@ class _SubscriberDetailsScreenState extends State<SubscriberDetailsScreen>
                             icon: Icons.payments_rounded,
                           ),
                           const SizedBox(height: 12),
-                          const Text(
-                            'سجل المدفوعات',
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 16,
-                            ),
-                          ),
+                          _sectionTitle('سجل المدفوعات'),
                           const SizedBox(height: 8),
                           if (payments.isEmpty)
                             const Text('لا توجد مدفوعات في هذه الفترة')
@@ -1481,7 +1718,7 @@ class _SubscriberDetailsScreenState extends State<SubscriberDetailsScreen>
                             ...payments.map((p) {
                               final isCorrection = p.amount < 0;
                               final invoice = _invoiceForPayment(p);
-                              return Card(
+                              return _recordCard(
                                 child: ListTile(
                                   leading: CircleAvatar(
                                     child: Icon(
@@ -1496,7 +1733,9 @@ class _SubscriberDetailsScreenState extends State<SubscriberDetailsScreen>
                                         : moneyText(p.amount),
                                     style: TextStyle(
                                       fontWeight: FontWeight.bold,
-                                      color: isCorrection ? Colors.red : null,
+                                      color: isCorrection
+                                          ? AppColors.red
+                                          : null,
                                     ),
                                   ),
                                   subtitle: Text(
@@ -1529,6 +1768,13 @@ class _SubscriberDetailsScreenState extends State<SubscriberDetailsScreen>
                         if (changed == true && mounted) setState(() {});
                       },
                       icon: const Icon(Icons.edit_rounded),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: AppColors.emerald,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 22,
+                          vertical: 14,
+                        ),
+                      ),
                       label: const Text('تعديل بيانات المشترك'),
                     ),
                   ),

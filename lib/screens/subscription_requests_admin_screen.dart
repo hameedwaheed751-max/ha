@@ -10,6 +10,7 @@ import '../services/subscription_request_service.dart';
 import '../services/trial_guard_service.dart';
 import '../services/whatsapp_notification_dispatcher.dart';
 import '../widgets/agent_whatsapp_button.dart';
+import '../theme/app_design.dart';
 import '../widgets/deleted_agent_login_button.dart';
 
 enum _AdminAction {
@@ -34,7 +35,7 @@ class _SubscriptionRequestsAdminScreenState
   final TextEditingController _searchController = TextEditingController();
   late final Stream<List<SubscriptionRequestModel>> _requests =
       SubscriptionRequestService.watchRequests();
-  final Map<String, Stream<DateTime?>> _subscriptionEnds = {};
+  final Map<String, Stream<SubscriptionEnd>> _subscriptionEnds = {};
   final Map<String, Future<AgentSubscriberCounts>> _subscriberCounts = {};
   String _searchQuery = '';
   bool _busy = false;
@@ -548,24 +549,41 @@ class _SubscriptionRequestsAdminScreenState
         'reviewedAt': request.reviewedAt,
       });
 
-  Widget _subscriptionEnd(String uid) => StreamBuilder<DateTime?>(
+  /// يعيد قراءة تاريخ الانتهاء بعد فشل التحميل.
+  void _retrySubscriptionEnd(String uid) =>
+      setState(() => _subscriptionEnds.remove(uid));
+
+  Widget _subscriptionEnd(String uid) => StreamBuilder<SubscriptionEnd>(
     stream: _subscriptionEnds.putIfAbsent(
       uid,
       () => SubscriptionRequestService.watchSubscriptionEnd(uid),
     ),
     builder: (context, snapshot) {
-      if (snapshot.hasError) return const Text('تعذر قراءة تاريخ الانتهاء');
+      final status = snapshot.data?.status;
+      if (snapshot.hasError || status == SubscriptionEndStatus.unreadable) {
+        return InkWell(
+          key: ValueKey('retry-end-$uid'),
+          onTap: () => _retrySubscriptionEnd(uid),
+          child: const Text(
+            'تعذّر تحميل تاريخ الانتهاء (اضغط للإعادة)',
+            style: TextStyle(
+              color: AppColors.orangeInk,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        );
+      }
       if (snapshot.connectionState == ConnectionState.waiting) {
         return const Text('تاريخ الانتهاء: …');
       }
-      final end = snapshot.data;
+      final end = snapshot.data?.end;
       if (end == null) return const Text('لا يوجد اشتراك مفعّل');
       final ended = !end.isAfter(DateTime.now());
       return Text(
         '${ended ? 'انتهى الاشتراك' : 'ينتهي الاشتراك'}: ${_dateText(end)}',
         style: TextStyle(
           fontWeight: FontWeight.w700,
-          color: ended ? const Color(0xFFC62828) : const Color(0xFF2E7D32),
+          color: ended ? const Color(0xFFC62828) : AppColors.emerald,
         ),
       );
     },
@@ -818,7 +836,7 @@ class _SubscriptionRequestsAdminScreenState
                       icon: const Icon(Icons.check_circle_rounded),
                       label: const Text('قبول'),
                       style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xFF2E7D32),
+                        backgroundColor: AppColors.emerald,
                         foregroundColor: Colors.white,
                       ),
                     ),
@@ -976,7 +994,7 @@ class _SubscriptionRequestsAdminScreenState
   Color _statusColor(String status) {
     switch (status) {
       case 'approved':
-        return const Color(0xFF2E7D32);
+        return AppColors.emerald;
       case 'rejected':
         return const Color(0xFFC62828);
       default:

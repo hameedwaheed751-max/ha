@@ -54,10 +54,18 @@ void main() {
       ),
     );
 
+    await tester.tap(find.text('الرئيسية'));
     await tester.tap(find.text('المشتركين'));
-    await tester.tap(find.byIcon(Icons.add_rounded));
-    await tester.tap(find.text('الإعدادات'));
-    expect(selected, [1, DashboardBottomBar.addIndex, 4]);
+    await tester.tap(find.byTooltip('تجديد مشترك'));
+    await tester.tap(find.text('المتجر'));
+    await tester.tap(find.text('المزيد'));
+    expect(selected, [
+      DashboardBottomBar.homeIndex,
+      DashboardBottomBar.subscribersIndex,
+      DashboardBottomBar.renewIndex,
+      DashboardBottomBar.storeIndex,
+      DashboardBottomBar.moreIndex,
+    ]);
   });
 
   testWidgets('DashboardMetricCard renders value and title', (tester) async {

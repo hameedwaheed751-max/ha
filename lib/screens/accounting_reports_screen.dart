@@ -8,6 +8,7 @@ import '../models.dart';
 import '../sas_api_service.dart';
 import '../sas_project_national_service.dart';
 import '../services/sas_wallets.dart';
+import '../theme/app_design.dart';
 import 'subscriber_details_screen.dart';
 
 export '../services/sas_wallets.dart' show parseSasAmount;
@@ -489,22 +490,8 @@ class _AccountingReportsScreenState extends State<AccountingReportsScreen> {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
-        appBar: AppBar(
+        appBar: AppGradientAppBar(
           title: const Text('التقارير الحسابية'),
-          foregroundColor: Colors.white,
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          flexibleSpace: Stack(
-            fit: StackFit.expand,
-            children: [
-              const ColoredBox(color: Color(0xFF2E7D32)),
-              Image.asset(
-                'assets/reference/NetAgent_Glossy_Green_3D.png',
-                fit: BoxFit.cover,
-                alignment: Alignment.center,
-              ),
-            ],
-          ),
           actions: [
             IconButton(
               onPressed: _loadingJournalMonth ? null : _exportMonthlyReport,
@@ -555,7 +542,7 @@ class _AccountingReportsScreenState extends State<AccountingReportsScreen> {
                     _Figure(
                       'الربح',
                       _money(sales.profit),
-                      const Color(0xFF2E7D32),
+                      AppColors.emerald,
                       hint:
                           'المبيعات − كلفة الساس '
                           '(${_money(sales.sasDeductions)})',
@@ -587,7 +574,7 @@ class _AccountingReportsScreenState extends State<AccountingReportsScreen> {
                     _Figure(
                       'المجموع المستلم',
                       _money(cash.totalCollected),
-                      const Color(0xFF2E7D32),
+                      AppColors.emerald,
                       emphasized: true,
                     ),
                   ],
@@ -726,14 +713,14 @@ class _SectionTitle extends StatelessWidget {
       Expanded(
         child: Row(
           children: [
-            Icon(icon, size: 20, color: const Color(0xFF2E7D32)),
+            Icon(icon, size: 20, color: AppColors.emerald),
             const SizedBox(width: 8),
             Flexible(
               child: Text(
                 title,
-                style: const TextStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.w800,
+                style: AppFonts.displayStyle(
+                  size: 16,
+                  color: Theme.of(context).colorScheme.onSurface,
                 ),
               ),
             ),
@@ -751,14 +738,14 @@ class _SectionTitle extends StatelessWidget {
       Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
         decoration: BoxDecoration(
-          color: const Color(0xFFE8F5E9),
+          color: const Color(0xFFE7F4EE),
           borderRadius: BorderRadius.circular(10),
         ),
         child: Text(
           trailing!,
           style: const TextStyle(
             fontWeight: FontWeight.w700,
-            color: Color(0xFF2E7D32),
+            color: AppColors.emerald,
           ),
         ),
       ),
@@ -830,7 +817,7 @@ class _Figure extends StatelessWidget {
       color: emphasized
           ? color.withValues(alpha: 0.08)
           : Theme.of(context).colorScheme.surface,
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(16),
       border: Border.all(
         color: emphasized
             ? color.withValues(alpha: 0.45)
@@ -886,7 +873,7 @@ class _ListCard extends StatelessWidget {
   Widget build(BuildContext context) => DecoratedBox(
     decoration: BoxDecoration(
       color: Theme.of(context).colorScheme.surface,
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(18),
       border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
     ),
     child: Column(
@@ -940,7 +927,7 @@ class _ActivationTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final status = settlement?.status ?? ActivationPaymentStatus.unknown;
     final statusColor = switch (status) {
-      ActivationPaymentStatus.paid => const Color(0xFF2E7D32),
+      ActivationPaymentStatus.paid => AppColors.emerald,
       ActivationPaymentStatus.partial => const Color(0xFFE65100),
       ActivationPaymentStatus.debt => const Color(0xFFC62828),
       ActivationPaymentStatus.unknown => const Color(0xFF64748B),
@@ -1020,7 +1007,7 @@ class _ActivationTile extends StatelessWidget {
                   style: TextStyle(
                     color: record.profit < 0
                         ? const Color(0xFFC62828)
-                        : const Color(0xFF2E7D32),
+                        : AppColors.emerald,
                     fontSize: 12.5,
                     fontWeight: FontWeight.w700,
                   ),
@@ -1069,7 +1056,7 @@ class _EmptyBox extends StatelessWidget {
     alignment: Alignment.center,
     decoration: BoxDecoration(
       border: Border.all(color: Theme.of(context).dividerColor),
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(18),
     ),
     child: Column(
       mainAxisSize: MainAxisSize.min,
@@ -1225,9 +1212,7 @@ class _SasFinancialReports extends StatelessWidget {
             _date(row['created_at']),
           ],
           amount: _amount(row['amount']),
-          amountColor: isDeposit
-              ? const Color(0xFF2E7D32)
-              : const Color(0xFFC62828),
+          amountColor: isDeposit ? AppColors.emerald : const Color(0xFFC62828),
           note: row['balance'] == null
               ? null
               : 'الرصيد بعدها ${_amount(row['balance'])}',
@@ -1418,7 +1403,7 @@ class _MonthSelector extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Container(
     decoration: BoxDecoration(
-      color: const Color(0xFFE8F5E9),
+      color: const Color(0xFFE7F4EE),
       borderRadius: BorderRadius.circular(12),
     ),
     child: Row(
@@ -1435,7 +1420,7 @@ class _MonthSelector extends StatelessWidget {
             style: const TextStyle(
               fontSize: 18,
               fontWeight: FontWeight.w800,
-              color: Color(0xFF1B5E20),
+              color: AppColors.emeraldDeep,
             ),
           ),
         ),
@@ -1558,9 +1543,7 @@ class _PageSquare extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Material(
-    color: selected
-        ? const Color(0xFF2E7D32)
-        : Theme.of(context).colorScheme.surface,
+    color: selected ? AppColors.emerald : Theme.of(context).colorScheme.surface,
     borderRadius: BorderRadius.circular(8),
     child: InkWell(
       onTap: selected ? null : onTap,
@@ -1574,7 +1557,7 @@ class _PageSquare extends StatelessWidget {
           borderRadius: BorderRadius.circular(8),
           border: Border.all(
             color: selected
-                ? const Color(0xFF2E7D32)
+                ? AppColors.emerald
                 : Theme.of(context).colorScheme.outlineVariant,
           ),
         ),

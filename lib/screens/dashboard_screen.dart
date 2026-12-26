@@ -50,6 +50,13 @@ import 'accounting_reports_screen.dart';
 import 'subscriber_portal_requests_screen.dart';
 import '../services/agent_push_service.dart';
 import '../services/subscriber_portal_service.dart';
+import '../theme/app_design.dart';
+import 'alerts_screen.dart';
+import 'message_templates_screen.dart';
+import 'more_screen.dart';
+
+part 'dashboard_home.dart';
+part 'dashboard_more.dart';
 
 class DashboardScreen extends StatefulWidget {
   final bool isAgentMode;
@@ -137,6 +144,7 @@ class _DashboardScreenState extends State<DashboardScreen>
   @override
   void initState() {
     super.initState();
+    DashboardMore.open = _openMore;
     WidgetsBinding.instance.addObserver(this);
     SasAutoSync.instance
       ..attach()
@@ -169,7 +177,9 @@ class _DashboardScreenState extends State<DashboardScreen>
     if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
     if (!SasAutoSync.instance.claimErrorNotice()) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('خطأ المزامنة: ${SasAutoSync.instance.error.value}')),
+      SnackBar(
+        content: Text('خطأ المزامنة: ${SasAutoSync.instance.error.value}'),
+      ),
     );
   }
 
@@ -222,7 +232,10 @@ class _DashboardScreenState extends State<DashboardScreen>
         duration: const Duration(seconds: 6),
         action: screen == null
             ? null
-            : SnackBarAction(label: 'عرض', onPressed: () => _pushDashboard(screen)),
+            : SnackBarAction(
+                label: 'عرض',
+                onPressed: () => _pushDashboard(screen),
+              ),
       ),
     );
   }
@@ -230,13 +243,16 @@ class _DashboardScreenState extends State<DashboardScreen>
   /// الشاشة التي يفتحها الإشعار، أو null للبقاء في الرئيسية.
   Widget? _pushTargetScreen(AgentPushTarget target) => switch (target) {
     AgentPushTarget.renewals => const SubscriberPortalRequestsScreen(),
-    AgentPushTarget.tickets => const SubscriberPortalRequestsScreen(initialTab: 1),
+    AgentPushTarget.tickets => const SubscriberPortalRequestsScreen(
+      initialTab: 1,
+    ),
     AgentPushTarget.chat => const ChatScreen(),
     // طلبات اشتراك الوكلاء للمدير فقط.
     AgentPushTarget.agentRequests =>
       widget.isAgentMode ? null : const SubscriptionRequestsAdminScreen(),
-    AgentPushTarget.expiringSubscribers =>
-      const SubscribersScreen(filter: 'expiring3Days'),
+    AgentPushTarget.expiringSubscribers => const SubscribersScreen(
+      filter: 'expiring3Days',
+    ),
     AgentPushTarget.home => null,
   };
 
@@ -250,6 +266,7 @@ class _DashboardScreenState extends State<DashboardScreen>
 
   @override
   void dispose() {
+    DashboardMore.open = null;
     WidgetsBinding.instance.removeObserver(this);
     SasAutoSync.instance
       ..error.removeListener(_onAutoSyncError)
@@ -275,10 +292,10 @@ class _DashboardScreenState extends State<DashboardScreen>
     }
   }
 
-  void _openCards() {
+  void _openCards({bool fromDrawer = true}) {
     final account = _cardsAccount;
     if (account == null) return;
-    Navigator.pop(context); // إغلاق القائمة الجانبية
+    if (fromDrawer) Navigator.pop(context); // إغلاق القائمة الجانبية
     final label = account.company.trim().isNotEmpty
         ? account.company.trim()
         : account.label.trim();
@@ -458,7 +475,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       child: Container(
         decoration: BoxDecoration(
           color: Theme.of(context).brightness == Brightness.dark
-              ? const Color(0xFF1E293B)
+              ? AppColors.darkSurface
               : Colors.white,
           borderRadius: BorderRadius.circular(20),
           border: Border.all(
@@ -646,7 +663,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                               decoration: BoxDecoration(
                                 gradient: const LinearGradient(
                                   colors: [
-                                    Color(0xFF2E7D32),
+                                    AppColors.emerald,
                                     Color(0xFF1F5D2F),
                                   ],
                                   begin: Alignment.topLeft,
@@ -1098,10 +1115,10 @@ class _DashboardScreenState extends State<DashboardScreen>
             width: 40,
             height: 40,
             decoration: BoxDecoration(
-              color: const Color(0xFF2E7D32).withValues(alpha: 0.12),
+              color: AppColors.emerald.withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(12),
             ),
-            child: Icon(icon, color: const Color(0xFF2E7D32), size: 20),
+            child: Icon(icon, color: AppColors.emerald, size: 20),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -1142,7 +1159,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       padding: const EdgeInsets.only(bottom: 10),
       child: Row(
         children: [
-          Icon(icon, size: 19, color: const Color(0xFF2E7D32)),
+          Icon(icon, size: 19, color: AppColors.emerald),
           const SizedBox(width: 8),
           Text(
             title,
@@ -1190,7 +1207,7 @@ class _DashboardScreenState extends State<DashboardScreen>
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: Color(0xFF2E7D32), width: 1.4),
+          borderSide: const BorderSide(color: AppColors.emerald, width: 1.4),
         ),
       ),
     );
@@ -1276,11 +1293,11 @@ class _DashboardScreenState extends State<DashboardScreen>
         ? Colors.white
         : (isDark ? const Color(0xFFE2E8F0) : const Color(0xFF34435E));
     return Container(
-      height: 68,
+      height: 58,
       decoration: BoxDecoration(
         gradient: selected
             ? const LinearGradient(
-                colors: [Color(0xFF339447), Color(0xFF1B5E20)],
+                colors: [Color(0xFF12A77A), AppColors.emeraldDeep],
               )
             : null,
         border: selected
@@ -1295,12 +1312,18 @@ class _DashboardScreenState extends State<DashboardScreen>
       ),
       child: ListTile(
         contentPadding: const EdgeInsets.symmetric(horizontal: 22),
-        leading: Icon(icon, color: foreground, size: 27),
+        leading: Icon(
+          icon,
+          color: selected
+              ? Colors.white
+              : (isLogout ? foreground : AppColors.emerald),
+          size: 24,
+        ),
         title: Text(
           title,
           style: TextStyle(
             color: foreground,
-            fontSize: 18,
+            fontSize: 16,
             fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
           ),
         ),
@@ -1310,7 +1333,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                 ? null
                 : Icon(
                     Icons.chevron_left_rounded,
-                    color: foreground,
+                    color: AppColors.emerald,
                     size: 25,
                   )),
         onTap: onTap,
@@ -1327,7 +1350,7 @@ class _DashboardScreenState extends State<DashboardScreen>
         width: 6,
         height: 6,
         decoration: const BoxDecoration(
-          color: Color(0xFF2E7D32),
+          color: AppColors.emerald,
           shape: BoxShape.circle,
         ),
       ),
@@ -1335,8 +1358,8 @@ class _DashboardScreenState extends State<DashboardScreen>
         title,
         style: TextStyle(
           color: isDark ? const Color(0xFFCBD5E1) : const Color(0xFF52617A),
-          fontSize: 16,
-          fontWeight: FontWeight.w600,
+          fontSize: 14.5,
+          fontWeight: FontWeight.w500,
         ),
       ),
       trailing: Icon(
@@ -1364,10 +1387,10 @@ class _DashboardScreenState extends State<DashboardScreen>
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Container(
-      margin: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+      margin: const EdgeInsets.only(top: 14),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF334155) : const Color(0xFFF8FAFC),
+        color: isDark ? AppColors.darkLine : const Color(0xFFF8FAFC),
         borderRadius: BorderRadius.circular(14),
         border: Border(left: BorderSide(color: statusColor, width: 4)),
         boxShadow: [
@@ -1456,7 +1479,7 @@ class _DashboardScreenState extends State<DashboardScreen>
           bottomLeft: Radius.circular(22),
         ),
       ),
-      backgroundColor: isDark ? const Color(0xFF0F172A) : Colors.white,
+      backgroundColor: isDark ? AppColors.darkCanvas : Colors.white,
       child: SafeArea(
         child: Directionality(
           textDirection: TextDirection.rtl,
@@ -1501,110 +1524,90 @@ class _DashboardScreenState extends State<DashboardScreen>
             child: ListView(
               padding: EdgeInsets.zero,
               children: [
-                Container(
-                  padding: const EdgeInsets.fromLTRB(22, 22, 22, 14),
-                  decoration: BoxDecoration(
-                    color: isDark ? const Color(0xFF1E293B) : Colors.white,
-                    image: const DecorationImage(
-                      image: AssetImage(
-                        'assets/reference/NetAgent_Glossy_Green_3D.png',
-                      ),
-                      fit: BoxFit.cover,
-                      opacity: 0.16,
-                    ),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Container(
-                            width: 72,
-                            height: 72,
-                            decoration: BoxDecoration(
-                              color: isDark
-                                  ? const Color(0xFF263449)
-                                  : Colors.white,
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                color: isDark
-                                    ? const Color(0xFF3B4B64)
-                                    : const Color(0xFFE8ECF2),
+                AppHeaderBackground(
+                  radius: 0,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 22, 20, 16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              width: 56,
+                              height: 56,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                gradient: AppColors.goldGradient,
+                                borderRadius: BorderRadius.circular(18),
                               ),
-                              boxShadow: const [
-                                BoxShadow(
-                                  color: Color(0x15172B4D),
-                                  blurRadius: 14,
-                                  offset: Offset(0, 5),
+                              child: Text(
+                                (AppStore.agentName.isNotEmpty
+                                        ? AppStore.agentName
+                                        : (AppStore.officeName.isNotEmpty
+                                              ? AppStore.officeName
+                                              : 'وكيل نت'))
+                                    .trim()
+                                    .characters
+                                    .first,
+                                style: AppFonts.displayStyle(
+                                  size: 24,
+                                  weight: FontWeight.w800,
+                                  color: AppColors.goldInk,
                                 ),
-                              ],
+                              ),
                             ),
-                            child: const Icon(
-                              Icons.wifi_tethering_rounded,
-                              color: Color(0xFF2E7D32),
-                              size: 38,
-                            ),
-                          ),
-                          const SizedBox(width: 16),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  AppStore.agentName.isNotEmpty
-                                      ? AppStore.agentName
-                                      : (AppStore.officeName.isNotEmpty
-                                            ? AppStore.officeName
-                                            : 'وكيل نت'),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: isDark
-                                        ? const Color(0xFFE2E8F0)
-                                        : const Color(0xFF202A3A),
-                                    fontSize: 22,
-                                    fontWeight: FontWeight.w900,
-                                  ),
-                                ),
-                                const SizedBox(height: 3),
-                                Text(
-                                  'مرحباً بك',
-                                  style: TextStyle(
-                                    color: isDark
-                                        ? const Color(0xFF94A3B8)
-                                        : const Color(0xFF7B879B),
-                                    fontSize: 15,
-                                  ),
-                                ),
-                                const SizedBox(height: 5),
-                                Row(
-                                  children: [
-                                    Container(
-                                      width: 9,
-                                      height: 9,
-                                      decoration: BoxDecoration(
-                                        color: subscriptionStatusColor,
-                                        shape: BoxShape.circle,
-                                      ),
+                            const SizedBox(width: 14),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    AppStore.agentName.isNotEmpty
+                                        ? AppStore.agentName
+                                        : (AppStore.officeName.isNotEmpty
+                                              ? AppStore.officeName
+                                              : 'وكيل نت'),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: AppFonts.displayStyle(
+                                      size: 19,
+                                      color: Colors.white,
                                     ),
-                                    const SizedBox(width: 7),
-                                    Text(
-                                      isSubscriptionActive ? 'نشط' : 'منتهي',
-                                      style: TextStyle(
-                                        color: subscriptionStatusColor,
-                                        fontSize: 15,
-                                        fontWeight: FontWeight.w700,
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Row(
+                                    children: [
+                                      Container(
+                                        width: 8,
+                                        height: 8,
+                                        decoration: BoxDecoration(
+                                          color: isSubscriptionActive
+                                              ? AppColors.mint
+                                              : const Color(0xFFFF8E7A),
+                                          shape: BoxShape.circle,
+                                        ),
                                       ),
-                                    ),
-                                  ],
-                                ),
-                              ],
+                                      const SizedBox(width: 7),
+                                      Text(
+                                        isSubscriptionActive
+                                            ? 'اشتراكك نشط'
+                                            : 'اشتراكك منتهي',
+                                        style: const TextStyle(
+                                          color: AppColors.mintSoft,
+                                          fontSize: 13,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
                             ),
-                          ),
-                        ],
-                      ),
-                      _subscriptionDrawerCard(),
-                    ],
+                          ],
+                        ),
+                        _subscriptionDrawerCard(),
+                      ],
+                    ),
                   ),
                 ),
                 _drawerTile(
@@ -1632,22 +1635,22 @@ class _DashboardScreenState extends State<DashboardScreen>
                     Icons.groups_rounded,
                     color: Theme.of(context).brightness == Brightness.dark
                         ? const Color(0xFFA5B4FC)
-                        : Colors.blueGrey.shade700,
+                        : AppColors.emerald,
                   ),
                   iconColor: Theme.of(context).brightness == Brightness.dark
                       ? const Color(0xFFA5B4FC)
-                      : Colors.blueGrey.shade700,
+                      : AppColors.emerald,
                   collapsedIconColor:
                       Theme.of(context).brightness == Brightness.dark
                       ? const Color(0xFFA5B4FC)
-                      : Colors.blueGrey.shade700,
+                      : AppColors.emerald,
                   title: Text(
                     'المشتركين',
                     style: TextStyle(
                       color: Theme.of(context).brightness == Brightness.dark
                           ? const Color(0xFFE2E8F0)
                           : const Color(0xFF1F2937),
-                      fontSize: 18,
+                      fontSize: 16,
                     ),
                   ),
                   children: [
@@ -1666,22 +1669,22 @@ class _DashboardScreenState extends State<DashboardScreen>
                     Icons.extension_rounded,
                     color: Theme.of(context).brightness == Brightness.dark
                         ? const Color(0xFFA5B4FC)
-                        : Colors.blueGrey.shade700,
+                        : AppColors.emerald,
                   ),
                   iconColor: Theme.of(context).brightness == Brightness.dark
                       ? const Color(0xFFA5B4FC)
-                      : Colors.blueGrey.shade700,
+                      : AppColors.emerald,
                   collapsedIconColor:
                       Theme.of(context).brightness == Brightness.dark
                       ? const Color(0xFFA5B4FC)
-                      : Colors.blueGrey.shade700,
+                      : AppColors.emerald,
                   title: Text(
                     'الباقات',
                     style: TextStyle(
                       color: Theme.of(context).brightness == Brightness.dark
                           ? const Color(0xFFE2E8F0)
                           : const Color(0xFF1F2937),
-                      fontSize: 18,
+                      fontSize: 16,
                     ),
                   ),
                   children: [
@@ -1701,22 +1704,22 @@ class _DashboardScreenState extends State<DashboardScreen>
                     Icons.request_page_rounded,
                     color: Theme.of(context).brightness == Brightness.dark
                         ? const Color(0xFFA5B4FC)
-                        : Colors.blueGrey.shade700,
+                        : AppColors.emerald,
                   ),
                   iconColor: Theme.of(context).brightness == Brightness.dark
                       ? const Color(0xFFA5B4FC)
-                      : Colors.blueGrey.shade700,
+                      : AppColors.emerald,
                   collapsedIconColor:
                       Theme.of(context).brightness == Brightness.dark
                       ? const Color(0xFFA5B4FC)
-                      : Colors.blueGrey.shade700,
+                      : AppColors.emerald,
                   title: Text(
                     'الحسابات',
                     style: TextStyle(
                       color: Theme.of(context).brightness == Brightness.dark
                           ? const Color(0xFFE2E8F0)
                           : const Color(0xFF1F2937),
-                      fontSize: 18,
+                      fontSize: 16,
                     ),
                   ),
                   children: [
@@ -1742,22 +1745,22 @@ class _DashboardScreenState extends State<DashboardScreen>
                     Icons.list_alt_rounded,
                     color: Theme.of(context).brightness == Brightness.dark
                         ? const Color(0xFFA5B4FC)
-                        : Colors.blueGrey.shade700,
+                        : AppColors.emerald,
                   ),
                   iconColor: Theme.of(context).brightness == Brightness.dark
                       ? const Color(0xFFA5B4FC)
-                      : Colors.blueGrey.shade700,
+                      : AppColors.emerald,
                   collapsedIconColor:
                       Theme.of(context).brightness == Brightness.dark
                       ? const Color(0xFFA5B4FC)
-                      : Colors.blueGrey.shade700,
+                      : AppColors.emerald,
                   title: Text(
                     'تقارير',
                     style: TextStyle(
                       color: Theme.of(context).brightness == Brightness.dark
                           ? const Color(0xFFE2E8F0)
                           : const Color(0xFF1F2937),
-                      fontSize: 18,
+                      fontSize: 16,
                     ),
                   ),
                   children: [
@@ -1775,41 +1778,6 @@ class _DashboardScreenState extends State<DashboardScreen>
                     _subTile('الديون', () {
                       Navigator.pop(context);
                       _openDebtsTable();
-                    }),
-                  ],
-                ),
-                ExpansionTile(
-                  leading: Icon(
-                    Icons.history_rounded,
-                    color: Theme.of(context).brightness == Brightness.dark
-                        ? const Color(0xFFA5B4FC)
-                        : Colors.blueGrey.shade700,
-                  ),
-                  iconColor: Theme.of(context).brightness == Brightness.dark
-                      ? const Color(0xFFA5B4FC)
-                      : Colors.blueGrey.shade700,
-                  collapsedIconColor:
-                      Theme.of(context).brightness == Brightness.dark
-                      ? const Color(0xFFA5B4FC)
-                      : Colors.blueGrey.shade700,
-                  title: Text(
-                    'Log',
-                    style: TextStyle(
-                      color: Theme.of(context).brightness == Brightness.dark
-                          ? const Color(0xFFE2E8F0)
-                          : const Color(0xFF1F2937),
-                      fontSize: 18,
-                    ),
-                  ),
-                  children: [
-                    _subTile('سجل العمليات', () {
-                      Navigator.pop(context);
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => const ActivityLogScreen(),
-                        ),
-                      );
                     }),
                   ],
                 ),
@@ -1877,115 +1845,9 @@ class _DashboardScreenState extends State<DashboardScreen>
                 _drawerTile(
                   icon: Icons.speed_rounded,
                   title: 'بيانات SAS المباشرة',
-                  onTap: () async {
+                  onTap: () {
                     Navigator.pop(context);
-                    final settings = await pickSasAccount(
-                      context,
-                      title: 'بيانات أي ساس؟',
-                    );
-                    if (settings == null || !context.mounted) return;
-                    showDialog(
-                      context: context,
-                      barrierDismissible: false,
-                      builder: (_) =>
-                          const Center(child: CircularProgressIndicator()),
-                    );
-                    try {
-                      final api = SasApiService(settings);
-                      final data = await api.fetchDashboardWidgets();
-                      if (context.mounted) Navigator.pop(context);
-                      if (!context.mounted) return;
-
-                      String val(String key) {
-                        final v = data[key];
-                        if (v == null) return '—';
-                        if (v is Map) {
-                          for (final k in [
-                            'data',
-                            'value',
-                            'count',
-                            'result',
-                          ]) {
-                            if (v[k] != null) return v[k].toString();
-                          }
-                        }
-                        return v.toString();
-                      }
-
-                      showDialog(
-                        context: context,
-                        builder: (ctx) => Directionality(
-                          textDirection: TextDirection.rtl,
-                          child: AlertDialog(
-                            title: Text(
-                              'بيانات SAS المباشرة — ${settings.displayName}',
-                            ),
-                            content: SingleChildScrollView(
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  ListTile(
-                                    title: const Text('كل المشتركين'),
-                                    trailing: Text(val('users_count')),
-                                  ),
-                                  ListTile(
-                                    title: const Text('الفعالون'),
-                                    trailing: Text(val('users_active_count')),
-                                  ),
-                                  ListTile(
-                                    title: const Text('أونلاين'),
-                                    trailing: Text(val('users_online')),
-                                  ),
-                                  ListTile(
-                                    title: const Text('المنتهون'),
-                                    trailing: Text(val('users_expired_count')),
-                                  ),
-                                  ListTile(
-                                    title: const Text('ينتهون خلال 3 أيام'),
-                                    trailing: Text(
-                                      val('users_expiring_in_3_days'),
-                                    ),
-                                  ),
-                                  ListTile(
-                                    title: const Text('ينتهون اليوم'),
-                                    trailing: Text(val('users_expiring_today')),
-                                  ),
-                                  ListTile(
-                                    title: const Text('الرصيد'),
-                                    trailing: Text(
-                                      _formatSasBalanceText(val('balance')),
-                                    ),
-                                  ),
-                                  ListTile(
-                                    title: const Text('النقاط'),
-                                    trailing: Text(val('reward_points')),
-                                  ),
-                                  ListTile(
-                                    title: const Text('الديون المستحقة'),
-                                    trailing: Text(val('outstanding_debts')),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            actions: [
-                              TextButton(
-                                onPressed: () => Navigator.pop(ctx),
-                                child: const Text('إغلاق'),
-                              ),
-                            ],
-                          ),
-                        ),
-                      );
-                    } catch (e) {
-                      if (context.mounted) Navigator.pop(context);
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text('تعذر جلب Dashboard من SAS: $e'),
-                          ),
-                        );
-                      }
-                    }
+                    _showSasLiveData();
                   },
                 ),
                 _drawerTile(
@@ -2013,48 +1875,15 @@ class _DashboardScreenState extends State<DashboardScreen>
                 _drawerTile(
                   icon: Icons.info_rounded,
                   title: 'حول التطبيق',
-                  onTap: () async {
+                  onTap: () {
                     Navigator.pop(context);
-                    final info = await PackageInfo.fromPlatform();
-                    if (!mounted) return;
-                    showAboutDialog(
-                      context: context,
-                      applicationName: 'وكيل نت',
-                      applicationVersion: info.version,
-                      applicationLegalese: 'إدارة مشتركي الإنترنت',
-                      children: const [
-                        SizedBox(height: 14),
-                        Directionality(
-                          textDirection: TextDirection.rtl,
-                          child: Row(
-                            children: [
-                              Icon(Icons.call_rounded, size: 18),
-                              SizedBox(width: 8),
-                              Expanded(
-                                child: SelectableText(
-                                  'للتواصل والدعم اتصل على: 07731163883',
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    );
+                    _showAbout();
                   },
                 ),
                 _drawerTile(
                   icon: Icons.logout_rounded,
                   title: 'تسجيل الخروج',
-                  onTap: () async {
-                    await AgentPush.instance.stop();
-                    await AppStore.clearForAccountSwitch(clearStorage: false);
-                    await FirebaseAuth.instance.signOut();
-                    if (!mounted) return;
-                    Navigator.of(context).pushAndRemoveUntil(
-                      MaterialPageRoute(builder: (_) => LoginScreen()),
-                      (route) => false,
-                    );
-                  },
+                  onTap: _logout,
                 ),
               ],
             ),
@@ -2138,182 +1967,16 @@ class _DashboardScreenState extends State<DashboardScreen>
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
-        backgroundColor: isDark
-            ? const Color(0xFF0F172A)
-            : const Color(0xFFF1F8F3),
+        extendBody: true,
         drawer: _mainDrawer(),
-        appBar: AppBar(
-          backgroundColor: const Color(0xFF0B5D2E),
-          foregroundColor: Colors.white,
-          elevation: 3,
-          shadowColor: const Color(0x330F5D2A),
-          toolbarHeight: 84,
-          clipBehavior: Clip.antiAlias,
-          shape: const RoundedRectangleBorder(
-            borderRadius: BorderRadius.vertical(bottom: Radius.circular(26)),
-          ),
-          flexibleSpace: SizedBox.expand(
-            child: Image.asset(
-              _referenceAssetPath('assets/dashboard/waves.jpg'),
-              fit: BoxFit.cover,
-            ),
-          ),
-          title: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Flexible(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      'وكيل نت',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: screenWidth < 400 ? 22 : 25,
-                        fontWeight: FontWeight.w900,
-                      ),
-                    ),
-                    Text(
-                      AppStore.effectiveAgentName.isEmpty
-                          ? 'وكيل لخدمات الإنترنت'
-                          : AppStore.effectiveAgentName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              ShaderMask(
-                shaderCallback: (bounds) => const LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [Color(0xFFE8FFE9), Color(0xFF4CD964)],
-                ).createShader(bounds),
-                child: const Icon(
-                  Icons.wifi_rounded,
-                  color: Colors.white,
-                  size: 44,
-                ),
-              ),
-            ],
-          ),
-          centerTitle: true,
-          // المزامنة تلقائية: خط رفيع أثناءها بدل الزر.
-          bottom: const PreferredSize(
-            preferredSize: Size.fromHeight(3),
-            child: SasAutoSyncBar(),
-          ),
-          leading: Builder(
-            builder: (ctx) => IconButton(
-              tooltip: 'القائمة الرئيسية',
-              onPressed: () => Scaffold.of(ctx).openDrawer(),
-              icon: const Icon(Icons.menu_rounded, size: 30),
-            ),
-          ),
-          actions: [
-            Stack(
-              alignment: Alignment.center,
-              children: [
-                IconButton(
-                  tooltip: 'الإشعارات',
-                  onPressed: _openNotifications,
-                  icon: const Icon(Icons.notifications_none_rounded, size: 27),
-                ),
-                if (alertsCount > 0)
-                  Positioned(
-                    top: 20,
-                    left: 6,
-                    child: Container(
-                      constraints: const BoxConstraints(
-                        minWidth: 17,
-                        minHeight: 17,
-                      ),
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFE53935),
-                        borderRadius: BorderRadius.circular(9),
-                        border: Border.all(color: Colors.white, width: 1.5),
-                      ),
-                      child: Text(
-                        alertsCount > 99 ? '99+' : '$alertsCount',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 9,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-            const SizedBox(width: 6),
-          ],
-        ),
         bottomNavigationBar: DashboardBottomBar(
           onSelected: _onBottomNavigation,
         ),
-        body: RefreshIndicator(
-          onRefresh: _syncSubscribersFromDashboard,
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final horizontalPadding = constraints.maxWidth < 600
-                  ? 12.0
-                  : 24.0;
-              return SingleChildScrollView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: EdgeInsets.fromLTRB(
-                  horizontalPadding,
-                  constraints.maxWidth < 600 ? 6 : 14,
-                  horizontalPadding,
-                  28,
-                ),
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 920),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (widget.isAgentMode && renewalNotice != null)
-                          _renewalBanner(renewalNotice),
-                        _todayReportCard(daySummary),
-                        const SizedBox(height: 12),
-                        _subscribersOverview(
-                          total: AppStore.subscribers.length,
-                          active: active,
-                          expired: expired,
-                        ),
-                        const SizedBox(height: 16),
-                        _sectionTitle('الوصول السريع', Icons.bolt_rounded),
-                        const SizedBox(height: 8),
-                        ListenableBuilder(
-                          listenable: Listenable.merge([
-                            AppStore.chatMessagesChange,
-                            SubscriberPortalSync.instance.openRequests,
-                          ]),
-                          builder: (context, _) => _quickActionsGrid(),
-                        ),
-                        const SizedBox(height: 16),
-                        _financialStatus(daySummary),
-                        const SizedBox(height: 12),
-                        _sasInformationSection(),
-                        const SizedBox(height: 16),
-                        _latestSubscribersSection(
-                          latestSubscribers.take(4).toList(),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              );
-            },
-          ),
+        body: _homeBody(
+          summary: daySummary,
+          renewalNotice: renewalNotice,
+          alertsCount: alertsCount,
+          latest: latestSubscribers.take(4).toList(),
         ),
       ),
     );
@@ -2340,6 +2003,11 @@ class _DashboardScreenState extends State<DashboardScreen>
     if (picked != null && mounted) setState(() => _dashboardDate = picked);
   }
 
+  /// تحديث الرئيسية بعد عملية تغيّر البيانات (من أقسام الملف dashboard_home).
+  void _refreshHome() {
+    if (mounted) setState(() {});
+  }
+
   Future<void> _pushDashboard(Widget page) async {
     await Navigator.push(context, MaterialPageRoute(builder: (_) => page));
     if (mounted) setState(() {});
@@ -2349,22 +2017,17 @@ class _DashboardScreenState extends State<DashboardScreen>
     switch (index) {
       case 1:
         _pushDashboard(const SubscribersScreen());
-      case 2:
-        _pushDashboard(const AddSubscriberScreen());
-      case 3:
+      case DashboardBottomBar.renewIndex:
+        // تجديد: من تقترب نهايتهم أولاً، والبحث والفلاتر هناك تصل للباقين.
+        _pushDashboard(const SubscribersScreen(filter: 'expiring3Days'));
+      case DashboardBottomBar.storeIndex:
         _pushDashboard(const PurchasesHomeScreen());
-      case 4:
-        _pushDashboard(const SettingsScreen());
+      case DashboardBottomBar.moreIndex:
+        _openMore();
     }
   }
 
   String _dashboardIcon(String name) => 'assets/dashboard/$name.png';
-
-  /// تايلات الوصول السريع التي تستعمل أيقونة Material بدل صورة PNG؛
-  /// المفتاح هو حقل الأيقونة في مدخلة التايل.
-  static const Map<String, IconData> _materialTileIcons = {
-    'router_rounded': Icons.router_rounded,
-  };
 
   Widget _todayReportCard(DailyTaskSummary summary) {
     final radius = BorderRadius.circular(22);
@@ -2587,50 +2250,32 @@ class _DashboardScreenState extends State<DashboardScreen>
     required Widget child,
     Widget? trailing,
   }) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return Container(
-      padding: const EdgeInsets.fromLTRB(8, 8, 8, 10),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(20),
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: isDark
-              ? const [Color(0xFF17352B), Color(0xFF16233A)]
-              : const [Color(0xFFDFF3E5), Color(0xFFF3FAF5)],
-        ),
-        border: Border.all(
-          color: isDark
-              ? Colors.white.withValues(alpha: 0.08)
-              : const Color(0xFFD3E8D9),
-        ),
-      ),
+    return AppCard(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
-              Image.asset(
-                _referenceAssetPath(assetName),
-                width: 32,
-                height: 32,
-                fit: BoxFit.contain,
+              const AppIconChip(
+                icon: Icons.account_balance_wallet_rounded,
+                color: AppColors.goldDeep,
+                size: 36,
               ),
-              const SizedBox(width: 6),
+              const SizedBox(width: 10),
               Expanded(
                 child: Text(
                   title,
-                  style: TextStyle(
+                  style: AppFonts.displayStyle(
+                    size: 16,
                     color: Theme.of(context).colorScheme.onSurface,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w900,
                   ),
                 ),
               ),
               ?trailing,
             ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
           child,
         ],
       ),
@@ -2705,188 +2350,165 @@ class _DashboardScreenState extends State<DashboardScreen>
   }
 
   Widget _quickActionsGrid() {
-    final colors = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     final chatUnreadCount = AppStore.unreadChatCount;
     final supportCount = SubscriberPortalSync.instance.openRequests.value;
-    final actions = <(String, String, Color, VoidCallback)>[
+    final actions = <(String, IconData, Color, VoidCallback)>[
       (
         'تسديد الديون',
-        'debt_payment',
-        const Color(0xFFE53935),
+        Icons.payments_rounded,
+        const Color(0xFFE0364B),
         _openDebtsTable,
       ),
       (
         'مشترك جديد',
-        'new_subscriber',
-        const Color(0xFF22A447),
+        Icons.person_add_alt_1_rounded,
+        const Color(0xFF12A77A),
         () => _pushDashboard(const AddSubscriberScreen()),
       ),
       (
         'المهام اليومية',
-        'daily_tasks',
-        const Color(0xFF0877F9),
+        Icons.task_alt_rounded,
+        const Color(0xFF2563EB),
         () => _pushDashboard(const TodayTasksScreen()),
       ),
       (
         'الدردشة',
-        'chat',
-        const Color(0xFFF57C00),
+        Icons.forum_rounded,
+        const Color(0xFFF07A12),
         () => _pushDashboard(const ChatScreen()),
       ),
       (
         'واتساب',
-        'whatsapp',
-        const Color(0xFF22B14C),
+        Icons.chat_rounded,
+        const Color(0xFF1FAF5A),
         () => _pushDashboard(const WhatsAppLinkingScreen()),
       ),
       (
         'التقارير الحسابية',
-        'reports',
-        const Color(0xFF1B7F5C),
+        Icons.bar_chart_rounded,
+        const Color(0xFF6D45E8),
         () => _pushDashboard(const AccountingReportsScreen()),
       ),
       (
         'فحص الاتصال',
-        'ping',
-        const Color(0xFF00897B),
+        Icons.network_ping_rounded,
+        const Color(0xFF0E9AA7),
         () => _pushDashboard(const PingScreen()),
       ),
       (
         'اختبار السرعة',
-        'speed_test',
-        const Color(0xFF1261A6),
+        Icons.speed_rounded,
+        const Color(0xFF1D6FD8),
         () => _pushDashboard(const SpeedTestScreen()),
       ),
-      // أيقونة Material (router_rounded) بدل صورة PNG — انظر _materialTileIcons.
       (
         'قائمة الأجهزة',
-        'router_rounded',
-        const Color(0xFF3F51B5),
+        Icons.router_rounded,
+        const Color(0xFF4F46E5),
         () => _pushDashboard(const DevicesMonitorScreen()),
       ),
       // طلبات مشترك نت وتذاكره، يفتح على تبويب الدعم.
       (
         'الدعم الفني',
-        'support',
-        const Color(0xFF2E7D32),
+        Icons.support_agent_rounded,
+        const Color(0xFF0F7A55),
         () =>
             _pushDashboard(const SubscriberPortalRequestsScreen(initialTab: 1)),
       ),
+      if (_cardsAccount != null)
+        (
+          'الكروت',
+          Icons.credit_card_rounded,
+          const Color(0xFFE8922F),
+          () => _openCards(fromDrawer: false),
+        ),
+      (
+        'سجل العمليات',
+        Icons.history_rounded,
+        const Color(0xFF6D5BD0),
+        () => _pushDashboard(const ActivityLogScreen()),
+      ),
     ];
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final columns = constraints.maxWidth >= 720 ? 8 : 4;
-        final width = (constraints.maxWidth - (columns - 1) * 8) / columns;
-        return Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final action in actions)
-              _quickTile(
-                action,
-                switch (action.$1) {
-                  'الدردشة' => chatUnreadCount,
-                  'الدعم الفني' => supportCount,
-                  _ => 0,
-                },
-                width,
-                colors,
-                isDark,
+    return AppCard(
+      radius: 24,
+      padding: const EdgeInsets.fromLTRB(12, 18, 12, 20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(6, 0, 6, 16),
+            child: Text(
+              'كل الأدوات',
+              style: AppFonts.displayStyle(
+                size: 17,
+                color: Theme.of(context).colorScheme.onSurface,
               ),
-          ],
-        );
-      },
+            ),
+          ),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final columns = constraints.maxWidth >= 720 ? 8 : 4;
+              final width = constraints.maxWidth / columns;
+              return Wrap(
+                runSpacing: 18,
+                children: [
+                  for (final action in actions)
+                    _quickTile(action, switch (action.$1) {
+                      'الدردشة' => chatUnreadCount,
+                      'الدعم الفني' => supportCount,
+                      _ => 0,
+                    }, width),
+                ],
+              );
+            },
+          ),
+        ],
+      ),
     );
   }
 
   Widget _quickTile(
-    (String, String, Color, VoidCallback) action,
+    (String, IconData, Color, VoidCallback) action,
     int badgeCount,
     double width,
-    ColorScheme colors,
-    bool isDark,
   ) {
     return SizedBox(
       width: width,
       child: InkWell(
         onTap: action.$4,
         borderRadius: BorderRadius.circular(16),
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 102),
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 9),
-          decoration: BoxDecoration(
-            color: isDark ? const Color(0xFF1E293B) : const Color(0xFFFFFFFF),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: isDark
-                  ? Colors.white.withValues(alpha: 0.08)
-                  : const Color(0xFFE3EDE5),
-            ),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x140B5D2E),
-                blurRadius: 8,
-                offset: Offset(0, 3),
-              ),
-            ],
-          ),
-          child: Stack(
-            clipBehavior: Clip.none,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 6),
+          child: Column(
             children: [
-              Column(
-                mainAxisAlignment: MainAxisAlignment.center,
+              Stack(
+                clipBehavior: Clip.none,
                 children: [
-                  // أيقونات تستعمل عائلة Material (لا صورة PNG لها) تُعرَض
-                  // كأيقونة ملوّنة بلون التايل؛ البقية صور من assets/dashboard.
-                  if (_materialTileIcons[action.$2] case final iconData?)
-                    Icon(iconData, size: 42, color: action.$3)
-                  else
-                    Image.asset(
-                      _referenceAssetPath(_dashboardIcon(action.$2)),
-                      width: 42,
-                      height: 42,
-                      fit: BoxFit.contain,
+                  AppIconChip(icon: action.$2, color: action.$3, size: 56),
+                  if (badgeCount > 0)
+                    Positioned(
+                      top: -5,
+                      left: -5,
+                      child: AppBadge(count: badgeCount),
                     ),
-                  const SizedBox(height: 6),
-                  Text(
-                    action.$1,
-                    maxLines: 2,
-                    textAlign: TextAlign.center,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: colors.onSurface,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
                 ],
               ),
-              if (badgeCount > 0)
-                Positioned(
-                  top: -4,
-                  right: -4,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 2,
-                    ),
-                    constraints: const BoxConstraints(minWidth: 22),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFD32F2F),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: Colors.white, width: 1.5),
-                    ),
-                    child: Text(
-                      badgeCount > 99 ? '99+' : '$badgeCount',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 10,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
+              const SizedBox(height: 7),
+              SizedBox(
+                height: 34,
+                child: Text(
+                  action.$1,
+                  maxLines: 2,
+                  textAlign: TextAlign.center,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.onSurface,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    height: 1.3,
                   ),
                 ),
+              ),
             ],
           ),
         ),
@@ -2912,10 +2534,7 @@ class _DashboardScreenState extends State<DashboardScreen>
               )
             : const Icon(Icons.refresh_rounded, size: 20),
       ),
-      child: ProviderWalletsView(
-        wallets: wallets,
-        loading: sasWalletLoading,
-      ),
+      child: ProviderWalletsView(wallets: wallets, loading: sasWalletLoading),
     );
   }
 
@@ -2964,39 +2583,22 @@ class _DashboardScreenState extends State<DashboardScreen>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: _sectionTitle('آخر المشتركين', Icons.group_rounded),
-            ),
-            TextButton.icon(
-              onPressed: () => _pushDashboard(const SubscribersScreen()),
-              icon: const Icon(Icons.arrow_back_rounded, size: 16),
-              label: const Text('عرض جميع المشتركين'),
-            ),
-          ],
+        AppSectionHeader(
+          title: 'آخر المشتركين',
+          actionLabel: 'عرض جميع المشتركين',
+          onAction: () => _pushDashboard(const SubscribersScreen()),
         ),
-        const SizedBox(height: 8),
-        Container(
-          clipBehavior: Clip.antiAlias,
-          decoration: BoxDecoration(
-            color: Theme.of(context).brightness == Brightness.dark
-                ? const Color(0xFF1E293B)
-                : Colors.white,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-              color: Theme.of(context).brightness == Brightness.dark
-                  ? Colors.white.withValues(alpha: 0.08)
-                  : const Color(0xFFE3EDE5),
-            ),
-          ),
+        AppCard(
+          padding: EdgeInsets.zero,
           child: subscribers.isEmpty
-              ? const Padding(
-                  padding: EdgeInsets.all(28),
+              ? Padding(
+                  padding: const EdgeInsets.all(28),
                   child: Text(
                     'لا يوجد مشتركون حتى الآن',
                     textAlign: TextAlign.center,
-                    style: TextStyle(color: Color(0xFF718096)),
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
                   ),
                 )
               : Column(
@@ -3004,7 +2606,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                     for (var i = 0; i < subscribers.length; i++) ...[
                       _latestSubscriberRow(subscribers[i]),
                       if (i < subscribers.length - 1)
-                        const Divider(height: 1, indent: 12, endIndent: 12),
+                        const Divider(height: 1, indent: 14, endIndent: 14),
                     ],
                   ],
                 ),
@@ -3139,7 +2741,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     VoidCallback onTap,
   ) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final greenTone = const Color(0xFF2E7D32);
+    final greenTone = AppColors.emerald;
     final accent = color == greenTone ? greenTone : color;
 
     return InkWell(
@@ -3268,7 +2870,10 @@ class _DashboardScreenState extends State<DashboardScreen>
                                           setLocal(() {});
                                           if (mounted) setState(() {});
                                         },
-                                  icon: const Icon(Icons.redeem_rounded, size: 18),
+                                  icon: const Icon(
+                                    Icons.redeem_rounded,
+                                    size: 18,
+                                  ),
                                   label: const Text('تمديد يوم'),
                                 ),
                               ),
@@ -4311,7 +3916,7 @@ class _DebtsTableScreenState extends State<DebtsTableScreen> {
   @override
   Widget build(BuildContext context) {
     final q = _debtQuery.trim().toLowerCase();
-    final green = const Color(0xFF2E7D32);
+    final green = AppColors.emerald;
     final greenSoft = const Color(0xFFD8F3DC);
     final debtorsCount = AppStore.subscribers
         .where((s) => s.remaining > 0.0001)
@@ -4359,21 +3964,8 @@ class _DebtsTableScreenState extends State<DebtsTableScreen> {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
-        appBar: AppBar(
+        appBar: AppGradientAppBar(
           title: const Text('الديون والحسابات'),
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          flexibleSpace: Stack(
-            fit: StackFit.expand,
-            children: [
-              const ColoredBox(color: Color(0xFF2E7D32)),
-              Image.asset(
-                'assets/reference/NetAgent_Glossy_Green_3D.png',
-                fit: BoxFit.cover,
-                alignment: Alignment.center,
-              ),
-            ],
-          ),
           // نقل الديون بين الحسابات عبر Excel للمدير فقط، حتى لا تُنقل بيانات
           // وكيل إلى حساب جديد يستفيد من الباقة المجانية.
           actions: [
@@ -4402,8 +3994,8 @@ class _DebtsTableScreenState extends State<DebtsTableScreen> {
                 margin: const EdgeInsets.fromLTRB(12, 16, 12, 12),
                 padding: const EdgeInsets.all(20),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF12372A),
-                  borderRadius: BorderRadius.circular(8),
+                  gradient: AppColors.headerGradient,
+                  borderRadius: BorderRadius.circular(22),
                 ),
                 child: Wrap(
                   spacing: 24,
@@ -4652,7 +4244,10 @@ class _DebtsTableScreenState extends State<DebtsTableScreen> {
                 ),
                 OutlinedButton.icon(
                   onPressed: () => _sendReminder(subscriber),
-                  icon: const Icon(Icons.notifications_active_rounded, size: 18),
+                  icon: const Icon(
+                    Icons.notifications_active_rounded,
+                    size: 18,
+                  ),
                   label: const Text('تذكير'),
                 ),
                 IconButton(
