@@ -124,16 +124,19 @@ void main() {
       expect(NetworkDeviceVendor.fromKey(null), NetworkDeviceVendor.other);
     });
 
-    test('ubiquiti, mikrotik, mimosa and huawei support metrics; others not yet',
-        () {
-      expect(NetworkDeviceVendor.ubiquiti.supportsMetrics, isTrue);
-      expect(NetworkDeviceVendor.mikrotik.supportsMetrics, isTrue);
-      expect(NetworkDeviceVendor.mimosa.supportsMetrics, isTrue);
-      expect(NetworkDeviceVendor.huawei.supportsMetrics, isTrue);
-      expect(NetworkDeviceVendor.cisco.supportsMetrics, isFalse);
-      expect(NetworkDeviceVendor.tplink.supportsMetrics, isFalse);
-      expect(NetworkDeviceVendor.other.supportsMetrics, isFalse);
-    });
+    test(
+      'ubiquiti, mikrotik, mimosa, huawei, tplink and tenda support metrics; others not yet',
+      () {
+        expect(NetworkDeviceVendor.ubiquiti.supportsMetrics, isTrue);
+        expect(NetworkDeviceVendor.mikrotik.supportsMetrics, isTrue);
+        expect(NetworkDeviceVendor.mimosa.supportsMetrics, isTrue);
+        expect(NetworkDeviceVendor.huawei.supportsMetrics, isTrue);
+        expect(NetworkDeviceVendor.cisco.supportsMetrics, isFalse);
+        expect(NetworkDeviceVendor.tplink.supportsMetrics, isTrue);
+        expect(NetworkDeviceVendor.tenda.supportsMetrics, isTrue);
+        expect(NetworkDeviceVendor.other.supportsMetrics, isFalse);
+      },
+    );
   });
 
   group('NetworkDevice vendor/credentials', () {
@@ -237,16 +240,22 @@ void main() {
       expect(arabicSince(ago(const Duration(seconds: 30)), now: now), 'الآن');
     });
     test('minutes', () {
-      expect(arabicSince(ago(const Duration(minutes: 5)), now: now),
-          contains('دقيقة'));
+      expect(
+        arabicSince(ago(const Duration(minutes: 5)), now: now),
+        contains('دقيقة'),
+      );
     });
     test('hours', () {
-      expect(arabicSince(ago(const Duration(hours: 3)), now: now),
-          contains('ساعة'));
+      expect(
+        arabicSince(ago(const Duration(hours: 3)), now: now),
+        contains('ساعة'),
+      );
     });
     test('days', () {
-      expect(arabicSince(ago(const Duration(days: 2)), now: now),
-          contains('يوم'));
+      expect(
+        arabicSince(ago(const Duration(days: 2)), now: now),
+        contains('يوم'),
+      );
     });
   });
 }

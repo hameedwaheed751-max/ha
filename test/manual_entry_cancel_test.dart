@@ -5,8 +5,12 @@ import 'package:untitled/models.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  final enteredAt = DateTime(2026, 11, 2, 10);
-  final later = DateTime(2026, 11, 3, 10);
+  // التواريخ نسبية إلى الشهر الحالي: الحفظ ينقل باقي الشهر الماضي إلى الدين
+  // المرحّل، فتاريخ ثابت يجعل الاختبار يفشل مع دخول شهر جديد.
+  final today = DateTime.now();
+  final enteredAt = DateTime(today.year, today.month, 2, 10);
+  final later = DateTime(today.year, today.month, 3, 10);
+  final thisMonth = Subscriber.monthKeyOf(enteredAt);
 
   Subscriber subscriber({double price = 0, double carriedDebt = 0}) =>
       Subscriber(
@@ -18,9 +22,9 @@ void main() {
         type: 'basic',
         price: price,
         carriedDebt: carriedDebt,
-        billingMonthKey: '2026-11',
-        startDate: DateTime(2026, 11, 1),
-        endDate: DateTime(2026, 12, 1),
+        billingMonthKey: thisMonth,
+        startDate: DateTime(today.year, today.month, 1),
+        endDate: DateTime(today.year, today.month + 1, 1),
       );
 
   DailyTaskEvent event(
@@ -50,25 +54,28 @@ void main() {
   });
 
   group('cancelling a manual entry', () {
-    test('an unpaid amount is removed from the debt and stays visible', () async {
-      final s = subscriber(carriedDebt: 15000);
-      AppStore.subscribers.add(s);
-      final entry = event('debt_added', 15000);
-      AppStore.dailyTaskEvents.add(entry);
+    test(
+      'an unpaid amount is removed from the debt and stays visible',
+      () async {
+        final s = subscriber(carriedDebt: 15000);
+        AppStore.subscribers.add(s);
+        final entry = event('debt_added', 15000);
+        AppStore.dailyTaskEvents.add(entry);
 
-      await AppStore.cancelManualEntry(
-        s,
-        at: enteredAt,
-        category: DailyTaskEvent.purchaseCategory,
-        reason: 'خطأ في المبلغ',
-        now: later,
-      );
+        await AppStore.cancelManualEntry(
+          s,
+          at: enteredAt,
+          category: DailyTaskEvent.purchaseCategory,
+          reason: 'خطأ في المبلغ',
+          now: later,
+        );
 
-      expect(s.remaining, 0);
-      expect(AppStore.dailyTaskEvents, contains(entry));
-      expect(entry.isCancelled, isTrue);
-      expect(entry.cancelReason, 'خطأ في المبلغ');
-    });
+        expect(s.remaining, 0);
+        expect(AppStore.dailyTaskEvents, contains(entry));
+        expect(entry.isCancelled, isTrue);
+        expect(entry.cancelReason, 'خطأ في المبلغ');
+      },
+    );
 
     test('a partly paid purchase is cancelled as one operation', () async {
       final s = subscriber(carriedDebt: 10000);
@@ -78,7 +85,7 @@ void main() {
           receiptNumber: 7,
           amount: 5000,
           at: enteredAt,
-          monthKey: '2026-11',
+          monthKey: thisMonth,
         ),
       );
       AppStore.subscribers.add(s);
@@ -143,35 +150,38 @@ void main() {
       expect(merged.cancelReason, 'خطأ في المبلغ');
     });
 
-    test('a subscriber with an earlier debt keeps it after cancelling', () async {
-      final s = subscriber(carriedDebt: 20000);
-      AppStore.subscribers.add(s);
-      s.carriedDebt += 15000;
-      s.applyPayment(5000, at: enteredAt);
-      s.invoices.add(
-        InvoiceRecord(
-          receiptNumber: 3,
-          amount: 5000,
+    test(
+      'a subscriber with an earlier debt keeps it after cancelling',
+      () async {
+        final s = subscriber(carriedDebt: 20000);
+        AppStore.subscribers.add(s);
+        s.carriedDebt += 15000;
+        s.applyPayment(5000, at: enteredAt);
+        s.invoices.add(
+          InvoiceRecord(
+            receiptNumber: 3,
+            amount: 5000,
+            at: enteredAt,
+            monthKey: thisMonth,
+          ),
+        );
+        AppStore.dailyTaskEvents.addAll([
+          event('debt_added', 10000),
+          event(DailyTaskEvent.debtEntryCollectionType, 5000),
+        ]);
+        expect(s.remaining, 30000);
+
+        await AppStore.cancelManualEntry(
+          s,
           at: enteredAt,
-          monthKey: '2026-11',
-        ),
-      );
-      AppStore.dailyTaskEvents.addAll([
-        event('debt_added', 10000),
-        event(DailyTaskEvent.debtEntryCollectionType, 5000),
-      ]);
-      expect(s.remaining, 30000);
+          category: DailyTaskEvent.purchaseCategory,
+          reason: 'خطأ',
+          now: later,
+        );
 
-      await AppStore.cancelManualEntry(
-        s,
-        at: enteredAt,
-        category: DailyTaskEvent.purchaseCategory,
-        reason: 'خطأ',
-        now: later,
-      );
-
-      expect(s.remaining, 20000);
-    });
+        expect(s.remaining, 20000);
+      },
+    );
 
     test('a reason is required and an entry cancels only once', () async {
       final s = subscriber(carriedDebt: 15000);
@@ -215,7 +225,7 @@ void main() {
           receiptNumber: 1,
           amount: 5000,
           at: enteredAt,
-          monthKey: '2026-11',
+          monthKey: thisMonth,
           cancelled: true,
         ).toJson(),
       );
@@ -234,16 +244,12 @@ void main() {
           receiptNumber: 9,
           amount: 25000,
           at: enteredAt,
-          monthKey: '2026-11',
+          monthKey: thisMonth,
         ),
       );
       AppStore.subscribers.add(s);
       AppStore.dailyTaskEvents.addAll([
-        event(
-          'debt_payment',
-          allocation.appliedToCarriedDebt,
-          category: '',
-        ),
+        event('debt_payment', allocation.appliedToCarriedDebt, category: ''),
         event(
           DailyTaskEvent.debtEntryCollectionType,
           allocation.appliedToCurrentCharge,
@@ -294,10 +300,13 @@ void main() {
         s,
         at: enteredAt,
         reason: 'خطأ',
-        now: DateTime(2026, 12, 5),
+        now: DateTime(today.year, today.month + 1, 5),
       );
 
-      expect(s.billingMonthKey, '2026-12');
+      expect(
+        s.billingMonthKey,
+        Subscriber.monthKeyOf(DateTime(today.year, today.month + 1, 5)),
+      );
       expect(s.remaining, 55000);
       expect(s.paid, 0);
     });
@@ -306,7 +315,10 @@ void main() {
       final s = paidPartly();
       await AppStore.cancelPayment(s, at: enteredAt, reason: 'خطأ', now: later);
 
-      expect(AppStore.canCancelPayment(s, AppStore.dailyTaskEvents.first), isFalse);
+      expect(
+        AppStore.canCancelPayment(s, AppStore.dailyTaskEvents.first),
+        isFalse,
+      );
       await expectLater(
         AppStore.cancelPayment(s, at: enteredAt, reason: 'ثانية', now: later),
         throwsStateError,
@@ -359,15 +371,20 @@ void main() {
           'debt_added',
           20000,
           category: '',
-          at: DateTime(2026, 10, 1),
+          at: DateTime(today.year, today.month - 1, 1),
         ),
-        event('debt_added', 25000, category: '', at: DateTime(2026, 10, 20)),
-        event('debt_added', 10000, at: DateTime(2026, 11, 1)),
+        event(
+          'debt_added',
+          25000,
+          category: '',
+          at: DateTime(today.year, today.month - 1, 20),
+        ),
+        event('debt_added', 10000, at: DateTime(today.year, today.month, 1)),
       ]);
 
       final breakdown = AppStore.debtBreakdown(s);
 
-      expect(breakdown.since, DateTime(2026, 10, 20));
+      expect(breakdown.since, DateTime(today.year, today.month - 1, 20));
       expect(breakdown.hasSubscription, isTrue);
       expect(breakdown.hasPurchases, isTrue);
     });

@@ -88,7 +88,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('غير موجودة في الساس'), findsOneWidget);
-    await tester.tap(find.byIcon(Icons.delete_outline));
+    await tester.tap(find.byIcon(Icons.delete_rounded));
     await tester.pumpAndSettle();
     expect(AppStore.packages, isEmpty);
   });
@@ -103,6 +103,6 @@ void main() {
     expect(find.text('Fiber 50'), findsOneWidget);
     expect(find.text('من الساس — أدخل السعر'), findsOneWidget);
     expect(find.text('1 باقة بدون سعر'), findsOneWidget);
-    expect(find.byIcon(Icons.delete_outline), findsNothing);
+    expect(find.byIcon(Icons.delete_rounded), findsNothing);
   });
 }

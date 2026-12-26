@@ -6,6 +6,8 @@ import 'package:untitled/sas_api_service.dart';
 import 'package:untitled/sas_project_national_service.dart';
 import 'package:untitled/screens/sas_settings_screen.dart';
 
+import 'support/fake_secure_storage.dart';
+
 SasSettings _sas({String password = '', String id = ''}) => SasSettings(
   serverUrl: 'https://one.example.com',
   username: 'm',
@@ -97,6 +99,8 @@ void main() {
   testWidgets('the primary SAS stays listed when its password is missing', (
     tester,
   ) async {
+    SharedPreferences.setMockInitialValues({});
+    installFakeSecureStorage();
     tester.view.physicalSize = const Size(400, 2400);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);

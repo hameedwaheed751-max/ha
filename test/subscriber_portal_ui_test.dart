@@ -321,7 +321,7 @@ void main() {
       home: Scaffold(body: PortalInviteButton(onPressed: null, busy: false)),
     ));
     expect(find.text('دعوة'), findsOneWidget);
-    expect(find.byIcon(Icons.phone_iphone), findsOneWidget);
+    expect(find.byIcon(Icons.phone_iphone_rounded), findsOneWidget);
     await tester.pumpWidget(const MaterialApp(
       home: Scaffold(body: PortalInviteButton(onPressed: null, busy: true)),
     ));

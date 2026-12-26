@@ -6,6 +6,9 @@ import 'package:untitled/sas_api_service.dart';
 import 'package:untitled/sas_sync_service.dart';
 import 'package:untitled/screens/sas_settings_screen.dart';
 
+import 'support/fake_secure_storage.dart';
+
+
 /// ساس وهمي: الأساسي بمعرف فارغ، والإضافي بمعرفه.
 class _FakeSas extends SasApiService {
   _FakeSas(String account, this.users, {this.sessions = const []})
@@ -73,6 +76,7 @@ void main() {
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
+    installFakeSecureStorage();
     AppStore.subscribers.clear();
     AppStore.packages.clear();
     SasSettings.labels.clear();
