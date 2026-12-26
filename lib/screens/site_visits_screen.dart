@@ -138,6 +138,51 @@ class _SiteVisitsScreenState extends State<SiteVisitsScreen> {
             ],
           ),
         ),
+        if (v.sources.isNotEmpty) ...[
+          const SizedBox(height: 20),
+          const AppSectionHeader(title: 'من أين جاء الزوار'),
+          AppCard(
+            radius: 18,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            child: Column(
+              children: [
+                for (final (key, count) in v.sources)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Row(
+                      children: [
+                        SizedBox(
+                          width: 120,
+                          child: Text(SiteVisits.sourceLabel(key)),
+                        ),
+                        Expanded(
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(6),
+                            child: LinearProgressIndicator(
+                              value: count / v.sources.first.$2,
+                              minHeight: 8,
+                              color: AppColors.emerald,
+                              backgroundColor: AppColors.emerald.withValues(
+                                alpha: 0.1,
+                              ),
+                            ),
+                          ),
+                        ),
+                        SizedBox(
+                          width: 48,
+                          child: Text(
+                            _number(count),
+                            textAlign: TextAlign.left,
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
         const SizedBox(height: 12),
         Text(
           'تُحسب زيارة واحدة لكل متصفح في اليوم، بتوقيت بغداد. '

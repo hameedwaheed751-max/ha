@@ -101,6 +101,19 @@ await check('cannot add other keys', false,
 await check('cannot write outside siteVisits', false,
   req('PUT', 'publicConfig/x', null, 1));
 
+// where visitors come from: one known source, plus one
+await check('visit counts its source', true,
+  req('PATCH', 'siteVisits', null, { ...visit('2026-12-26', '2026-12'), 'sources/whatsapp': inc }));
+expectEqual('source is 1', await value('siteVisits/sources/whatsapp'), 1);
+await check('direct is a source', true,
+  req('PATCH', 'siteVisits', null, { 'sources/direct': inc }));
+await check('cannot use an unknown source', false,
+  req('PATCH', 'siteVisits', null, { 'sources/evil': inc }));
+await check('cannot jump a source', false,
+  req('PUT', 'siteVisits/sources/google', null, 50));
+await check('cannot delete a source', false,
+  req('DELETE', 'siteVisits/sources/whatsapp', null));
+
 // reading
 await check('visitor cannot read', false, req('GET', 'siteVisits', null));
 await check('another agent cannot read', false, req('GET', 'siteVisits', 'a1'));

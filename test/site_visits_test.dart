@@ -58,6 +58,36 @@ void main() {
     expect(find.text('7'), findsWidgets);
   });
 
+  test('reads where visitors came from, largest first, known sources only', () {
+    final visits = SiteVisits.fromValue({
+      'sources': {'direct': 3, 'whatsapp': 9, 'facebook': 4, 'evil': 50},
+    }, now);
+    expect(visits.sources, [('whatsapp', 9), ('facebook', 4), ('direct', 3)]);
+    expect(SiteVisits.sourceLabel('whatsapp'), 'واتساب');
+    expect(SiteVisits.sourceLabel('direct'), 'مباشر أو غير معروف');
+  });
+
+  testWidgets('screen lists the sources', (tester) async {
+    final controller = StreamController<SiteVisits>();
+    addTearDown(controller.close);
+    tester.view.physicalSize = const Size(1170, 3200);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(home: SiteVisitsScreen(stream: controller.stream)),
+    );
+    controller.add(
+      SiteVisits.fromValue({
+        'total': 13,
+        'sources': {'whatsapp': 9, 'google': 4},
+      }, now),
+    );
+    await tester.pump();
+    expect(find.text('من أين جاء الزوار'), findsOneWidget);
+    expect(find.text('واتساب'), findsOneWidget);
+    expect(find.text('بحث جوجل'), findsOneWidget);
+  });
+
   testWidgets('a load error offers a retry', (tester) async {
     var calls = 0;
     await tester.pumpWidget(

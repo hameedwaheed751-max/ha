@@ -16,6 +16,11 @@
         "$month": {
           ".write": "$month.matches(/^20[0-9][0-9]-[01][0-9]$/) && newData.exists() && newData.isNumber() && newData.val() === (data.exists() ? data.val() : 0) + 1"
         }
+      },
+      "sources": {
+        "$src": {
+          ".write": "$src.matches(/^(whatsapp|facebook|instagram|tiktok|telegram|google|direct|other)$/) && newData.exists() && newData.isNumber() && newData.val() === (data.exists() ? data.val() : 0) + 1"
+        }
       }
     },
     "publicConfig": {

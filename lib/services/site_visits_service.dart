@@ -9,6 +9,7 @@ class SiteVisits {
     required this.today,
     required this.month,
     required this.lastDays,
+    this.sources = const [],
   });
 
   final int total;
@@ -19,6 +20,22 @@ class SiteVisits {
   final List<(String, int)> lastDays;
 
   static const lastDaysCount = 14;
+
+  /// من أين جاء الزوار، الأكثر أولاً: (المصدر، العدد). المصادر كما في القواعد.
+  final List<(String, int)> sources;
+
+  static const _sourceLabels = <String, String>{
+    'whatsapp': 'واتساب',
+    'facebook': 'فيسبوك',
+    'instagram': 'إنستغرام',
+    'tiktok': 'تيك توك',
+    'telegram': 'تيليغرام',
+    'google': 'بحث جوجل',
+    'direct': 'مباشر أو غير معروف',
+    'other': 'مواقع أخرى',
+  };
+
+  static String sourceLabel(String key) => _sourceLabels[key] ?? key;
 
   /// اليوم بتوقيت بغداد (UTC+3)، كما يحسبه الموقع.
   static DateTime baghdadDay(DateTime now) {
@@ -36,12 +53,17 @@ class SiteVisits {
     final data = value is Map ? value : const {};
     final days = data['days'] is Map ? data['days'] as Map : const {};
     final months = data['months'] is Map ? data['months'] as Map : const {};
+    final sources = data['sources'] is Map ? data['sources'] as Map : const {};
     final today = baghdadDay(now);
     final todayKey = dayKey(today);
     return SiteVisits(
       total: _count(data['total']),
       today: _count(days[todayKey]),
       month: _count(months[todayKey.substring(0, 7)]),
+      sources: [
+        for (final key in _sourceLabels.keys)
+          if (_count(sources[key]) > 0) (key, _count(sources[key])),
+      ]..sort((a, b) => b.$2.compareTo(a.$2)),
       lastDays: [
         for (var i = 0; i < lastDaysCount; i++)
           () {
