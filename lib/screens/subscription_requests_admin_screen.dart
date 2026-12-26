@@ -35,7 +35,7 @@ class _SubscriptionRequestsAdminScreenState
   final TextEditingController _searchController = TextEditingController();
   late final Stream<List<SubscriptionRequestModel>> _requests =
       SubscriptionRequestService.watchRequests();
-  final Map<String, Stream<DateTime?>> _subscriptionEnds = {};
+  final Map<String, Stream<SubscriptionEnd>> _subscriptionEnds = {};
   final Map<String, Future<AgentSubscriberCounts>> _subscriberCounts = {};
   String _searchQuery = '';
   bool _busy = false;
@@ -549,17 +549,34 @@ class _SubscriptionRequestsAdminScreenState
         'reviewedAt': request.reviewedAt,
       });
 
-  Widget _subscriptionEnd(String uid) => StreamBuilder<DateTime?>(
+  /// يعيد قراءة تاريخ الانتهاء بعد فشل التحميل.
+  void _retrySubscriptionEnd(String uid) =>
+      setState(() => _subscriptionEnds.remove(uid));
+
+  Widget _subscriptionEnd(String uid) => StreamBuilder<SubscriptionEnd>(
     stream: _subscriptionEnds.putIfAbsent(
       uid,
       () => SubscriptionRequestService.watchSubscriptionEnd(uid),
     ),
     builder: (context, snapshot) {
-      if (snapshot.hasError) return const Text('تعذر قراءة تاريخ الانتهاء');
+      final status = snapshot.data?.status;
+      if (snapshot.hasError || status == SubscriptionEndStatus.unreadable) {
+        return InkWell(
+          key: ValueKey('retry-end-$uid'),
+          onTap: () => _retrySubscriptionEnd(uid),
+          child: const Text(
+            'تعذّر تحميل تاريخ الانتهاء (اضغط للإعادة)',
+            style: TextStyle(
+              color: AppColors.orangeInk,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        );
+      }
       if (snapshot.connectionState == ConnectionState.waiting) {
         return const Text('تاريخ الانتهاء: …');
       }
-      final end = snapshot.data;
+      final end = snapshot.data?.end;
       if (end == null) return const Text('لا يوجد اشتراك مفعّل');
       final ended = !end.isAfter(DateTime.now());
       return Text(

@@ -7,6 +7,20 @@ import 'package:image_picker/image_picker.dart';
 
 import 'trial_guard_service.dart';
 
+/// حالة تاريخ انتهاء اشتراك الوكيل كما قُرئ من Firebase.
+enum SubscriptionEndStatus {
+  /// التاريخ موجود وقُرئ.
+  found,
+
+  /// لا يوجد تاريخ انتهاء: لا اشتراك مفعّل.
+  absent,
+
+  /// القيمة موجودة لكن صيغتها غير مفهومة؛ لا تُعرض كأنه بلا اشتراك.
+  unreadable,
+}
+
+typedef SubscriptionEnd = ({SubscriptionEndStatus status, DateTime? end});
+
 DateTime? _parseDateTime(dynamic value) {
   if (value is DateTime) return value;
   if (value is int) {
@@ -16,7 +30,11 @@ DateTime? _parseDateTime(dynamic value) {
     return DateTime.fromMillisecondsSinceEpoch(value.toInt());
   }
   if (value is String && value.trim().isNotEmpty) {
-    return DateTime.tryParse(value.trim());
+    final text = value.trim();
+    final millis = int.tryParse(text);
+    if (millis != null) return DateTime.fromMillisecondsSinceEpoch(millis);
+    return DateTime.tryParse(text) ??
+        DateTime.tryParse(text.replaceFirst(' ', 'T'));
   }
   return null;
 }
@@ -273,12 +291,32 @@ class SubscriptionRequestService {
     return agents;
   }
 
-  static Stream<DateTime?> watchSubscriptionEnd(String uid) {
+  /// يحدد حالة تاريخ الانتهاء: غيابه يعني لا اشتراك، وصيغة غير مفهومة
+  /// تعني تعذّر القراءة (لا تُعرض للمدير كأن الوكيل بلا اشتراك).
+  static SubscriptionEnd subscriptionEndOf({
+    required bool exists,
+    Object? value,
+  }) {
+    if (!exists || value == null) {
+      return (status: SubscriptionEndStatus.absent, end: null);
+    }
+    final end = _parseDateTime(value);
+    return end == null
+        ? (status: SubscriptionEndStatus.unreadable, end: null)
+        : (status: SubscriptionEndStatus.found, end: end);
+  }
+
+  static Stream<SubscriptionEnd> watchSubscriptionEnd(String uid) {
     _requireTrustedAdmin();
     return _root
         .child('agents/$uid/subscription/endDate')
         .onValue
-        .map((event) => _parseDateTime(event.snapshot.value));
+        .map(
+          (event) => subscriptionEndOf(
+            exists: event.snapshot.exists,
+            value: event.snapshot.value,
+          ),
+        );
   }
 
   /// يحذف كل بيانات الوكيل من Firebase دفعة واحدة: حسابه في agents
