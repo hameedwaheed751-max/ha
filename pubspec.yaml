@@ -1,7 +1,7 @@
 name: untitled
 description: "wakel-iq ISP subscriber manager"
 publish_to: 'none'
-version: 4.4.3+57
+version: 5.0.0+58
 
 environment:
   sdk: ^3.12.2
