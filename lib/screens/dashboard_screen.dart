@@ -35,6 +35,8 @@ import 'today_tasks_screen.dart';
 import 'activity_log_screen.dart';
 import 'plan_prices_admin_screen.dart';
 import 'site_visits_screen.dart';
+import 'bulk_debt_reminder_screen.dart';
+import '../services/debt_collection.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../services/user_role_service.dart';
 import 'login_screen.dart';
@@ -3591,8 +3593,96 @@ class _DebtsTableScreenState extends State<DebtsTableScreen> {
     ).showSnackBar(const SnackBar(content: Text('تم الإرسال بنجاح')));
   }
 
-  bool get _isAdmin =>
-      FirebaseAuth.instance.currentUser?.uid == UserRoleService.trustedAdminUid;
+  Widget _topDebtorsCard(DebtCollectionSummary board) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Padding(
+      key: const Key('debts-top'),
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+      child: AppCard(
+        radius: 18,
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'أكبر المدينين',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                  ),
+                ),
+                FilledButton.tonalIcon(
+                  key: const Key('debts-remind-all'),
+                  onPressed: () async {
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => BulkDebtReminderScreen(
+                          debtors: AppStore.subscribers.toList(),
+                        ),
+                      ),
+                    );
+                    if (mounted) setState(() {});
+                  },
+                  icon: const Icon(Icons.campaign_rounded, size: 18),
+                  label: const Text('تذكير الكل'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            for (final s in board.topDebtors)
+              InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: () async {
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => SubscriberDetailsScreen(subscriber: s),
+                    ),
+                  );
+                  if (mounted) setState(() {});
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          s.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      Text(
+                        moneyText(s.remaining),
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          color: isDark
+                              ? const Color(0xFFFFB4AB)
+                              : const Color(0xFFC04A35),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  bool get _isAdmin {
+    try {
+      return FirebaseAuth.instance.currentUser?.uid ==
+          UserRoleService.trustedAdminUid;
+    } catch (_) {
+      // Firebase غير مهيأ (اختبار أو بدء ناقص): لا صلاحيات مدير.
+      return false;
+    }
+  }
 
   Future<void> _exportDebtExcel(List<Subscriber> debts) async {
     if (!_isAdmin) return;
@@ -3961,6 +4051,12 @@ class _DebtsTableScreenState extends State<DebtsTableScreen> {
       0,
       (total, subscriber) => total + subscriber.remaining,
     );
+    final board = DebtCollectionSummary.of(
+      AppStore.subscribers,
+      AppStore.dailyTaskEvents,
+      DateTime.now(),
+      activations: AppStore.accountingActivations,
+    );
 
     return Directionality(
       textDirection: TextDirection.rtl,
@@ -4053,9 +4149,31 @@ class _DebtsTableScreenState extends State<DebtsTableScreen> {
                         ),
                       ),
                     ),
+                    Column(
+                      key: const Key('debts-collected-month'),
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'سُدّد هذا الشهر',
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.72),
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          moneyText(board.collectedThisMonth),
+                          style: const TextStyle(
+                            color: Color(0xFFA7F3D0),
+                            fontSize: 20,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ],
+                    ),
                   ],
                 ),
               ),
+              if (board.topDebtors.isNotEmpty) _topDebtorsCard(board),
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
                 child: TextField(
