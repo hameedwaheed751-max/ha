@@ -490,22 +490,8 @@ class _AccountingReportsScreenState extends State<AccountingReportsScreen> {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
-        appBar: AppBar(
+        appBar: AppGradientAppBar(
           title: const Text('التقارير الحسابية'),
-          foregroundColor: Colors.white,
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          flexibleSpace: Stack(
-            fit: StackFit.expand,
-            children: [
-              const ColoredBox(color: AppColors.emerald),
-              Image.asset(
-                'assets/reference/NetAgent_Glossy_Green_3D.png',
-                fit: BoxFit.cover,
-                alignment: Alignment.center,
-              ),
-            ],
-          ),
           actions: [
             IconButton(
               onPressed: _loadingJournalMonth ? null : _exportMonthlyReport,
@@ -732,9 +718,9 @@ class _SectionTitle extends StatelessWidget {
             Flexible(
               child: Text(
                 title,
-                style: const TextStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.w800,
+                style: AppFonts.displayStyle(
+                  size: 16,
+                  color: Theme.of(context).colorScheme.onSurface,
                 ),
               ),
             ),
@@ -831,7 +817,7 @@ class _Figure extends StatelessWidget {
       color: emphasized
           ? color.withValues(alpha: 0.08)
           : Theme.of(context).colorScheme.surface,
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(16),
       border: Border.all(
         color: emphasized
             ? color.withValues(alpha: 0.45)
@@ -887,7 +873,7 @@ class _ListCard extends StatelessWidget {
   Widget build(BuildContext context) => DecoratedBox(
     decoration: BoxDecoration(
       color: Theme.of(context).colorScheme.surface,
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(18),
       border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
     ),
     child: Column(
@@ -1070,7 +1056,7 @@ class _EmptyBox extends StatelessWidget {
     alignment: Alignment.center,
     decoration: BoxDecoration(
       border: Border.all(color: Theme.of(context).dividerColor),
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(18),
     ),
     child: Column(
       mainAxisSize: MainAxisSize.min,

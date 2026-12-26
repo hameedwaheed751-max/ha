@@ -140,7 +140,41 @@ class AppHeaderBackground extends StatelessWidget {
   }
 }
 
-/// مربع أيقونة بتدرّج ولون ظل من نفس اللون.
+/// شريط عنوان الشاشات الداخلية: تدرّج الرأس الأخضر فقط، بلا صور ولا ظلال،
+/// ليبقى خفيفاً على الأجهزة الضعيفة. يأخذ نفس عنوان AppBar وأزراره.
+class AppGradientAppBar extends StatelessWidget implements PreferredSizeWidget {
+  const AppGradientAppBar({
+    super.key,
+    required this.title,
+    this.actions,
+    this.centerTitle,
+  });
+
+  final Widget title;
+  final List<Widget>? actions;
+  final bool? centerTitle;
+
+  @override
+  Size get preferredSize => const Size.fromHeight(kToolbarHeight);
+
+  @override
+  Widget build(BuildContext context) => AppBar(
+    title: title,
+    centerTitle: centerTitle,
+    actions: actions,
+    foregroundColor: Colors.white,
+    backgroundColor: AppColors.emeraldDeep,
+    surfaceTintColor: Colors.transparent,
+    elevation: 0,
+    scrolledUnderElevation: 0,
+    titleTextStyle: AppFonts.displayStyle(size: 18, color: Colors.white),
+    flexibleSpace: const DecoratedBox(
+      decoration: BoxDecoration(gradient: AppColors.headerGradient),
+    ),
+  );
+}
+
+/// مربع أيقونة بتدرّج من نفس اللون.
 class AppIconChip extends StatelessWidget {
   const AppIconChip({
     super.key,

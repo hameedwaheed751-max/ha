@@ -3964,21 +3964,8 @@ class _DebtsTableScreenState extends State<DebtsTableScreen> {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
-        appBar: AppBar(
+        appBar: AppGradientAppBar(
           title: const Text('الديون والحسابات'),
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          flexibleSpace: Stack(
-            fit: StackFit.expand,
-            children: [
-              const ColoredBox(color: AppColors.emerald),
-              Image.asset(
-                'assets/reference/NetAgent_Glossy_Green_3D.png',
-                fit: BoxFit.cover,
-                alignment: Alignment.center,
-              ),
-            ],
-          ),
           // نقل الديون بين الحسابات عبر Excel للمدير فقط، حتى لا تُنقل بيانات
           // وكيل إلى حساب جديد يستفيد من الباقة المجانية.
           actions: [
@@ -4007,8 +3994,8 @@ class _DebtsTableScreenState extends State<DebtsTableScreen> {
                 margin: const EdgeInsets.fromLTRB(12, 16, 12, 12),
                 padding: const EdgeInsets.all(20),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF12372A),
-                  borderRadius: BorderRadius.circular(8),
+                  gradient: AppColors.headerGradient,
+                  borderRadius: BorderRadius.circular(22),
                 ),
                 child: Wrap(
                   spacing: 24,

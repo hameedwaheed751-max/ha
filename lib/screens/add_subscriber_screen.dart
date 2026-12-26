@@ -353,22 +353,9 @@ class _AddSubscriberScreenState extends State<AddSubscriberScreen> {
   Widget build(BuildContext context) => Directionality(
     textDirection: TextDirection.rtl,
     child: Scaffold(
-      appBar: AppBar(
+      appBar: AppGradientAppBar(
         title: Text(widget.subscriber == null ? 'إضافة مشترك' : 'تعديل مشترك'),
         centerTitle: true,
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        flexibleSpace: Stack(
-          fit: StackFit.expand,
-          children: [
-            const ColoredBox(color: AppColors.emerald),
-            Image.asset(
-              'assets/reference/NetAgent_Glossy_Green_3D.png',
-              fit: BoxFit.cover,
-              alignment: Alignment.center,
-            ),
-          ],
-        ),
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
