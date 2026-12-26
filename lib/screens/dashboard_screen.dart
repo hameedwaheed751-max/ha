@@ -34,6 +34,7 @@ import 'quick_reports_screen.dart';
 import 'today_tasks_screen.dart';
 import 'activity_log_screen.dart';
 import 'plan_prices_admin_screen.dart';
+import 'site_visits_screen.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../services/user_role_service.dart';
 import 'login_screen.dart';

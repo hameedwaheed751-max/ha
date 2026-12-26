@@ -226,6 +226,12 @@ extension _DashboardMore on _DashboardScreenState {
             onTap: () => push(const PlanPricesAdminScreen()),
           ),
           MoreItem(
+            title: 'زيارات الموقع',
+            icon: Icons.insights_rounded,
+            color: AppColors.redInk,
+            onTap: () => push(const SiteVisitsScreen()),
+          ),
+          MoreItem(
             title: 'مدراء',
             icon: Icons.admin_panel_settings_rounded,
             color: AppColors.redInk,

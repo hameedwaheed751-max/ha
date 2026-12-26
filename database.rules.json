@@ -2,6 +2,22 @@
   "rules": {
     ".read": false,
     ".write": false,
+    "siteVisits": {
+      ".read": "auth != null && auth.uid === 'wE10WciDVudIOJziBurjhBxpDfO2'",
+      "total": {
+        ".write": "newData.exists() && newData.isNumber() && newData.val() === (data.exists() ? data.val() : 0) + 1"
+      },
+      "days": {
+        "$day": {
+          ".write": "$day.matches(/^20[0-9][0-9]-[01][0-9]-[0-3][0-9]$/) && newData.exists() && newData.isNumber() && newData.val() === (data.exists() ? data.val() : 0) + 1"
+        }
+      },
+      "months": {
+        "$month": {
+          ".write": "$month.matches(/^20[0-9][0-9]-[01][0-9]$/) && newData.exists() && newData.isNumber() && newData.val() === (data.exists() ? data.val() : 0) + 1"
+        }
+      }
+    },
     "publicConfig": {
       "planPrices": {
         ".read": true,
