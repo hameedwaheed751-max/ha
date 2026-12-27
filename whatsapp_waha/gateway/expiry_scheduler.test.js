@@ -526,30 +526,20 @@ test('the weekly debt reminder stays off unless the agent turns it on', async ()
   }
 });
 
-test('the weekly debt reminder uses the agent debt message like the app', async () => {
-  const saved = setup({
-    subscribers: [debtor(1, 5000)],
-    agent: weeklyAgent(WEEKLY, {
-      whatsappNotifications: { debt_reminder: { enabled: true, message: 'تذكير {{customer_name}} {{remaining_amount}}' } },
+test('the weekly debt reminder sends a reminder, not the debt-added message', async () => {
+  const expected =
+    'مرحباً مشترك 1،\n🔔 تذكير بمبلغ الدين المترتب بذمتكم.\n💰 المبلغ المتبقي: 5000 دينار عراقي\nيرجى التسديد لضمان استمرار الخدمة.\nللاستفسار يرجى التواصل مع:\n🏢 مكتب\n📱 9647701234567\n\nشكراً لاختياركم خدمتنا.';
+  for (const agent of [
+    weeklyAgent(WEEKLY, {
+      whatsappNotifications: { debt_reminder: { enabled: true, message: 'مرحبا {{customer_name}}\nتم تسجيل مبلغ دين جديد على حسابك' } },
     }),
-  });
-  saved.clock.now += 3 * HOUR;
-  await saved.makeScheduler().run();
-  assert.equal(saved.sent[0].text, 'تذكير مشترك 1 5000\n🏢 مكتب • 07701234567');
-
-  const template = setup({
-    subscribers: [debtor(1, 5000)],
-    agent: weeklyAgent(WEEKLY, {}, { messageTemplates: { debt: 'دين {{customer_name}}: {{remaining_amount}}' } }),
-  });
-  template.clock.now += 3 * HOUR;
-  await template.makeScheduler().run();
-  assert.equal(template.sent[0].text, 'دين مشترك 1: 5000\n🏢 مكتب • 07701234567');
-
-  const fallback = setup({ subscribers: [debtor(1, 5000)], agent: weeklyAgent() });
-  fallback.clock.now += 3 * HOUR;
-  await fallback.makeScheduler().run();
-  assert.equal(
-    fallback.sent[0].text,
-    'مرحبا مشترك 1\nتم تسجيل مبلغ دين جديد على حسابك\nالمبلغ الواصل: 35000 دينار عراقي\nالمبلغ المتبقي: 5000 دينار عراقي\nللاستفسار يرجى التواصل مع:\nمكتب\n9647701234567',
-  );
+    weeklyAgent(WEEKLY, {}, { messageTemplates: { debt: 'دين {{customer_name}}: {{remaining_amount}}' } }),
+    weeklyAgent(),
+  ]) {
+    const env = setup({ subscribers: [debtor(1, 5000)], agent });
+    env.clock.now += 3 * HOUR;
+    await env.makeScheduler().run();
+    assert.equal(env.sent.length, 1);
+    assert.equal(env.sent[0].text, expected);
+  }
 });

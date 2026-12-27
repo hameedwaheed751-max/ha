@@ -30,8 +30,9 @@ const SUBSCRIBER_ID_PATTERN =
 // Copies of the app's default templates (AppStore in lib/models.dart).
 const NEAR_EXPIRY_TEMPLATE =
   'مرحباً {{customer_name}}،\n⏳ نود إعلامكم بأن اشتراك الإنترنت سينتهي قريباً.\n📦 الباقة: {{package_name}}\n📅 تاريخ الانتهاء: {{subscription_end}}\nلضمان استمرار الخدمة دون انقطاع، يرجى مراجعة:\n🏢 {{agent_name}}\n📱 {{whatsapp_number}}\n\nشكراً لاختياركم خدمتنا.';
-const DEBT_TEMPLATE =
-  'مرحبا {{customer_name}}\nتم تسجيل مبلغ دين جديد على حسابك\nالمبلغ الواصل: {{paid_amount}} دينار عراقي\nالمبلغ المتبقي: {{remaining_amount}} دينار عراقي\nللاستفسار يرجى التواصل مع:\n{{agent_name}}\n{{whatsapp_number}}';
+// The weekly reminder has its own text: the saved debt message announces a new debt.
+const DEBT_REMINDER_TEMPLATE =
+  'مرحباً {{customer_name}}،\n🔔 تذكير بمبلغ الدين المترتب بذمتكم.\n💰 المبلغ المتبقي: {{remaining_amount}} دينار عراقي\nيرجى التسديد لضمان استمرار الخدمة.\nللاستفسار يرجى التواصل مع:\n🏢 {{agent_name}}\n📱 {{whatsapp_number}}\n\nشكراً لاختياركم خدمتنا.';
 const EXPIRED_TEMPLATE =
   'مرحباً {name}، اشتراكك لدى {office} منتهي. يرجى التجديد لاستمرار الخدمة.';
 
@@ -314,9 +315,9 @@ function amountText(value) {
 /** Builds the same text the app's dispatcher would send. */
 function renderNotice(event, agent, preferenceMessage, nowMicros, utcOffsetMinutes) {
   const raw = event.subscriber;
-  const template = preferenceMessage ?? (event.eventType === DEBT_WEEKLY_EVENT
-    ? ((agent.debtTemplate || '').trim() ? agent.debtTemplate : DEBT_TEMPLATE)
-    : event.eventType === NEAR_EXPIRY_EVENT
+  const template = event.eventType === DEBT_WEEKLY_EVENT
+    ? DEBT_REMINDER_TEMPLATE
+    : preferenceMessage ?? (event.eventType === NEAR_EXPIRY_EVENT
       ? NEAR_EXPIRY_TEMPLATE
       : (agent.expiredTemplate || '').trim() ? agent.expiredTemplate : EXPIRED_TEMPLATE);
   const startMicros = parseDartDateMicros(raw.startDate, utcOffsetMinutes) ?? nowMicros;
@@ -643,12 +644,11 @@ class ExpiryScheduler {
   }
 
   async _agent(uid) {
-    const [profile, officeName, officePhone, expiredTemplate, debtTemplate] = await Promise.all([
+    const [profile, officeName, officePhone, expiredTemplate] = await Promise.all([
       this.store.read(`agents/${uid}/profile`),
       this.store.read(`agents/${uid}/settings/officeName`),
       this.store.read(`agents/${uid}/settings/officePhone`),
       this.store.read(`agents/${uid}/messageTemplates/expired`),
-      this.store.read(`agents/${uid}/messageTemplates/debt`),
     ]);
     const data = asMap(profile);
     const text = (value) => (value === null || value === undefined ? '' : String(value).trim());
@@ -660,7 +660,6 @@ class ExpiryScheduler {
       officeName: office,
       officePhone: data.phone !== undefined && data.phone !== null ? text(data.phone) : text(officePhone),
       expiredTemplate: typeof expiredTemplate === 'string' ? expiredTemplate : '',
-      debtTemplate: typeof debtTemplate === 'string' ? debtTemplate : '',
     };
   }
 
