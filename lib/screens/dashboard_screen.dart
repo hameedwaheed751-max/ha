@@ -3626,7 +3626,7 @@ class _DebtsTableScreenState extends State<DebtsTableScreen> {
                     if (mounted) setState(() {});
                   },
                   icon: const Icon(Icons.campaign_rounded, size: 18),
-                  label: const Text('تذكير الكل'),
+                  label: const Text('التذكير الأسبوعي'),
                 ),
               ],
             ),

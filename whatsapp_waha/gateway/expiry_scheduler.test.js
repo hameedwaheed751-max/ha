@@ -543,3 +543,16 @@ test('the weekly debt reminder sends a reminder, not the debt-added message', as
     assert.equal(env.sent[0].text, expected);
   }
 });
+
+test('the weekly debt reminder skips the debtors the agent left out', async () => {
+  const env = setup({
+    subscribers: [debtor(1, 5000), debtor(2, 9000), debtor(3, 7000)],
+    agent: weeklyAgent({
+      ...WEEKLY,
+      excluded: { '00000000-0000-4000-8000-000000000002': true },
+    }),
+  });
+  env.clock.now += 3 * HOUR;
+  await env.makeScheduler().run();
+  assert.deepEqual(env.sent.map((item) => item.to), ['07700000003', '07700000001']);
+});

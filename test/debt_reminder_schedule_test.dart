@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:untitled/models.dart';
 import 'package:untitled/screens/bulk_debt_reminder_screen.dart';
-import 'package:untitled/services/debt_collection.dart';
 import 'package:untitled/services/debt_reminder_schedule.dart';
 
 class _MemoryStore implements DebtReminderScheduleStore {
@@ -20,9 +19,10 @@ class _MemoryStore implements DebtReminderScheduleStore {
   }
 }
 
-Subscriber _debtor(String user) {
+Subscriber _debtor(String user, {String? id}) {
   final now = DateTime.now();
   return Subscriber(
+    subscriberId: id,
     user: user,
     name: 'اسم $user',
     phone: '07701234567',
@@ -77,24 +77,55 @@ void main() {
     });
   });
 
-  testWidgets('the bulk screen turns the weekly reminder on', (tester) async {
+  test('keeps the subscribers left out of the weekly reminder', () {
+    final schedule = DebtReminderSchedule.fromMap({
+      'enabled': true,
+      'weekday': 6,
+      'hour': 18,
+      'excluded': {_idA: true, _idB: true},
+    });
+    expect(schedule.excluded, {_idA, _idB});
+    expect(schedule.toMap(), {
+      'enabled': true,
+      'weekday': 6,
+      'hour': 18,
+      'excluded': {_idA: true, _idB: true},
+    });
+    expect(
+      DebtReminderSchedule.fromMap({
+        'enabled': true,
+        'weekday': 6,
+        'hour': 18,
+        'excluded': 'x',
+      }).excluded,
+      isEmpty,
+    );
+  });
+
+  Future<void> pumpScreen(
+    WidgetTester tester,
+    _MemoryStore store,
+    List<Subscriber> debtors,
+  ) async {
     tester.view.physicalSize = const Size(1170, 2400);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
-    final store = _MemoryStore();
     await tester.pumpWidget(
       MaterialApp(
-        home: BulkDebtReminderScreen(
-          debtors: [_debtor('a')],
-          reminder: BulkDebtReminder(send: (_) async => true),
-          scheduleStore: store,
-        ),
+        home: BulkDebtReminderScreen(debtors: debtors, scheduleStore: store),
       ),
     );
     await tester.pumpAndSettle();
+  }
 
+  testWidgets('the weekly reminder is saved only by the save button', (
+    tester,
+  ) async {
+    final store = _MemoryStore();
+    await pumpScreen(tester, store, [_debtor('a', id: _idA)]);
+
+    expect(find.textContaining('إرسال'), findsNothing);
     final tile = find.byKey(const Key('weekly-reminder'));
-    expect(tile, findsOneWidget);
     expect(
       find.descendant(of: tile, matching: find.text('متوقف')),
       findsOneWidget,
@@ -104,17 +135,99 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('weekly-enabled')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('حفظ'));
+    await tester.tap(find.text('تم'));
     await tester.pumpAndSettle();
 
+    expect(store.saved, isEmpty);
+    expect(
+      find.descendant(of: tile, matching: find.text('كل سبت، الساعة 6 مساءً')),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byKey(const Key('weekly-save')));
+    await tester.pumpAndSettle();
     expect(store.saved.single.toMap(), {
       'enabled': true,
       'weekday': 6,
       'hour': 18,
     });
-    expect(
-      find.descendant(of: tile, matching: find.text('كل سبت، الساعة 6 مساءً')),
-      findsOneWidget,
+  });
+
+  testWidgets('unticked debtors are saved as left out, new ones stay ticked', (
+    tester,
+  ) async {
+    final store = _MemoryStore()
+      ..value = const DebtReminderSchedule(
+        enabled: true,
+        weekday: 6,
+        hour: 18,
+        excluded: {_idB, _idGone},
+      );
+    await pumpScreen(tester, store, [
+      _debtor('a', id: _idA),
+      _debtor('b', id: _idB),
+      _debtor('c', id: _idC),
+    ]);
+
+    bool ticked(String user) =>
+        tester
+            .widget<CheckboxListTile>(find.byKey(ValueKey('bulk-pick-$user')))
+            .value ==
+        true;
+    expect(ticked('a'), isTrue);
+    expect(ticked('b'), isFalse);
+    expect(ticked('c'), isTrue);
+
+    await tester.tap(find.byKey(const ValueKey('bulk-pick-a')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('weekly-save')));
+    await tester.pumpAndSettle();
+
+    // من خرج من الديون يبقى مستثنى إن عاد مديناً.
+    expect(store.saved.single.excluded, {_idA, _idB, _idGone});
+    expect(find.text('تم حفظ التذكير الأسبوعي'), findsOneWidget);
+  });
+
+  testWidgets('leaving with unsaved changes asks first', (tester) async {
+    tester.view.physicalSize = const Size(1170, 2400);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    final store = _MemoryStore();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute<void>(
+                builder: (_) => BulkDebtReminderScreen(
+                  debtors: [_debtor('a', id: _idA)],
+                  scheduleStore: store,
+                ),
+              ),
+            ),
+            child: const Text('فتح'),
+          ),
+        ),
+      ),
     );
+    await tester.tap(find.text('فتح'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('bulk-pick-a')));
+    await tester.pumpAndSettle();
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('حفظ التعديلات؟'), findsOneWidget);
+    await tester.tap(find.text('حفظ').last);
+    await tester.pumpAndSettle();
+
+    expect(store.saved.single.excluded, {_idA});
+    expect(find.text('فتح'), findsOneWidget);
   });
 }
+
+const _idA = '11111111-1111-4111-8111-111111111111';
+const _idB = '22222222-2222-4222-8222-222222222222';
+const _idC = '33333333-3333-4333-8333-333333333333';
+const _idGone = '44444444-4444-4444-8444-444444444444';

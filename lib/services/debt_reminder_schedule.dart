@@ -3,12 +3,14 @@ import 'package:firebase_database/firebase_database.dart';
 
 /// موعد التذكير الأسبوعي بالدين. يقرؤه السيرفر من
 /// agents/{uid}/settings/debtReminderSchedule ويرسل لكل مدين له رقم مرة في
-/// الأسبوع، في اليوم المختار من الساعة المختارة (بتوقيت بغداد).
+/// الأسبوع، في اليوم المختار من الساعة المختارة (بتوقيت بغداد)، إلا من ألغى
+/// الوكيل تحديده.
 class DebtReminderSchedule {
   const DebtReminderSchedule({
     required this.enabled,
     required this.weekday,
     required this.hour,
+    this.excluded = const {},
   });
 
   /// متوقف، وإذا شغّله الوكيل يبدأ بالسبت الساعة ٦ مساءً.
@@ -23,6 +25,9 @@ class DebtReminderSchedule {
   /// بترقيم DateTime: ١ الاثنين ... ٧ الأحد.
   final int weekday;
   final int hour;
+
+  /// معرّفات المشتركين المستثنين. المدين الجديد يدخل التذكير تلقائياً.
+  final Set<String> excluded;
 
   static const dayNames = {
     DateTime.saturday: 'سبت',
@@ -48,21 +53,35 @@ class DebtReminderSchedule {
         hour > 23) {
       return off;
     }
-    return DebtReminderSchedule(enabled: enabled, weekday: weekday, hour: hour);
+    final excluded = value['excluded'];
+    return DebtReminderSchedule(
+      enabled: enabled,
+      weekday: weekday,
+      hour: hour,
+      excluded: excluded is Map
+          ? {for (final id in excluded.keys) id.toString()}
+          : const {},
+    );
   }
 
   Map<String, Object> toMap() => {
     'enabled': enabled,
     'weekday': weekday,
     'hour': hour,
+    if (excluded.isNotEmpty) 'excluded': {for (final id in excluded) id: true},
   };
 
-  DebtReminderSchedule copyWith({bool? enabled, int? weekday, int? hour}) =>
-      DebtReminderSchedule(
-        enabled: enabled ?? this.enabled,
-        weekday: weekday ?? this.weekday,
-        hour: hour ?? this.hour,
-      );
+  DebtReminderSchedule copyWith({
+    bool? enabled,
+    int? weekday,
+    int? hour,
+    Set<String>? excluded,
+  }) => DebtReminderSchedule(
+    enabled: enabled ?? this.enabled,
+    weekday: weekday ?? this.weekday,
+    hour: hour ?? this.hour,
+    excluded: excluded ?? this.excluded,
+  );
 
   static String hourLabel(int hour) {
     if (hour == 0) return '12 ليلاً';

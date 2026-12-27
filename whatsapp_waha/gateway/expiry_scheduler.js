@@ -151,12 +151,15 @@ function weeklySchedule(value) {
   if (enabled !== true) return null;
   if (!Number.isInteger(weekday) || weekday < 1 || weekday > 7) return null;
   if (!Number.isInteger(hour) || hour < 0 || hour > 23) return null;
-  return { weekday, hour };
+  // من ألغى الوكيل تحديده في شاشة التذكير: { subscriberId: true }.
+  const excluded = new Set(Object.keys(asMap(data.excluded)));
+  return { weekday, hour, excluded };
 }
 
 /**
  * Weekly debt reminders due now: on the chosen local weekday from the chosen
- * hour until midnight, one per debtor with a phone. A missed day is skipped.
+ * hour until midnight, one per debtor with a phone the agent did not leave
+ * out. A missed day is skipped.
  */
 function dueDebtEvents(rawSubscribers, nowMicros, utcOffsetMinutes, scheduleValue) {
   const schedule = weeklySchedule(scheduleValue);
@@ -173,6 +176,7 @@ function dueDebtEvents(rawSubscribers, nowMicros, utcOffsetMinutes, scheduleValu
     const subscriberId = String(raw.subscriberId || '').trim();
     if (!SUBSCRIBER_ID_PATTERN.test(subscriberId) || seen.has(subscriberId)) continue;
     seen.add(subscriberId);
+    if (schedule.excluded.has(subscriberId)) continue;
     if (!normalizePhone(raw.phone) || remainingOf(raw) <= 0.0001) continue;
     events.push({ ...eventFor(subscriberId, DEBT_WEEKLY_EVENT, dayMicros), subscriber: raw });
   }

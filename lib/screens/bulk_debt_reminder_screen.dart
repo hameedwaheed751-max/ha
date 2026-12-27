@@ -3,24 +3,20 @@ import 'package:flutter/material.dart';
 import '../models.dart';
 import '../services/debt_collection.dart';
 import '../services/debt_reminder_schedule.dart';
-import '../services/whatsapp_notification_dispatcher.dart';
 import '../theme/app_design.dart';
 
-/// تذكير جماعي بالدين: كل المدينين محدَّدون، ويلغي الوكيل من لا يريد.
+/// التذكير الأسبوعي بالدين: الموعد ومن يصله التذكير، ويُحفظان معاً بزر «حفظ».
+/// كل المدينين محدَّدون، ويلغي الوكيل من لا يريد.
 class BulkDebtReminderScreen extends StatefulWidget {
   const BulkDebtReminderScreen({
     super.key,
     required this.debtors,
-    this.reminder,
     this.scheduleStore,
   });
 
   final List<Subscriber> debtors;
 
-  /// للاختبار؛ في التطبيق يُرسل عبر واتساب كما في زر «تذكير» لكل مشترك.
-  final BulkDebtReminder? reminder;
-
-  /// للاختبار؛ في التطبيق يُحفظ الموعد في Firebase ويرسله السيرفر.
+  /// للاختبار؛ في التطبيق يُحفظ في Firebase ويرسله السيرفر.
   final DebtReminderScheduleStore? scheduleStore;
 
   @override
@@ -29,35 +25,42 @@ class BulkDebtReminderScreen extends StatefulWidget {
 
 class _BulkDebtReminderScreenState extends State<BulkDebtReminderScreen> {
   late final List<Subscriber> _debtors;
-  late final Set<Subscriber> _picked;
-  late final BulkDebtReminder _reminder;
-  bool _sending = false;
-  int _done = 0;
-  int _total = 0;
-  BulkReminderReport? _report;
+  final Set<Subscriber> _picked = {};
 
-  /// فارغ حتى يُقرأ الموعد، أو إذا تعذّرت قراءته فتختفي خانته.
+  /// فارغ حتى يُقرأ الموعد، أو إذا تعذّرت قراءته فلا يمكن الحفظ.
   DebtReminderSchedule? _schedule;
   late final DebtReminderScheduleStore _scheduleStore;
+  bool _changed = false;
+  bool _saving = false;
 
   @override
   void initState() {
     super.initState();
     _scheduleStore =
         widget.scheduleStore ?? FirebaseDebtReminderScheduleStore();
-    _loadSchedule();
     _debtors = widget.debtors.where((s) => s.remaining > 0.0001).toList()
       ..sort((a, b) => b.remaining.compareTo(a.remaining));
-    _picked = _debtors.where(BulkDebtReminder.hasPhone).toSet();
-    _reminder = widget.reminder ?? BulkDebtReminder(send: _sendOne);
+    _loadSchedule();
   }
 
   Future<void> _loadSchedule() async {
     try {
       final schedule = await _scheduleStore.load();
-      if (mounted) setState(() => _schedule = schedule);
+      if (!mounted) return;
+      setState(() {
+        _schedule = schedule;
+        _picked
+          ..clear()
+          ..addAll(
+            _debtors.where(
+              (s) =>
+                  BulkDebtReminder.hasPhone(s) &&
+                  !schedule.excluded.contains(s.subscriberId),
+            ),
+          );
+      });
     } catch (_) {
-      // بلا اتصال أو بلا تسجيل دخول: تبقى الخانة مخفية.
+      // بلا اتصال أو بلا تسجيل دخول: يبقى الحفظ معطلاً.
     }
   }
 
@@ -77,8 +80,8 @@ class _BulkDebtReminderScreenState extends State<BulkDebtReminderScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 const Text(
-                  'يُرسل السيرفر تذكير الدين لكل مدين له رقم مرة في الأسبوع، '
-                  'حتى لو كان التطبيق مغلقاً، ما دام واتساب مربوطاً.',
+                  'يُرسل السيرفر تذكير الدين للمحدَّدين في القائمة مرة في '
+                  'الأسبوع، حتى لو كان التطبيق مغلقاً، ما دام واتساب مربوطاً.',
                 ),
                 const SizedBox(height: 8),
                 SwitchListTile(
@@ -129,7 +132,7 @@ class _BulkDebtReminderScreenState extends State<BulkDebtReminderScreen> {
               ),
               FilledButton(
                 onPressed: () => Navigator.pop(ctx, draft),
-                child: const Text('حفظ'),
+                child: const Text('تم'),
               ),
             ],
           ),
@@ -137,114 +140,87 @@ class _BulkDebtReminderScreenState extends State<BulkDebtReminderScreen> {
       ),
     );
     if (picked == null || !mounted) return;
+    setState(() {
+      _schedule = picked;
+      _changed = true;
+    });
+  }
+
+  /// المستثنون: من أُلغي تحديده هنا، ومن استُثني سابقاً وليس في القائمة الآن
+  /// فيبقى مستثنى إن عاد مديناً.
+  Set<String> _excluded(DebtReminderSchedule schedule) {
+    final listed = {for (final s in _debtors) s.subscriberId};
+    return {
+      ...schedule.excluded.where((id) => !listed.contains(id)),
+      for (final s in _debtors)
+        if (BulkDebtReminder.hasPhone(s) && !_picked.contains(s))
+          s.subscriberId,
+    };
+  }
+
+  Future<bool> _save() async {
+    final schedule = _schedule;
+    if (schedule == null || _saving) return false;
+    setState(() => _saving = true);
+    final next = schedule.copyWith(excluded: _excluded(schedule));
     try {
-      await _scheduleStore.save(picked);
-      if (mounted) setState(() => _schedule = picked);
+      await _scheduleStore.save(next);
+      if (!mounted) return true;
+      setState(() {
+        _schedule = next;
+        _changed = false;
+        _saving = false;
+      });
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('تم حفظ التذكير الأسبوعي')));
+      return true;
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted) return false;
+      setState(() => _saving = false);
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('تعذّر حفظ التذكير الأسبوعي، تحقق من الاتصال'),
         ),
       );
+      return false;
     }
   }
 
-  static Future<bool> _sendOne(Subscriber s) async {
-    final day = DateTime.now().toUtc().toIso8601String().substring(0, 10);
-    final result =
-        await WhatsAppNotificationDispatcher(
-          provider: WhatsAppNotificationDispatcher.configuredProvider,
-        ).notifyDebtReminder(
-          s,
-          remainingBalance: s.remaining,
-          // المعرّف نفسه الذي يستعمله زر «تذكير» الفردي، فلا يصل المشترك
-          // تذكيران بالمبلغ نفسه في اليوم نفسه.
-          eventId:
-              'manual_${day}_${s.subscriberId}_${s.remaining.toStringAsFixed(0)}',
-        );
-    return result.success;
-  }
-
-  Future<void> _confirmAndSend() async {
-    final targets = _debtors.where(_picked.contains).toList();
-    if (targets.isEmpty) return;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => Directionality(
-        textDirection: TextDirection.rtl,
-        child: AlertDialog(
-          title: const Text('إرسال تذكير الدين'),
-          content: Text(
-            'سيُرسل تذكير بمبلغ الدين إلى ${targets.length} مشترك عبر واتساب، '
-            'رسالة كل بضع ثوانٍ. أبقِ هذه الشاشة مفتوحة حتى ينتهي الإرسال.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('إلغاء'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('إرسال'),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (ok != true || !mounted) return;
-    setState(() {
-      _sending = true;
-      _done = 0;
-      _total = targets.length;
-      _report = null;
-    });
-    final report = await _reminder.run(
-      targets,
-      onProgress: (done, total) {
-        if (mounted) setState(() => _done = done);
-      },
-    );
-    if (!mounted) return;
-    setState(() {
-      _sending = false;
-      _report = report;
-    });
-  }
-
+  /// يسأل قبل الخروج إن بقيت تعديلات لم تُحفظ.
   Future<bool> _confirmLeave() async {
-    if (!_sending) return true;
-    final leave = await showDialog<bool>(
+    if (!_changed) return true;
+    final choice = await showDialog<bool>(
       context: context,
       builder: (ctx) => Directionality(
         textDirection: TextDirection.rtl,
         child: AlertDialog(
-          title: const Text('إيقاف الإرسال؟'),
-          content: const Text('من لم تصله الرسالة بعد لن تصله.'),
+          title: const Text('حفظ التعديلات؟'),
+          content: const Text('لم تُحفظ تعديلات التذكير الأسبوعي بعد.'),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('متابعة الإرسال'),
+              child: const Text('خروج دون حفظ'),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('إيقاف'),
+              child: const Text('حفظ'),
             ),
           ],
         ),
       ),
     );
-    if (leave == true) _reminder.stop();
-    return leave == true;
+    if (choice == null) return false;
+    if (choice == false) return true;
+    return _save();
   }
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final count = _picked.length;
-    final report = _report;
+    final schedule = _schedule;
     return PopScope(
-      canPop: !_sending,
+      canPop: !_changed,
       onPopInvokedWithResult: (didPop, _) async {
         if (didPop) return;
         final navigator = Navigator.of(context);
@@ -256,7 +232,7 @@ class _BulkDebtReminderScreenState extends State<BulkDebtReminderScreen> {
           appBar: AppGradientAppBar(title: const Text('تذكير المدينين')),
           body: Column(
             children: [
-              if (_schedule case final schedule?)
+              if (schedule != null)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
                   child: AppCard(
@@ -264,7 +240,7 @@ class _BulkDebtReminderScreenState extends State<BulkDebtReminderScreen> {
                     padding: EdgeInsets.zero,
                     child: ListTile(
                       key: const Key('weekly-reminder'),
-                      onTap: _sending ? null : _editSchedule,
+                      onTap: _saving ? null : _editSchedule,
                       leading: Icon(
                         Icons.event_repeat_rounded,
                         color: schedule.enabled
@@ -278,42 +254,6 @@ class _BulkDebtReminderScreenState extends State<BulkDebtReminderScreen> {
                       subtitle: Text(schedule.label),
                       trailing: const Icon(Icons.chevron_left_rounded),
                     ),
-                  ),
-                ),
-              if (_sending || report != null)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-                  child: AppCard(
-                    radius: 18,
-                    child: _sending
-                        ? Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Text(
-                                'جارٍ الإرسال: $_done من $_total',
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                              const SizedBox(height: 10),
-                              LinearProgressIndicator(
-                                value: _total == 0 ? null : _done / _total,
-                                color: AppColors.emerald,
-                              ),
-                              const SizedBox(height: 10),
-                              Align(
-                                alignment: AlignmentDirectional.centerEnd,
-                                child: TextButton.icon(
-                                  onPressed: () async {
-                                    if (await _confirmLeave()) setState(() {});
-                                  },
-                                  icon: const Icon(Icons.stop_circle_outlined),
-                                  label: const Text('إيقاف'),
-                                ),
-                              ),
-                            ],
-                          )
-                        : _ReportView(report: report!),
                   ),
                 ),
               Expanded(
@@ -331,7 +271,7 @@ class _BulkDebtReminderScreenState extends State<BulkDebtReminderScreen> {
                         child: CheckboxListTile(
                           key: ValueKey('bulk-pick-${s.user}'),
                           value: hasPhone && _picked.contains(s),
-                          onChanged: !hasPhone || _sending
+                          onChanged: !hasPhone || schedule == null || _saving
                               ? null
                               : (v) => setState(() {
                                   if (v == true) {
@@ -339,6 +279,7 @@ class _BulkDebtReminderScreenState extends State<BulkDebtReminderScreen> {
                                   } else {
                                     _picked.remove(s);
                                   }
+                                  _changed = true;
                                 }),
                           activeColor: AppColors.emerald,
                           controlAffinity: ListTileControlAffinity.leading,
@@ -374,15 +315,14 @@ class _BulkDebtReminderScreenState extends State<BulkDebtReminderScreen> {
                   child: SizedBox(
                     width: double.infinity,
                     child: FilledButton.icon(
+                      key: const Key('weekly-save'),
                       style: FilledButton.styleFrom(
                         backgroundColor: AppColors.emerald,
                         padding: const EdgeInsets.symmetric(vertical: 14),
                       ),
-                      onPressed: _sending || count == 0
-                          ? null
-                          : _confirmAndSend,
-                      icon: const Icon(Icons.send_rounded),
-                      label: Text('إرسال التذكير ($count)'),
+                      onPressed: schedule == null || _saving ? null : _save,
+                      icon: const Icon(Icons.save_rounded),
+                      label: Text('حفظ (${_picked.length})'),
                     ),
                   ),
                 ),
@@ -391,49 +331,6 @@ class _BulkDebtReminderScreenState extends State<BulkDebtReminderScreen> {
           ),
         ),
       ),
-    );
-  }
-}
-
-class _ReportView extends StatelessWidget {
-  const _ReportView({required this.report});
-
-  final BulkReminderReport report;
-
-  @override
-  Widget build(BuildContext context) {
-    final lines = <String>[
-      'أُرسل ${report.sent}',
-      if (report.failed.isNotEmpty) 'تعذّر ${report.failed.length}',
-      if (report.notSent > 0) 'لم يُرسل ${report.notSent} بعد الإيقاف',
-    ];
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Icon(
-              report.failed.isEmpty
-                  ? Icons.check_circle_rounded
-                  : Icons.error_outline_rounded,
-              color: report.failed.isEmpty
-                  ? AppColors.emerald
-                  : const Color(0xFFC04A35),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                lines.join('، '),
-                style: const TextStyle(fontWeight: FontWeight.w800),
-              ),
-            ),
-          ],
-        ),
-        if (report.failed.isNotEmpty) ...[
-          const SizedBox(height: 6),
-          Text('لم تصل إلى: ${report.failed.join('، ')}'),
-        ],
-      ],
     );
   }
 }
