@@ -461,3 +461,98 @@ test('subscribers are re-read only when their revision changes', async () => {
   await scheduler.run();
   assert.equal(reads.filter((path) => path.endsWith('/subscribers')).length, 2);
 });
+
+// START is Tuesday 3 Nov 2026, 12:00 in Baghdad: Dart weekday 2.
+const DAY = 24 * HOUR;
+const WEEKLY = { enabled: true, weekday: 2, hour: 14 };
+
+function debtor(index, debt, extra = {}) {
+  return subscriber(index, localEnd(40 * 24), { carriedDebt: debt, ...extra });
+}
+
+function weeklyAgent(schedule = WEEKLY, settings = {}, extra = {}) {
+  return {
+    settings: {
+      subscribersRevision: 1,
+      officeName: 'مكتب',
+      officePhone: '07701234567',
+      debtReminderSchedule: schedule,
+      ...settings,
+    },
+    ...extra,
+  };
+}
+
+test('the weekly debt reminder goes out on the chosen day and hour, once a week', async () => {
+  const env = setup({
+    subscribers: [debtor(1, 5000), debtor(2, 0), debtor(3, 7000, { phone: '' })],
+    agent: weeklyAgent(),
+  });
+
+  await env.makeScheduler().run();
+  assert.equal(env.sent.length, 0, 'before the chosen hour');
+
+  env.clock.now += 2 * HOUR;
+  await env.makeScheduler().run();
+  assert.equal(env.sent.length, 1, 'only the debtor with a phone');
+  assert.equal(env.sent[0].eventType, 'debt_weekly');
+  assert.equal(env.sent[0].to, '07700000001');
+
+  env.clock.now += 5 * 60 * 1000;
+  await env.makeScheduler().run();
+  assert.equal(env.sent.length, 1, 'never twice the same week');
+
+  env.clock.now += DAY;
+  await env.makeScheduler().run();
+  assert.equal(env.sent.length, 1, 'a missed day is not sent the next day');
+
+  env.clock.now += 6 * DAY;
+  await env.makeScheduler().run();
+  assert.equal(env.sent.length, 2, 'sent again the next week');
+  assert.notEqual(env.sent[0].idempotencyKey, env.sent[1].idempotencyKey);
+});
+
+test('the weekly debt reminder stays off unless the agent turns it on', async () => {
+  for (const agent of [
+    weeklyAgent(null),
+    weeklyAgent({ ...WEEKLY, enabled: false }),
+    weeklyAgent({ ...WEEKLY, weekday: 9 }),
+    weeklyAgent(WEEKLY, { whatsappNotifications: { debt_reminder: { enabled: false } } }),
+  ]) {
+    const env = setup({ subscribers: [debtor(1, 5000)], agent });
+    env.clock.now += 3 * HOUR;
+    await env.makeScheduler().run();
+    assert.equal(env.sent.length, 0);
+  }
+});
+
+test('the weekly debt reminder sends a reminder, not the debt-added message', async () => {
+  const expected =
+    'مرحباً مشترك 1،\n🔔 تذكير بمبلغ الدين المترتب بذمتكم.\n💰 المبلغ المتبقي: 5000 دينار عراقي\nيرجى التسديد لضمان استمرار الخدمة.\nللاستفسار يرجى التواصل مع:\n🏢 مكتب\n📱 9647701234567\n\nشكراً لاختياركم خدمتنا.';
+  for (const agent of [
+    weeklyAgent(WEEKLY, {
+      whatsappNotifications: { debt_reminder: { enabled: true, message: 'مرحبا {{customer_name}}\nتم تسجيل مبلغ دين جديد على حسابك' } },
+    }),
+    weeklyAgent(WEEKLY, {}, { messageTemplates: { debt: 'دين {{customer_name}}: {{remaining_amount}}' } }),
+    weeklyAgent(),
+  ]) {
+    const env = setup({ subscribers: [debtor(1, 5000)], agent });
+    env.clock.now += 3 * HOUR;
+    await env.makeScheduler().run();
+    assert.equal(env.sent.length, 1);
+    assert.equal(env.sent[0].text, expected);
+  }
+});
+
+test('the weekly debt reminder skips the debtors the agent left out', async () => {
+  const env = setup({
+    subscribers: [debtor(1, 5000), debtor(2, 9000), debtor(3, 7000)],
+    agent: weeklyAgent({
+      ...WEEKLY,
+      excluded: { '00000000-0000-4000-8000-000000000002': true },
+    }),
+  });
+  env.clock.now += 3 * HOUR;
+  await env.makeScheduler().run();
+  assert.deepEqual(env.sent.map((item) => item.to), ['07700000003', '07700000001']);
+});

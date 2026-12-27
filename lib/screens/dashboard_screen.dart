@@ -3573,11 +3573,10 @@ class _DebtsTableScreenState extends State<DebtsTableScreen> {
     final result =
         await WhatsAppNotificationDispatcher(
           provider: WhatsAppNotificationDispatcher.configuredProvider,
-        ).notifyDebtReminder(
+        ).remindDebt(
           s,
-          remainingBalance: s.remaining,
           eventId:
-              'manual_${DateTime.now().toUtc().toIso8601String().substring(0, 10)}_${s.subscriberId}_${s.remaining.toStringAsFixed(0)}',
+              'reminder_${DateTime.now().toUtc().toIso8601String().substring(0, 10)}_${s.subscriberId}_${s.remaining.toStringAsFixed(0)}',
         );
 
     if (!mounted) return;
@@ -3626,7 +3625,7 @@ class _DebtsTableScreenState extends State<DebtsTableScreen> {
                     if (mounted) setState(() {});
                   },
                   icon: const Icon(Icons.campaign_rounded, size: 18),
-                  label: const Text('تذكير الكل'),
+                  label: const Text('التذكير الأسبوعي'),
                 ),
               ],
             ),
@@ -4291,6 +4290,32 @@ class _DebtsTableScreenState extends State<DebtsTableScreen> {
     return '${_sasProfile(subscriber)} • $age • $source';
   }
 
+  Widget? _debtAgeBadge(Subscriber subscriber) {
+    final since =
+        AppStore.debtBreakdown(subscriber).since ?? subscriber.startDate;
+    final days = DateTime.now().difference(since).inDays;
+    final label = DebtAge.labelFor(days);
+    if (label == null) return null;
+    final overdue = days > DebtAge.overdueDays;
+    final color = overdue ? const Color(0xFFC2413B) : const Color(0xFFB45309);
+    return Container(
+      key: Key('debt-age-${subscriber.user}'),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: color,
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+    );
+  }
+
   Widget _debtCard(Subscriber subscriber) {
     return Card(
       margin: const EdgeInsets.fromLTRB(12, 0, 12, 10),
@@ -4330,6 +4355,10 @@ class _DebtsTableScreenState extends State<DebtsTableScreen> {
                             color: Color(0xFF64748B),
                           ),
                         ),
+                        if (_debtAgeBadge(subscriber) case final badge?) ...[
+                          const SizedBox(height: 6),
+                          badge,
+                        ],
                       ],
                     ),
                   ),

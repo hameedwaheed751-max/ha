@@ -115,4 +115,48 @@ void main() {
 
     expect(AppStore.summaryOfDay(_at).activationCases, 1);
   });
+
+  group('isLaterPayment', () {
+    test('a lone collection later is a debt payment', () {
+      final later = _event(entry, 10000, at: _at.add(const Duration(days: 3)));
+      expect(
+        DailyTaskSummary.isLaterPayment(later, [
+          _event('activation', 25000),
+          _event('debt_added', 10000),
+          later,
+        ]),
+        isTrue,
+      );
+    });
+
+    test('a collection recorded with its new amount is not', () {
+      final paid = _event(entry, 5000);
+      expect(
+        DailyTaskSummary.isLaterPayment(paid, [
+          _event('debt_added', 20000),
+          paid,
+        ]),
+        isFalse,
+      );
+      final created = _event(entry, 5000, user: 'n');
+      expect(
+        DailyTaskSummary.isLaterPayment(created, [
+          _event(DailyTaskEvent.subscriberCreatedType, 0, user: 'n'),
+          created,
+        ]),
+        isFalse,
+      );
+      final purchase = _event(
+        entry,
+        5000,
+        category: DailyTaskEvent.purchaseCategory,
+      );
+      expect(DailyTaskSummary.isLaterPayment(purchase, [purchase]), isFalse);
+    });
+
+    test('a debt payment is always a payment', () {
+      final pay = _event('debt_payment', 5000);
+      expect(DailyTaskSummary.isLaterPayment(pay, [pay]), isTrue);
+    });
+  });
 }

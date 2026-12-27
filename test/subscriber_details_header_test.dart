@@ -69,4 +69,51 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('تعديل بيانات المشترك'), findsOneWidget);
   });
+
+  testWidgets(
+    'a later payment of the activation balance reads as debt payment',
+    (tester) async {
+      final s = _subscriber(daysLeft: 20);
+      final activatedAt = DateTime.now().subtract(const Duration(days: 5));
+      final paidAt = DateTime.now().subtract(const Duration(days: 1));
+      AppStore.dailyTaskEvents
+        ..clear()
+        ..addAll([
+          DailyTaskEvent(
+            type: 'activation',
+            subscriberUser: s.user,
+            subscriberName: s.name,
+            at: activatedAt,
+            amount: 15000,
+          ),
+          DailyTaskEvent(
+            type: 'debt_added',
+            subscriberUser: s.user,
+            subscriberName: s.name,
+            at: activatedAt,
+            amount: 10000,
+          ),
+          DailyTaskEvent(
+            type: DailyTaskEvent.debtEntryCollectionType,
+            subscriberUser: s.user,
+            subscriberName: s.name,
+            at: paidAt,
+            amount: 10000,
+            note: 'واصل من اشتراك الشهر الحالي',
+          ),
+        ]);
+      addTearDown(AppStore.dailyTaskEvents.clear);
+      await pumpDetails(tester, s);
+      await tester.tap(find.widgetWithText(Tab, 'عمليات الديون'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('تسديد دين'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('واصل عند التفعيل'),
+      300,
+      scrollable: find.byType(Scrollable).last,
+    );
+      expect(find.text('واصل عند التفعيل'), findsOneWidget);
+    },
+  );
 }
