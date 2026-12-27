@@ -111,3 +111,17 @@ class BulkDebtReminder {
     );
   }
 }
+
+/// تمييز الديون القديمة: بعد ٣٠ يوماً «متأخر» وبعد ٦٠ يوماً «متأخر جداً».
+class DebtAge {
+  const DebtAge._();
+
+  static const lateDays = 30;
+  static const overdueDays = 60;
+
+  static String? labelFor(int days) {
+    if (days > overdueDays) return 'متأخر جداً';
+    if (days > lateDays) return 'متأخر';
+    return null;
+  }
+}

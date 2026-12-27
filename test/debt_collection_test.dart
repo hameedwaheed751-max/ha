@@ -135,6 +135,16 @@ void main() {
     });
   });
 
+  group('DebtAge', () {
+    test('flags debts older than 30 and 60 days', () {
+      expect(DebtAge.labelFor(0), isNull);
+      expect(DebtAge.labelFor(30), isNull);
+      expect(DebtAge.labelFor(31), 'متأخر');
+      expect(DebtAge.labelFor(60), 'متأخر');
+      expect(DebtAge.labelFor(61), 'متأخر جداً');
+    });
+  });
+
   group('screens', () {
     setUp(() {
       SharedPreferences.setMockInitialValues({});
@@ -164,6 +174,37 @@ void main() {
       expect(find.byKey(const Key('debts-top')), findsOneWidget);
       expect(find.text('أكبر المدينين'), findsOneWidget);
       expect(find.byKey(const Key('debts-remind-all')), findsOneWidget);
+    });
+
+    testWidgets('old debts carry a late badge', (tester) async {
+      final now = DateTime.now();
+      DailyTaskEvent added(String user, double amount, int daysAgo) =>
+          DailyTaskEvent(
+            type: 'debt_added',
+            subscriberUser: user,
+            subscriberName: 'اسم $user',
+            at: now.subtract(Duration(days: daysAgo)),
+            amount: amount,
+            note: '',
+          );
+      AppStore.dailyTaskEvents.addAll([
+        added('a', 5000, 45),
+        added('c', 30000, 90),
+      ]);
+      await pump(tester, const DebtsTableScreen());
+      for (final entry in const {'c': 'متأخر جداً', 'a': 'متأخر'}.entries) {
+        final badge = find.byKey(Key('debt-age-${entry.key}'));
+        await tester.scrollUntilVisible(
+          badge,
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        expect(
+          find.descendant(of: badge, matching: find.text(entry.value)),
+          findsOneWidget,
+        );
+      }
+      expect(find.byKey(const Key('debt-age-n')), findsNothing);
     });
 
     testWidgets('bulk screen ticks every debtor with a phone', (tester) async {
