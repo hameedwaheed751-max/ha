@@ -12,6 +12,10 @@ const crypto = require('node:crypto');
 
 const NEAR_EXPIRY_EVENT = 'expiry_3days';
 const EXPIRED_EVENT = 'subscription_expired';
+// The agent's weekly debt reminder: every debtor with a phone, once on the
+// chosen weekday (Dart numbering, 1 = Monday) from the chosen hour.
+const DEBT_WEEKLY_EVENT = 'debt_weekly';
+const DAY_MS = 24 * 60 * 60 * 1000;
 const NEAR_EXPIRY_WINDOW_MS = 72 * 60 * 60 * 1000;
 const EXPIRED_NOTICE_WINDOW_MS = 3 * 24 * 60 * 60 * 1000;
 // A notice is only due within days of its end date, and a renewal gets a new
@@ -26,6 +30,8 @@ const SUBSCRIBER_ID_PATTERN =
 // Copies of the app's default templates (AppStore in lib/models.dart).
 const NEAR_EXPIRY_TEMPLATE =
   'مرحباً {{customer_name}}،\n⏳ نود إعلامكم بأن اشتراك الإنترنت سينتهي قريباً.\n📦 الباقة: {{package_name}}\n📅 تاريخ الانتهاء: {{subscription_end}}\nلضمان استمرار الخدمة دون انقطاع، يرجى مراجعة:\n🏢 {{agent_name}}\n📱 {{whatsapp_number}}\n\nشكراً لاختياركم خدمتنا.';
+const DEBT_TEMPLATE =
+  'مرحبا {{customer_name}}\nتم تسجيل مبلغ دين جديد على حسابك\nالمبلغ الواصل: {{paid_amount}} دينار عراقي\nالمبلغ المتبقي: {{remaining_amount}} دينار عراقي\nللاستفسار يرجى التواصل مع:\n{{agent_name}}\n{{whatsapp_number}}';
 const EXPIRED_TEMPLATE =
   'مرحباً {name}، اشتراكك لدى {office} منتهي. يرجى التجديد لاستمرار الخدمة.';
 
@@ -129,6 +135,54 @@ function dueEvents(rawSubscribers, nowMicros, utcOffsetMinutes) {
     left.endDateMicros - right.endDateMicros ||
     (left.subscriberId < right.subscriberId ? -1 : left.subscriberId > right.subscriberId ? 1 : 0));
   return events;
+}
+
+function remainingOf(raw) {
+  const price = Number(raw.price) || 0;
+  const paid = Number(raw.paid) || 0;
+  return (Number(raw.carriedDebt) || 0) + Math.max(price - paid, 0);
+}
+
+/** The schedule when it is valid and turned on, otherwise null. */
+function weeklySchedule(value) {
+  const data = asMap(value);
+  const { enabled, weekday, hour } = data;
+  if (enabled !== true) return null;
+  if (!Number.isInteger(weekday) || weekday < 1 || weekday > 7) return null;
+  if (!Number.isInteger(hour) || hour < 0 || hour > 23) return null;
+  return { weekday, hour };
+}
+
+/**
+ * Weekly debt reminders due now: on the chosen local weekday from the chosen
+ * hour until midnight, one per debtor with a phone. A missed day is skipped.
+ */
+function dueDebtEvents(rawSubscribers, nowMicros, utcOffsetMinutes, scheduleValue) {
+  const schedule = weeklySchedule(scheduleValue);
+  if (!schedule) return [];
+  const localMs = Math.floor(nowMicros / 1000) + utcOffsetMinutes * 60000;
+  const local = new Date(localMs);
+  const weekday = local.getUTCDay() === 0 ? 7 : local.getUTCDay();
+  if (weekday !== schedule.weekday || local.getUTCHours() < schedule.hour) return [];
+  const dayMicros = (Math.floor(localMs / DAY_MS) * DAY_MS - utcOffsetMinutes * 60000) * 1000;
+  const seen = new Set();
+  const events = [];
+  for (const raw of asList(rawSubscribers)) {
+    if (typeof raw !== 'object') continue;
+    const subscriberId = String(raw.subscriberId || '').trim();
+    if (!SUBSCRIBER_ID_PATTERN.test(subscriberId) || seen.has(subscriberId)) continue;
+    seen.add(subscriberId);
+    if (!normalizePhone(raw.phone) || remainingOf(raw) <= 0.0001) continue;
+    events.push({ ...eventFor(subscriberId, DEBT_WEEKLY_EVENT, dayMicros), subscriber: raw });
+  }
+  events.sort((left, right) => remainingOf(right.subscriber) - remainingOf(left.subscriber) ||
+    (left.subscriberId < right.subscriberId ? -1 : left.subscriberId > right.subscriberId ? 1 : 0));
+  return events;
+}
+
+/** The app keeps one switch and one message for every debt reminder. */
+function preferenceTypeFor(eventType) {
+  return eventType === DEBT_WEEKLY_EVENT ? 'debt_reminder' : eventType;
 }
 
 function packageDisplay(raw) {
@@ -260,13 +314,15 @@ function amountText(value) {
 /** Builds the same text the app's dispatcher would send. */
 function renderNotice(event, agent, preferenceMessage, nowMicros, utcOffsetMinutes) {
   const raw = event.subscriber;
-  const template = preferenceMessage ?? (event.eventType === NEAR_EXPIRY_EVENT
-    ? NEAR_EXPIRY_TEMPLATE
-    : (agent.expiredTemplate || '').trim() ? agent.expiredTemplate : EXPIRED_TEMPLATE);
+  const template = preferenceMessage ?? (event.eventType === DEBT_WEEKLY_EVENT
+    ? ((agent.debtTemplate || '').trim() ? agent.debtTemplate : DEBT_TEMPLATE)
+    : event.eventType === NEAR_EXPIRY_EVENT
+      ? NEAR_EXPIRY_TEMPLATE
+      : (agent.expiredTemplate || '').trim() ? agent.expiredTemplate : EXPIRED_TEMPLATE);
   const startMicros = parseDartDateMicros(raw.startDate, utcOffsetMinutes) ?? nowMicros;
   const price = Number(raw.price) || 0;
   const paid = Number(raw.paid) || 0;
-  const remaining = (Number(raw.carriedDebt) || 0) + Math.max(price - paid, 0);
+  const remaining = remainingOf(raw);
   const pkg = packageDisplay(raw);
   const startDate = formatLocalDate(startMicros, utcOffsetMinutes);
   const endDate = formatLocalDate(event.endDateMicros, utcOffsetMinutes);
@@ -587,11 +643,12 @@ class ExpiryScheduler {
   }
 
   async _agent(uid) {
-    const [profile, officeName, officePhone, expiredTemplate] = await Promise.all([
+    const [profile, officeName, officePhone, expiredTemplate, debtTemplate] = await Promise.all([
       this.store.read(`agents/${uid}/profile`),
       this.store.read(`agents/${uid}/settings/officeName`),
       this.store.read(`agents/${uid}/settings/officePhone`),
       this.store.read(`agents/${uid}/messageTemplates/expired`),
+      this.store.read(`agents/${uid}/messageTemplates/debt`),
     ]);
     const data = asMap(profile);
     const text = (value) => (value === null || value === undefined ? '' : String(value).trim());
@@ -603,6 +660,7 @@ class ExpiryScheduler {
       officeName: office,
       officePhone: data.phone !== undefined && data.phone !== null ? text(data.phone) : text(officePhone),
       expiredTemplate: typeof expiredTemplate === 'string' ? expiredTemplate : '',
+      debtTemplate: typeof debtTemplate === 'string' ? debtTemplate : '',
     };
   }
 
@@ -612,12 +670,21 @@ class ExpiryScheduler {
     if (!sessionData || sessionData.status !== 'WORKING') return null;
 
     const startMs = this.now();
-    let events = dueEvents(await this._subscribers(uid), startMs * 1000, this.utcOffsetMinutes);
+    const subscribers = await this._subscribers(uid);
+    let events = [
+      ...dueEvents(subscribers, startMs * 1000, this.utcOffsetMinutes),
+      ...dueDebtEvents(
+        subscribers,
+        startMs * 1000,
+        this.utcOffsetMinutes,
+        await this.store.read(`agents/${uid}/settings/debtReminderSchedule`),
+      ),
+    ];
     if (!events.length) return null;
 
     const preferences = {};
     for (const eventType of new Set(events.map((event) => event.eventType))) {
-      preferences[eventType] = await this._preference(uid, eventType);
+      preferences[eventType] = await this._preference(uid, preferenceTypeFor(eventType));
     }
     events = events.filter((event) => preferences[event.eventType].enabled);
     if (!events.length) return null;
@@ -729,11 +796,13 @@ function startExpiryScheduler(scheduler, { intervalMs = 5 * 60 * 1000, firstRunD
 }
 
 module.exports = {
+  DEBT_WEEKLY_EVENT,
   EXPIRED_EVENT,
   NEAR_EXPIRY_EVENT,
   ExpiryScheduler,
   FirebaseNoticeStore,
   applyTemplate,
+  dueDebtEvents,
   dueEvents,
   eventFor,
   parseDartDateMicros,

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../models.dart';
 import '../services/debt_collection.dart';
+import '../services/debt_reminder_schedule.dart';
 import '../services/whatsapp_notification_dispatcher.dart';
 import '../theme/app_design.dart';
 
@@ -11,12 +12,16 @@ class BulkDebtReminderScreen extends StatefulWidget {
     super.key,
     required this.debtors,
     this.reminder,
+    this.scheduleStore,
   });
 
   final List<Subscriber> debtors;
 
   /// للاختبار؛ في التطبيق يُرسل عبر واتساب كما في زر «تذكير» لكل مشترك.
   final BulkDebtReminder? reminder;
+
+  /// للاختبار؛ في التطبيق يُحفظ الموعد في Firebase ويرسله السيرفر.
+  final DebtReminderScheduleStore? scheduleStore;
 
   @override
   State<BulkDebtReminderScreen> createState() => _BulkDebtReminderScreenState();
@@ -31,13 +36,118 @@ class _BulkDebtReminderScreenState extends State<BulkDebtReminderScreen> {
   int _total = 0;
   BulkReminderReport? _report;
 
+  /// فارغ حتى يُقرأ الموعد، أو إذا تعذّرت قراءته فتختفي خانته.
+  DebtReminderSchedule? _schedule;
+  late final DebtReminderScheduleStore _scheduleStore;
+
   @override
   void initState() {
     super.initState();
+    _scheduleStore =
+        widget.scheduleStore ?? FirebaseDebtReminderScheduleStore();
+    _loadSchedule();
     _debtors = widget.debtors.where((s) => s.remaining > 0.0001).toList()
       ..sort((a, b) => b.remaining.compareTo(a.remaining));
     _picked = _debtors.where(BulkDebtReminder.hasPhone).toSet();
     _reminder = widget.reminder ?? BulkDebtReminder(send: _sendOne);
+  }
+
+  Future<void> _loadSchedule() async {
+    try {
+      final schedule = await _scheduleStore.load();
+      if (mounted) setState(() => _schedule = schedule);
+    } catch (_) {
+      // بلا اتصال أو بلا تسجيل دخول: تبقى الخانة مخفية.
+    }
+  }
+
+  Future<void> _editSchedule() async {
+    final current = _schedule;
+    if (current == null) return;
+    var draft = current;
+    final picked = await showDialog<DebtReminderSchedule>(
+      context: context,
+      builder: (ctx) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: StatefulBuilder(
+          builder: (ctx, setDialog) => AlertDialog(
+            title: const Text('التذكير الأسبوعي'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'يُرسل السيرفر تذكير الدين لكل مدين له رقم مرة في الأسبوع، '
+                  'حتى لو كان التطبيق مغلقاً، ما دام واتساب مربوطاً.',
+                ),
+                const SizedBox(height: 8),
+                SwitchListTile(
+                  key: const Key('weekly-enabled'),
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('تشغيل التذكير الأسبوعي'),
+                  value: draft.enabled,
+                  activeThumbColor: AppColors.emerald,
+                  onChanged: (v) =>
+                      setDialog(() => draft = draft.copyWith(enabled: v)),
+                ),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<int>(
+                  key: const Key('weekly-day'),
+                  initialValue: draft.weekday,
+                  decoration: const InputDecoration(labelText: 'اليوم'),
+                  items: [
+                    for (final day in DebtReminderSchedule.dayNames.entries)
+                      DropdownMenuItem(value: day.key, child: Text(day.value)),
+                  ],
+                  onChanged: draft.enabled
+                      ? (v) =>
+                            setDialog(() => draft = draft.copyWith(weekday: v))
+                      : null,
+                ),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<int>(
+                  key: const Key('weekly-hour'),
+                  initialValue: draft.hour,
+                  decoration: const InputDecoration(labelText: 'الساعة'),
+                  items: [
+                    for (var hour = 0; hour < 24; hour++)
+                      DropdownMenuItem(
+                        value: hour,
+                        child: Text(DebtReminderSchedule.hourLabel(hour)),
+                      ),
+                  ],
+                  onChanged: draft.enabled
+                      ? (v) => setDialog(() => draft = draft.copyWith(hour: v))
+                      : null,
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('إلغاء'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, draft),
+                child: const Text('حفظ'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    try {
+      await _scheduleStore.save(picked);
+      if (mounted) setState(() => _schedule = picked);
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('تعذّر حفظ التذكير الأسبوعي، تحقق من الاتصال'),
+        ),
+      );
+    }
   }
 
   static Future<bool> _sendOne(Subscriber s) async {
@@ -146,6 +256,30 @@ class _BulkDebtReminderScreenState extends State<BulkDebtReminderScreen> {
           appBar: AppGradientAppBar(title: const Text('تذكير المدينين')),
           body: Column(
             children: [
+              if (_schedule case final schedule?)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+                  child: AppCard(
+                    radius: 16,
+                    padding: EdgeInsets.zero,
+                    child: ListTile(
+                      key: const Key('weekly-reminder'),
+                      onTap: _sending ? null : _editSchedule,
+                      leading: Icon(
+                        Icons.event_repeat_rounded,
+                        color: schedule.enabled
+                            ? AppColors.emerald
+                            : const Color(0xFF8A94A6),
+                      ),
+                      title: const Text(
+                        'التذكير الأسبوعي',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      subtitle: Text(schedule.label),
+                      trailing: const Icon(Icons.chevron_left_rounded),
+                    ),
+                  ),
+                ),
               if (_sending || report != null)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
