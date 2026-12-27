@@ -133,6 +133,23 @@ class WhatsAppNotificationDispatcher {
     composedText: composedText,
   );
 
+  /// نص زر «تذكير» والتذكير الأسبوعي من السيرفر (نسخته في expiry_scheduler.js).
+  /// رسالة حدث الدين المحفوظة تعلن تسجيل دين جديد، فلا تصلح تذكيراً.
+  static const debtReminderText =
+      'مرحباً {{customer_name}}،\n🔔 تذكير بمبلغ الدين المترتب بذمتكم.\n💰 المبلغ المتبقي: {{remaining_amount}} دينار عراقي\nيرجى التسديد لضمان استمرار الخدمة.\nللاستفسار يرجى التواصل مع:\n🏢 {{agent_name}}\n📱 {{whatsapp_number}}\n\nشكراً لاختياركم خدمتنا.';
+
+  /// تذكير بالمتبقي بنص التذكير، ومفتاح رسالة الدين ما زال يتحكم بتشغيله.
+  Future<WhatsAppDispatchResult> remindDebt(
+    Subscriber subscriber, {
+    required String eventId,
+  }) => notifyDebtReminder(
+    subscriber,
+    remainingBalance: subscriber.remaining,
+    template: debtReminderText,
+    eventId: eventId,
+    composedText: true,
+  );
+
   Future<WhatsAppDispatchResult> notifySubscriptionExpiresIn3Days(
     Subscriber subscriber, {
     String? template,

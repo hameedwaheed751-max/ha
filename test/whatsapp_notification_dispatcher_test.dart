@@ -671,4 +671,55 @@ void main() {
 
     expect(dispatcher.provider, WhatsAppProvider.meta);
   });
+
+  test(
+    'the debt reminder button sends a reminder, not the debt-added message',
+    () async {
+      final preferences = _InMemoryWhatsAppNotificationPreferences();
+      await preferences.save(
+        'debt_reminder',
+        const WhatsAppNotificationEventPreference(
+          message: 'مرحبا {{customer_name}}\nتم تسجيل مبلغ دين جديد على حسابك',
+        ),
+      );
+      final texts = <String>[];
+      final types = <String>[];
+      final dispatcher = WhatsAppNotificationDispatcher(
+        preferences: preferences,
+        wahaSender:
+            ({
+              required to,
+              required text,
+              required eventType,
+              required idempotencyKey,
+            }) async {
+              texts.add(text);
+              types.add(eventType);
+              return const WahaSendResult(success: true);
+            },
+      );
+
+      final result = await dispatcher.remindDebt(
+        _subscriber(),
+        eventId: 'manual-reminder',
+      );
+
+      expect(result.success, isTrue);
+      expect(types, ['debt_reminder']);
+      expect(texts.single, contains('تذكير بمبلغ الدين المترتب بذمتكم'));
+      expect(texts.single, contains('المبلغ المتبقي: 30000 دينار عراقي'));
+      expect(texts.single, isNot(contains('تم تسجيل مبلغ دين جديد')));
+
+      await preferences.save(
+        'debt_reminder',
+        const WhatsAppNotificationEventPreference(enabled: false),
+      );
+      final blocked = await dispatcher.remindDebt(
+        _subscriber(),
+        eventId: 'manual-reminder-2',
+      );
+      expect(blocked.error, 'notification_disabled');
+      expect(texts, hasLength(1));
+    },
+  );
 }

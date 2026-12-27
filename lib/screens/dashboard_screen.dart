@@ -3573,11 +3573,10 @@ class _DebtsTableScreenState extends State<DebtsTableScreen> {
     final result =
         await WhatsAppNotificationDispatcher(
           provider: WhatsAppNotificationDispatcher.configuredProvider,
-        ).notifyDebtReminder(
+        ).remindDebt(
           s,
-          remainingBalance: s.remaining,
           eventId:
-              'manual_${DateTime.now().toUtc().toIso8601String().substring(0, 10)}_${s.subscriberId}_${s.remaining.toStringAsFixed(0)}',
+              'reminder_${DateTime.now().toUtc().toIso8601String().substring(0, 10)}_${s.subscriberId}_${s.remaining.toStringAsFixed(0)}',
         );
 
     if (!mounted) return;
