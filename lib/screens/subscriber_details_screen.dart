@@ -750,6 +750,10 @@ class _SubscriberDetailsScreenState extends State<SubscriberDetailsScreen>
     final otherOperations = operations
         .where((event) => event.category.isEmpty)
         .toList();
+    // الدفعة اللاحقة تسديد دين بتاريخها، لا واصل عند التفعيل.
+    final laterPayment = DailyTaskSummary.laterPaymentCheck(
+      AppStore.dailyTaskEvents,
+    );
     final currentMonthKey = Subscriber.monthKeyOf(DateTime.now());
     final monthEvents = operations.where(
       (event) =>
@@ -847,6 +851,7 @@ class _SubscriberDetailsScreenState extends State<SubscriberDetailsScreen>
             child: Text('لا توجد عمليات سابقة مسجلة لهذا المشترك.'),
           ),
         ...otherOperations.map((event) {
+          final isLaterPayment = laterPayment(event);
           final isDebtAdded = event.type == 'debt_added';
           final isDebtEdit = event.type == DailyTaskEvent.debtEditType;
           final isDebtRemoved = event.type == DailyTaskEvent.debtRemovedType;
@@ -868,9 +873,9 @@ class _SubscriberDetailsScreenState extends State<SubscriberDetailsScreen>
               ? 'تخفيض دين'
               : isActivation
               ? 'واصل عند التفعيل'
-              : event.type == DailyTaskEvent.debtEntryCollectionType
-              ? 'واصل عند التفعيل'
-              : 'تسديد دين';
+              : isLaterPayment
+              ? 'تسديد دين'
+              : 'واصل عند التفعيل';
           return _recordCard(
             child: ListTile(
               leading: CircleAvatar(

@@ -79,8 +79,14 @@ class _ActivityLogScreenState extends State<ActivityLogScreen> {
     }
   }
 
-  String _eventTitle(DailyTaskEvent event) =>
-      _typeLabels[event.type] ?? 'عملية';
+  String _eventTitle(
+    DailyTaskEvent event,
+    bool Function(DailyTaskEvent event) laterPayment,
+  ) =>
+      event.type == DailyTaskEvent.debtEntryCollectionType &&
+          laterPayment(event)
+      ? 'تسديد دين'
+      : _typeLabels[event.type] ?? 'عملية';
 
   Color _eventColor(DailyTaskEvent event) {
     switch (event.type) {
@@ -152,6 +158,9 @@ class _ActivityLogScreenState extends State<ActivityLogScreen> {
   @override
   Widget build(BuildContext context) {
     final events = _filteredEvents();
+    final laterPayment = DailyTaskSummary.laterPaymentCheck(
+      AppStore.dailyTaskEvents,
+    );
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
@@ -259,7 +268,7 @@ class _ActivityLogScreenState extends State<ActivityLogScreen> {
                               child: Icon(_eventIcon(event), color: color),
                             ),
                             title: Text(
-                              '${_eventTitle(event)}${event.subscriberName.isEmpty ? '' : ' • ${event.subscriberName}'}',
+                              '${_eventTitle(event, laterPayment)}${event.subscriberName.isEmpty ? '' : ' • ${event.subscriberName}'}',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                             ),

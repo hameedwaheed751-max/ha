@@ -707,31 +707,57 @@ class DailyTaskSummary {
     return added > repaid ? added - repaid : 0;
   }
 
+  static String _operationKey(String user, String name, DateTime at) {
+    final subscriber = user.trim().toLowerCase().isNotEmpty
+        ? user.trim().toLowerCase()
+        : name.trim().toLowerCase();
+    return '$subscriber|${at.toUtc().microsecondsSinceEpoch}';
+  }
+
+  /// العمليات التي أضافت مبلغاً جديداً: الواصل المسجل معها جزء منها.
+  static Set<String> _chargedOperations(Iterable<DailyTaskEvent> events) => {
+    for (final event in events)
+      if (!event.isCancelled &&
+          (event.type == 'debt_added' ||
+              event.type == DailyTaskEvent.subscriberCreatedType ||
+              (event.type == DailyTaskEvent.debtEditType && event.amount > 0)))
+        _operationKey(event.subscriberUser, event.subscriberName, event.at),
+  };
+
+  /// تسديد دفعه المشترك لاحقاً، لا واصل سُجل مع مبلغه الجديد في العملية نفسها.
+  static bool isLaterPayment(
+    DailyTaskEvent event,
+    Iterable<DailyTaskEvent> events,
+  ) => laterPaymentCheck(events)(event);
+
+  /// يحسب العمليات مرة واحدة ليُفحص بها سجل كامل.
+  static bool Function(DailyTaskEvent event) laterPaymentCheck(
+    Iterable<DailyTaskEvent> events,
+  ) {
+    final charged = _chargedOperations(events);
+    return (event) {
+      if (event.type == 'debt_payment') return true;
+      if (event.type != DailyTaskEvent.debtEntryCollectionType) return false;
+      if (event.category.isNotEmpty) return false;
+      return !charged.contains(
+        _operationKey(event.subscriberUser, event.subscriberName, event.at),
+      );
+    };
+  }
+
   factory DailyTaskSummary.fromEvents(
     Iterable<DailyTaskEvent> events, {
     double Function(DailyTaskEvent event)? amountOf,
     Iterable<AccountingActivationRecord> activations = const [],
   }) {
-    String operationKey(String user, String name, DateTime at) {
-      final subscriber = user.trim().toLowerCase().isNotEmpty
-          ? user.trim().toLowerCase()
-          : name.trim().toLowerCase();
-      return '$subscriber|${at.toUtc().microsecondsSinceEpoch}';
-    }
-
+    const operationKey = _operationKey;
     final liveEvents = events.where((event) => !event.isCancelled).toList();
     // التفعيل بالدين الكامل لا واصل له، فيُعد من سجل المبيعات.
     final activationKeys = <String>{
       for (final record in activations)
         operationKey(record.subscriberUser, record.subscriberName, record.at),
     };
-    final chargedOperations = <String>{
-      for (final event in liveEvents)
-        if (event.type == 'debt_added' ||
-            event.type == DailyTaskEvent.subscriberCreatedType ||
-            (event.type == DailyTaskEvent.debtEditType && event.amount > 0))
-          operationKey(event.subscriberUser, event.subscriberName, event.at),
-    };
+    final chargedOperations = _chargedOperations(liveEvents);
     var debtPaymentCases = 0;
     var activationCollected = 0.0;
     var debtPaymentsCollected = 0.0;
