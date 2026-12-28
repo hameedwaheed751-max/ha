@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:dart_ping/dart_ping.dart';
-import 'package:dart_ping_ios/dart_ping_ios.dart';
 import 'package:flutter/material.dart';
 
 import 'ping_view.dart';
@@ -64,7 +63,6 @@ class _PingScreenState extends State<PingScreen> {
       _received = 0;
     });
 
-    if (Platform.isIOS) DartPingIOS.register();
     final attempts = <PingAttempt>[];
     var sent = 0;
     var received = 0;
