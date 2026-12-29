@@ -3191,6 +3191,9 @@ class _DebtsTableScreenState extends State<DebtsTableScreen> {
         return;
       }
 
+      if (!AppStore.isSameDay(s.startDate, activationDate)) {
+        s.markActivationDate(at: activationDate);
+      }
       s.startDate = activationDate;
 
       final now = DateTime.now();

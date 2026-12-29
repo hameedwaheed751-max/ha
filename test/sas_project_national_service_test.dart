@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:untitled/models.dart';
 import 'package:untitled/sas_project_national_service.dart';
 
 // الردود منسوخة من ملفات HAR لموقع admin.ftth.iq، دون أي اتصال حقيقي.
@@ -465,5 +466,49 @@ void main() {
             ),
       ),
     );
+  });
+  group('a synced FTTH subscription keeps the app activation day', () {
+    Subscriber sub(DateTime start, {DateTime? activatedAt}) {
+      final s = Subscriber(
+        user: 'ftth-user',
+        name: 'FTTH User',
+        phone: '',
+        address: '',
+        ip: '',
+        type: 'BASIC',
+        price: 0,
+        startDate: start,
+        endDate: DateTime(2027, 1, 14),
+        source: 'ftth',
+        sasId: '8010490',
+      );
+      if (activatedAt != null) s.markActivationDate(at: activatedAt);
+      return s;
+    }
+
+    test('the added date from FTTH does not replace the activation day', () {
+      final existing = sub(
+        DateTime(2026, 12, 15),
+        activatedAt: DateTime(2026, 12, 15),
+      );
+      SasProjectNationalService.applyRemote(
+        existing,
+        sub(DateTime(2026, 10, 30)),
+      );
+      expect(existing.startDate, DateTime(2026, 12, 15));
+      expect(existing.sasData['local_activation_date'], isNotNull);
+    });
+
+    test('a newer FTTH start wins over an older activation day', () {
+      final existing = sub(
+        DateTime(2026, 10, 30),
+        activatedAt: DateTime(2026, 10, 30),
+      );
+      SasProjectNationalService.applyRemote(
+        existing,
+        sub(DateTime(2026, 12, 15)),
+      );
+      expect(existing.startDate, DateTime(2026, 12, 15));
+    });
   });
 }

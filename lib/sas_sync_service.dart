@@ -210,24 +210,29 @@ class SasSyncService {
     return merged;
   }
 
+  /// بداية الاشتراك بعد المزامنة: الأحدث بين يوم التفعيل من التطبيق (وهو
+  /// تاريخ رسالة التفعيل) وتاريخ الساس. تاريخ إضافة قديم من الساس لا يغلب
+  /// تفعيلاً أحدث، وتجديد من الساس مباشرة بعد تفعيل التطبيق يقدّم البداية.
   static DateTime resolveStartDateForSync({
     required Subscriber existing,
     required DateTime remoteStartDate,
   }) {
+    final remoteDay = DateTime(
+      remoteStartDate.year,
+      remoteStartDate.month,
+      remoteStartDate.day,
+    );
     final markerValue =
         existing.sasData['local_activation_date'] ??
         existing.sasData['activation_date'];
     if (markerValue is String && markerValue.trim().isNotEmpty) {
       final parsed = DateTime.tryParse(markerValue.trim());
       if (parsed != null) {
-        return DateTime(parsed.year, parsed.month, parsed.day);
+        final markerDay = DateTime(parsed.year, parsed.month, parsed.day);
+        return remoteDay.isAfter(markerDay) ? remoteDay : markerDay;
       }
     }
-    return DateTime(
-      remoteStartDate.year,
-      remoteStartDate.month,
-      remoteStartDate.day,
-    );
+    return remoteDay;
   }
 
   /// هل يأخذ هذا الساس بيانات المشترك ويصير مرجعه. مشترك ساس آخر يبقى على
