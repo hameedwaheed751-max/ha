@@ -597,6 +597,49 @@ class SasFinancialPage {
   final int total;
 }
 
+/// وكيل (مدير فرعي) تحت حساب الساس، كما في صفحة المدراء.
+class SasSubManager {
+  const SasSubManager({
+    required this.id,
+    required this.username,
+    this.name = '',
+    this.balance = 0,
+    this.usersCount = 0,
+    this.parentUsername = '',
+  });
+
+  final int id;
+  final String username;
+  final String name;
+  final double balance;
+  final int usersCount;
+  final String parentUsername;
+
+  factory SasSubManager.fromJson(Map<String, dynamic> j) {
+    String text(Object? v) => (v ?? '').toString().trim();
+    final first = text(j['firstname']);
+    final last = text(j['lastname']);
+    final parent = j['parent_details'];
+    return SasSubManager(
+      id: int.tryParse(text(j['id'])) ?? 0,
+      username: text(j['username']),
+      name: [first, if (last.length > 1) last].join(' ').trim(),
+      balance: double.tryParse(text(j['balance'])) ?? 0,
+      usersCount: int.tryParse(text(j['users_count'])) ?? 0,
+      parentUsername: parent is Map ? text(parent['username']) : '',
+    );
+  }
+
+  static List<SasSubManager> parseList(dynamic response) {
+    final rows = response is Map ? response['data'] : response;
+    if (rows is! List) return const [];
+    return [
+      for (final row in rows)
+        if (row is Map) SasSubManager.fromJson(Map<String, dynamic>.from(row)),
+    ].where((m) => m.username.isNotEmpty).toList();
+  }
+}
+
 class SasManagerJournalEntry {
   const SasManagerJournalEntry({
     required this.id,
@@ -2164,6 +2207,37 @@ class SasApiService implements VoucherApi {
       return [m];
     }
     return const [];
+  }
+
+  /// الوكلاء تحت هذا الحساب (index/manager) بكل الصفحات.
+  Future<List<SasSubManager>> fetchSubManagers() async {
+    if (_token == null) await login();
+    final result = <SasSubManager>[];
+    for (var page = 1; page <= 20; page++) {
+      final response = await _post('index/manager', {
+        'page': page,
+        'count': 100,
+        'sortBy': 'username',
+        'direction': 'asc',
+        'search': '',
+        'columns': [
+          'username',
+          'firstname',
+          'lastname',
+          'balance',
+          'loan_balance',
+          'name',
+          'username',
+          'users_count',
+        ],
+      });
+      result.addAll(SasSubManager.parseList(response));
+      final last = response is Map
+          ? int.tryParse('${response['last_page'] ?? ''}') ?? page
+          : page;
+      if (page >= last) break;
+    }
+    return result;
   }
 
   Future<dynamic> fetchExtensionData(int userId) async {

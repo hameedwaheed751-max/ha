@@ -56,6 +56,7 @@ import '../services/subscriber_portal_service.dart';
 import '../theme/app_design.dart';
 import 'alerts_screen.dart';
 import 'message_templates_screen.dart';
+import 'managers_screen.dart';
 import 'more_screen.dart';
 
 part 'dashboard_home.dart';
@@ -1661,12 +1662,17 @@ class _DashboardScreenState extends State<DashboardScreen>
                     _subTile('المتصلين', () => open('active')),
                   ],
                 ),
-                if (!widget.isAgentMode)
-                  _drawerTile(
-                    icon: Icons.admin_panel_settings_rounded,
-                    title: 'مدراء',
-                    onTap: () => _coming('مدراء'),
-                  ),
+                _drawerTile(
+                  icon: Icons.admin_panel_settings_rounded,
+                  title: 'مدراء',
+                  onTap: () {
+                    Navigator.pop(context);
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => const ManagersScreen()),
+                    );
+                  },
+                ),
                 ExpansionTile(
                   leading: Icon(
                     Icons.extension_rounded,

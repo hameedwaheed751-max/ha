@@ -28,6 +28,7 @@ import '../theme/app_design.dart';
 import 'partial_payment_flow.dart';
 import 'purchases_home_screen.dart';
 import 'receipt_screen.dart';
+import '../services/managers_overview.dart';
 import 'subscriber_details_screen.dart';
 
 class SubscribersScreen extends StatefulWidget {
@@ -236,13 +237,7 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
     s.markActivationDate(at: at ?? DateTime.now());
   }
 
-  String _parentText(Subscriber s) => _sasText(s, const [
-    'parent_name',
-    'parent',
-    'manager_name',
-    'reseller_name',
-    'owner_name',
-  ], '');
+  String _parentText(Subscriber s) => managerOf(s);
 
   String _macText(Subscriber s) => _sasText(s, const [
     'mac',
