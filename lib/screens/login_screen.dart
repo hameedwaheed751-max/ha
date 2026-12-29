@@ -131,7 +131,10 @@ class _LoginScreenState extends State<LoginScreen> {
     if (savedPassword != null) _passwordController.text = savedPassword;
     if (mounted) setState(() {});
 
-    if (rememberMe && FirebaseAuth.instance.currentUser != null && mounted) {
+    final withinGrace = LoginGrace.isFresh(prefs);
+    if ((rememberMe || withinGrace) &&
+        FirebaseAuth.instance.currentUser != null &&
+        mounted) {
       await _loadAgentData();
       if (!mounted) return;
       await _openHomeForCurrentUser();

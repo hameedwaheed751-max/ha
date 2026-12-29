@@ -59,6 +59,60 @@ abstract final class LoginPrefs {
 
   /// كانت النسخ القديمة تحفظ كلمة المرور نصاً هنا.
   static const legacyPassword = 'savedLoginPassword';
+
+  /// آخر استعمال للتطبيق (ميلي ثانية)، لمهلة الدخول بلا «تذكرني».
+  static const lastActiveAt = 'loginLastActiveAt';
+}
+
+/// مهلة الدخول: من فتح التطبيق خلال [window] من آخر استعمال يدخل مباشرة
+/// دون كلمة المرور، حتى بلا «تذكرني». المهلة تتجدد مع كل استعمال.
+abstract final class LoginGrace {
+  static const window = Duration(minutes: 30);
+
+  static Future<void> touch(SharedPreferences prefs, {DateTime? now}) =>
+      prefs.setInt(
+        LoginPrefs.lastActiveAt,
+        (now ?? DateTime.now()).millisecondsSinceEpoch,
+      );
+
+  static bool isFresh(SharedPreferences prefs, {DateTime? now}) {
+    final at = prefs.getInt(LoginPrefs.lastActiveAt);
+    if (at == null) return false;
+    final age = (now ?? DateTime.now()).difference(
+      DateTime.fromMillisecondsSinceEpoch(at),
+    );
+    return !age.isNegative && age <= window;
+  }
+
+  static Future<void> clear(SharedPreferences prefs) =>
+      prefs.remove(LoginPrefs.lastActiveAt);
+}
+
+/// يسجّل وقت آخر استعمال عند ترك التطبيق أو الرجوع إليه، للمسجّل فقط.
+class LoginGraceObserver with WidgetsBindingObserver {
+  LoginGraceObserver({bool Function()? isSignedIn, DateTime Function()? now})
+    : _isSignedIn = isSignedIn ?? _firebaseSignedIn,
+      _now = now ?? DateTime.now;
+
+  final bool Function() _isSignedIn;
+  final DateTime Function() _now;
+
+  static bool _firebaseSignedIn() {
+    try {
+      return FirebaseAuth.instance.currentUser != null;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.detached) return;
+    if (!_isSignedIn()) return;
+    SharedPreferences.getInstance().then(
+      (prefs) => LoginGrace.touch(prefs, now: _now()),
+    );
+  }
 }
 
 /// كلمة مرور «تذكرني» على هذا الجهاز فقط.
