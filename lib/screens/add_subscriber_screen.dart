@@ -1035,6 +1035,9 @@ class _AddSubscriberScreenState extends State<AddSubscriberScreen> {
                       );
                     }
                     if (s.paid <= 0 && delta < 0) s.paymentDate = '';
+                    if (!AppStore.isSameDay(s.startDate, startDate!)) {
+                      s.markActivationDate(at: startDate);
+                    }
                     s.startDate = startDate!;
                     s.endDate = endDate!;
                     s.notes = notes.text.trim();

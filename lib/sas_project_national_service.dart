@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'models.dart';
+import 'sas_sync_service.dart';
 import 'services/trial_guard_service.dart';
 
 class SasProjectNationalSettings {
@@ -1012,23 +1013,7 @@ class SasProjectNationalService {
         AppStore.subscribers.add(next);
         added++;
       } else {
-        final existing = AppStore.subscribers[index];
-        existing
-          ..user = next.user
-          ..name = next.name
-          ..phone = next.phone
-          ..ip = next.ip
-          ..type = next.type
-          ..startDate = next.startDate
-          ..endDate = next.endDate
-          ..active = next.active
-          ..disabled = next.disabled
-          ..sasOnline = next.sasOnline
-          ..sasData = {
-            for (final key in localSasKeys)
-              if (existing.sasData.containsKey(key)) key: existing.sasData[key],
-            ...next.sasData,
-          };
+        applyRemote(AppStore.subscribers[index], next);
         updated++;
       }
     }
@@ -1039,6 +1024,30 @@ class SasProjectNationalService {
       added: added,
       updated: updated,
     );
+  }
+
+  /// يطبّق اشتراك FTTH المجلوب على المشترك المحفوظ. يبقى يوم التفعيل من
+  /// التطبيق بداية الاشتراك ما لم يأتِ من FTTH تاريخ أحدث منه.
+  static void applyRemote(Subscriber existing, Subscriber next) {
+    existing
+      ..user = next.user
+      ..name = next.name
+      ..phone = next.phone
+      ..ip = next.ip
+      ..type = next.type
+      ..startDate = SasSyncService.resolveStartDateForSync(
+        existing: existing,
+        remoteStartDate: next.startDate,
+      )
+      ..endDate = next.endDate
+      ..active = next.active
+      ..disabled = next.disabled
+      ..sasOnline = next.sasOnline
+      ..sasData = {
+        for (final key in localSasKeys)
+          if (existing.sasData.containsKey(key)) key: existing.sasData[key],
+        ...next.sasData,
+      };
   }
 
   static DateTime? _parseDate(dynamic value) {

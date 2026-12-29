@@ -489,4 +489,39 @@ void main() {
 
     expect(date, DateTime(2026, 9, 3, 14, 20));
   });
+  test(
+    'a renewal done in SAS after an app activation moves the start forward',
+    () async {
+      final subscriber = Subscriber(
+        user: 'renewed-user',
+        name: 'Renewed User',
+        phone: '',
+        address: '',
+        ip: '',
+        type: 'Normal',
+        price: 30000,
+        startDate: DateTime(2026, 10, 30),
+        endDate: DateTime(2026, 11, 29),
+        sasId: '44',
+      );
+      subscriber.markActivationDate(at: DateTime(2026, 10, 30));
+      AppStore.subscribers.add(subscriber);
+
+      final api = _FakeSasApiService([
+        {
+          'id': 44,
+          'username': 'renewed-user',
+          'firstname': 'Renewed User',
+          'created_at': '2026-01-05',
+          'activation_date': '2026-12-15',
+          'expiration': '2027-01-14',
+          'active': 1,
+        },
+      ]);
+
+      await SasSyncService.sync(api);
+
+      expect(AppStore.subscribers.single.startDate, DateTime(2026, 12, 15));
+    },
+  );
 }
