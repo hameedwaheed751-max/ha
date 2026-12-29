@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:firebase_database/firebase_database.dart';
 
 import '../models.dart';
@@ -79,6 +80,12 @@ abstract interface class ExpiryNotificationStore {
   Future<void> pauseQueue({required String owner, required DateTime until});
 
   Future<void> releaseQueueLease(String owner);
+
+  /// يسجّل التنبيه كأنه أُرسل (رسالة أخرى غطّته)، ما لم يكن أُرسل أو يُرسل.
+  Future<void> markCovered({
+    required ExpiryNotificationEvent event,
+    required DateTime at,
+  });
 }
 
 class FirebaseExpiryNotificationStore implements ExpiryNotificationStore {
@@ -194,6 +201,28 @@ class FirebaseExpiryNotificationStore implements ExpiryNotificationStore {
         ...?messageId == null ? null : {'messageId': messageId},
       };
     });
+  }
+
+  @override
+  Future<void> markCovered({
+    required ExpiryNotificationEvent event,
+    required DateTime at,
+  }) async {
+    await _queueRef.child('items/${event.storageKey}').runTransaction((
+      currentData,
+    ) {
+      final current = _asMap(currentData);
+      if (current['status'] == 'sent' || current['status'] == 'sending') {
+        return Transaction.abort();
+      }
+      return Transaction.success({
+        'status': 'sent',
+        'attempts': _intValue(current['attempts']),
+        'endDateMicros': event.endDateMicros,
+        'sentAt': at.millisecondsSinceEpoch,
+        'coveredBy': 'extension',
+      });
+    }, applyLocally: false);
   }
 
   @override
@@ -326,6 +355,13 @@ class ExpiryNotificationAutomation {
     _activeRun = sharedRun;
     return sharedRun;
   }
+
+  /// بعد التمديد تصل رسالة التمديد بالتاريخ الجديد، فلا تتبعها «قرب الانتهاء»
+  /// لنفس التاريخ. رسالة الانتهاء تبقى كما هي.
+  Future<void> coverNearExpiry(Subscriber subscriber) => store.markCovered(
+    event: _eventFor(subscriber, 'expiry_3days'),
+    at: _clock(),
+  );
 
   Future<WhatsAppDispatchResult> sendNearExpiryOnce(
     Subscriber subscriber,
@@ -594,6 +630,19 @@ class ExpiryNotificationAutomation {
 /// (whatsapp_waha/gateway/expiry_scheduler.js) بنفس سجل منع التكرار، ولا
 /// يرسلها التطبيق بنفسه. يبقى هنا الإرسال اليدوي فقط.
 class AutoNotificationService {
+  /// بعد تمديد ناجح: لا تُرسل «قرب الانتهاء» لتاريخ الانتهاء الجديد.
+  static Future<void> coverNearExpiryAfterExtension(
+    Subscriber subscriber,
+  ) async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null || uid.isEmpty) return;
+    try {
+      await _createExpiryAutomation(uid).coverNearExpiry(subscriber);
+    } catch (e) {
+      debugPrint('near-expiry cover after extension failed: $e');
+    }
+  }
+
   static Future<WhatsAppDispatchResult> sendNearExpiryManually(
     Subscriber subscriber, {
     String? template,

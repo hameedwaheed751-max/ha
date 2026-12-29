@@ -28,6 +28,7 @@ import '../theme/app_design.dart';
 import 'partial_payment_flow.dart';
 import 'purchases_home_screen.dart';
 import 'receipt_screen.dart';
+import '../services/extension_notice.dart';
 import '../services/managers_overview.dart';
 import 'subscriber_details_screen.dart';
 
@@ -960,10 +961,21 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
     final service = EarthlinkMobileService.fromSettings(settings);
     try {
       await service.login().timeout(const Duration(seconds: 60));
+      final previousEnd = s.endDate;
       final result = await service.extend(userId);
       if (!mounted) return;
       if (result.success) {
-        unawaited(EarthlinkMobileService.syncSaved());
+        // التاريخ الجديد يأتي بالمزامنة، ثم رسالة التمديد بدل «قرب الانتهاء».
+        unawaited(
+          EarthlinkMobileService.syncSaved()
+              .catchError((_) => null)
+              .then(
+                (_) => ExtensionNotice.afterExtension(
+                  s,
+                  previousEnd: previousEnd,
+                ),
+              ),
+        );
         _showFtthMessage(
           '✅ ${result.message.trim().isNotEmpty ? result.message : 'تم التمديد'}',
           color: Colors.green.shade600,
@@ -2367,6 +2379,7 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
                             final settings = await SasSettings.forSubscriber(s);
                             final api = SasApiService(settings);
                             final transactionId = _newGuid();
+                            final previousEnd = s.endDate;
 
                             await api
                                 .extendUser(
@@ -2393,6 +2406,12 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
                               SasSyncService.applyUserSnapshot(
                                 s,
                                 await api.fetchUser(userId),
+                              );
+                              // رسالة التمديد بدل «قرب الانتهاء» للتاريخ الجديد.
+                              await ExtensionNotice.afterExtension(
+                                s,
+                                previousEnd: previousEnd,
+                                waitForSend: false,
                               );
                               await AppStore.save();
                             } catch (_) {

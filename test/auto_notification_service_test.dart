@@ -62,6 +62,50 @@ void main() {
     }
   });
 
+  test('an extension covers the near-expiry notice of its new end date', () async {
+    final store = _MemoryExpiryStore();
+    final sent = <String>[];
+    // تمديد يوم واحد: الانتهاء الجديد خلال 3 أيام.
+    final subscriber = _subscriber('extended', now.add(const Duration(days: 1)));
+    final automation = _automation(
+      store: store,
+      subscribers: () => [subscriber],
+      now: () => now,
+      send: (subscriber, {required eventType, required eventId}) async {
+        sent.add(eventType);
+        return const WhatsAppDispatchResult(success: true);
+      },
+    );
+
+    await automation.coverNearExpiry(subscriber);
+    await automation.run();
+
+    expect(sent, isEmpty);
+    expect(store.items.values.single['status'], 'sent');
+  });
+
+  test('covering does not hide the expired notice later', () async {
+    final store = _MemoryExpiryStore();
+    final sent = <String>[];
+    final subscriber = _subscriber('ended', now.add(const Duration(days: 1)));
+    var clock = now;
+    final automation = _automation(
+      store: store,
+      subscribers: () => [subscriber],
+      now: () => clock,
+      send: (subscriber, {required eventType, required eventId}) async {
+        sent.add(eventType);
+        return const WhatsAppDispatchResult(success: true);
+      },
+    );
+
+    await automation.coverNearExpiry(subscriber);
+    clock = now.add(const Duration(days: 1, hours: 1));
+    await automation.run();
+
+    expect(sent, ['subscription_expired']);
+  });
+
   test('bulk messages wait at least ten seconds by default', () {
     expect(
       WhatsAppNotificationDispatcher.bulkMessageDelay,
@@ -636,6 +680,16 @@ class _MemoryExpiryStore implements ExpiryNotificationStore {
       'status': 'manual_review',
       'statusCode': statusCode,
     };
+  }
+
+  @override
+  Future<void> markCovered({
+    required ExpiryNotificationEvent event,
+    required DateTime at,
+  }) async {
+    final current = items[event.storageKey] ?? <String, Object?>{};
+    if (current['status'] == 'sent' || current['status'] == 'sending') return;
+    items[event.storageKey] = {'status': 'sent', 'sentAt': at};
   }
 
   @override
