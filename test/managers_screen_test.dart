@@ -33,6 +33,7 @@ void main() {
               usersCount: 2,
             ),
           ],
+          loadOwnBalance: () async => 504000,
           subscribers: () => [
             _sub('1@hameed', 'admin@hameed'),
             _sub('2@hameed', 'admin@hameed', daysLeft: -2),
@@ -46,6 +47,7 @@ void main() {
     expect(find.text('مشتركو حسابي'), findsOneWidget);
     expect(find.text('حميد وحيد'), findsOneWidget);
     expect(find.textContaining('الرصيد 25,000'), findsOneWidget);
+    expect(find.textContaining('الرصيد 504,000'), findsOneWidget);
 
     await tester.tap(find.text('حميد وحيد'));
     await tester.pumpAndSettle();
@@ -54,6 +56,8 @@ void main() {
     expect(find.text('مشترك 2@hameed'), findsOneWidget);
     expect(find.text('مشترك 3'), findsNothing);
     expect(find.text('منتهي'), findsOneWidget);
+    expect(find.byKey(const ValueKey('row-number-1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('row-number-2')), findsOneWidget);
   });
 
   testWidgets('بلا وكلاء تحت الحساب تظهر رسالة واضحة', (tester) async {

@@ -3,19 +3,32 @@ import 'package:flutter/material.dart';
 import '../models.dart';
 import '../sas_api_service.dart';
 import '../services/managers_overview.dart';
+import '../services/sas_wallets.dart';
 import '../theme/app_design.dart';
 import 'subscriber_details_screen.dart';
 
 /// الوكلاء (المدراء الفرعيون) تحت حساب الساس، وعند الضغط على وكيل تظهر
 /// قائمة مشتركيه. العدّ من بيانات المزامنة، والرصيد يُقرأ من الساس.
 class ManagersScreen extends StatefulWidget {
-  const ManagersScreen({super.key, this.loadManagers, this.subscribers});
+  const ManagersScreen({
+    super.key,
+    this.loadManagers,
+    this.loadOwnBalance,
+    this.subscribers,
+  });
 
   /// للاختبار: بدل طلب index/manager من كل ساس مربوط.
   final Future<List<SasSubManager>> Function()? loadManagers;
 
+  /// للاختبار: بدل رصيد الحساب نفسه من الساس.
+  final Future<double?> Function()? loadOwnBalance;
+
   /// للاختبار: بدل مشتركي التطبيق.
   final List<Subscriber> Function()? subscribers;
+
+  /// رصيد الحساب نفسه (مجموع الساسات المربوطة) كما في لوحة التطبيق.
+  static Future<double?> fetchOwnBalance() async =>
+      (await SasWallets.load()).totalBalance;
 
   static Future<List<SasSubManager>> fetchFromSas() async {
     final result = <SasSubManager>[];
@@ -44,6 +57,21 @@ class ManagersScreen extends StatefulWidget {
 
 class _ManagersScreenState extends State<ManagersScreen> {
   late Future<List<SasSubManager>> _future = _load();
+  double? _ownBalance;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadBalance();
+  }
+
+  Future<void> _loadBalance() async {
+    try {
+      final balance =
+          await (widget.loadOwnBalance ?? ManagersScreen.fetchOwnBalance)();
+      if (mounted) setState(() => _ownBalance = balance);
+    } catch (_) {}
+  }
 
   Future<List<SasSubManager>> _load() =>
       (widget.loadManagers ?? ManagersScreen.fetchFromSas)()..ignore();
@@ -56,6 +84,7 @@ class _ManagersScreenState extends State<ManagersScreen> {
     setState(() {
       _future = next;
     });
+    _loadBalance();
   }
 
   Widget _empty(IconData icon, String text, {bool retry = false}) => Center(
@@ -118,11 +147,14 @@ class _ManagersScreenState extends State<ManagersScreen> {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
               children: [
-                for (final group in groups)
+                for (final (i, group) in groups.indexed)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 12),
                     child: _ManagerCard(
                       group: group,
+                      balance: group.isOwn
+                          ? (i == 0 ? _ownBalance : null)
+                          : group.manager?.balance,
                       onTap: () => _open(group),
                     ),
                   ),
@@ -146,9 +178,14 @@ String _number(num n) {
 }
 
 class _ManagerCard extends StatelessWidget {
-  const _ManagerCard({required this.group, required this.onTap});
+  const _ManagerCard({
+    required this.group,
+    required this.balance,
+    required this.onTap,
+  });
 
   final ManagerGroup group;
+  final double? balance;
   final VoidCallback onTap;
 
   Widget _count(BuildContext context, String label, int value, Color color) =>
@@ -173,13 +210,10 @@ class _ManagerCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final manager = group.manager;
-    final subtitle = group.isOwn
-        ? group.username
-        : [
-            group.username,
-            if (manager != null) 'الرصيد ${_number(manager.balance)}',
-          ].join('  •  ');
+    final subtitle = [
+      if (group.username.isNotEmpty) group.username,
+      if (balance != null) 'الرصيد ${_number(balance!)}',
+    ].join('  •  ');
     return AppCard(
       key: ValueKey('manager-${group.username}'),
       radius: 18,
@@ -318,6 +352,7 @@ class _ManagerSubscribersScreenState extends State<ManagerSubscribersScreen> {
                       itemBuilder: (context, i) {
                         final s = list[i];
                         final (label, color) = _status(s);
+                        final number = i + 1;
                         return AppCard(
                           radius: 16,
                           padding: const EdgeInsets.symmetric(
@@ -332,6 +367,30 @@ class _ManagerSubscribersScreenState extends State<ManagerSubscribersScreen> {
                           ),
                           child: Row(
                             children: [
+                              Container(
+                                key: ValueKey('row-number-$number'),
+                                width: 30,
+                                height: 30,
+                                alignment: Alignment.center,
+                                margin: const EdgeInsetsDirectional.only(
+                                  end: 10,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: AppColors.emerald.withValues(
+                                    alpha: 0.1,
+                                  ),
+                                  shape: BoxShape.circle,
+                                ),
+                                child: FittedBox(
+                                  child: Text(
+                                    '$number',
+                                    style: const TextStyle(
+                                      color: AppColors.emerald,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                              ),
                               Expanded(
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
