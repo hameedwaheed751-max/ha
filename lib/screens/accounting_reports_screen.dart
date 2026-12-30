@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../models.dart';
 import '../sas_api_service.dart';
 import '../sas_project_national_service.dart';
+import '../services/accounting_breakdown.dart';
 import '../services/sas_wallets.dart';
 import '../theme/app_design.dart';
 import 'subscriber_details_screen.dart';
@@ -149,6 +150,11 @@ class _AccountingReportsScreenState extends State<AccountingReportsScreen> {
 
   String get _monthLabel => '${_monthNames[_month.month - 1]} ${_month.year}';
 
+  bool get _isCurrentMonth {
+    final now = DateTime.now();
+    return _month.year == now.year && _month.month == now.month;
+  }
+
   bool _inSelectedMonth(DateTime date) =>
       date.year == _month.year && date.month == _month.month;
 
@@ -158,10 +164,57 @@ class _AccountingReportsScreenState extends State<AccountingReportsScreen> {
       .where((record) => _inSelectedMonth(record.at))
       .toList();
 
-  /// تفعيلات الساس فقط، الأحدث أولاً: للمبيعات والربح والقائمة.
+  /// كل تفعيلات الشهر ومنها FTTH، الأحدث أولاً: للمبيعات والربح والقائمة.
   List<AccountingActivationRecord> get _activations =>
-      _allMonthActivations.where((record) => !isFtthActivation(record)).toList()
-        ..sort((a, b) => b.at.compareTo(a.at));
+      _allMonthActivations.toList()..sort((a, b) => b.at.compareTo(a.at));
+
+  /// كلفة تفعيلات الساس (دون FTTH) المسجلة في التطبيق: تقابل صرف سجل الساس.
+  double get _appSasCost => _allMonthActivations
+      .where((record) => !isFtthActivation(record))
+      .fold<double>(0, (sum, record) => sum + record.sasDeduction);
+
+  /// رصيد أول الشهر لكل الساسات، إن عُرف لكل منها.
+  double? get _openingSasBalance {
+    if (_journals.isEmpty || _journals.length < _sasAccounts.length) {
+      return null;
+    }
+    var total = 0.0;
+    for (final journal in _journals.values) {
+      final opening = journal.openingBalance;
+      if (opening == null) return null;
+      total += opening;
+    }
+    return total;
+  }
+
+  /// رصيد آخر الشهر: الحالي لهذا الشهر، وبعد آخر حركة للأشهر السابقة.
+  double? get _closingSasBalance {
+    final now = DateTime.now();
+    if (_month.year == now.year && _month.month == now.month) {
+      return _currentSasBalance;
+    }
+    if (_journals.isEmpty || _journals.length < _sasAccounts.length) {
+      return null;
+    }
+    var total = 0.0;
+    for (final journal in _journals.values) {
+      final latest = journal.latestBalance;
+      if (latest == null) return null;
+      total += latest;
+    }
+    return total;
+  }
+
+  /// دين المشترك الآن؛ المشترك المحذوف يبقى دينه كما سُجل عند التفعيل.
+  double _remainingOf(String user) {
+    final key = user.trim().toLowerCase();
+    for (final subscriber in AppStore.subscribers) {
+      if (subscriber.user.trim().toLowerCase() == key) {
+        return subscriber.remaining;
+      }
+    }
+    return double.infinity;
+  }
 
   Subscriber? _subscriberOf(AccountingActivationRecord record) {
     final user = record.subscriberUser.trim().toLowerCase();
@@ -378,11 +431,58 @@ class _AccountingReportsScreenState extends State<AccountingReportsScreen> {
 
       row('الشهر', _monthLabel);
       row('');
-      row('مبيعات الساس والربح');
-      row('عدد التفعيلات', sales.activationCount);
-      row('المبيعات', sales.subscriberSales);
-      row('كلفة الساس', sales.sasDeductions);
-      row('الربح', sales.profit);
+      row('رصيد الشركة (الساس)');
+      row('رصيد أول الشهر', _openingSasBalance ?? 'غير متاح');
+      row('شحنت هذا الشهر', _monthDeposits ?? 'غير متاح');
+      row('صُرف هذا الشهر', _monthDeductions ?? 'غير متاح');
+      row('رصيد آخر الشهر', _closingSasBalance ?? 'غير متاح');
+      final gap = unrecordedSasSpend(
+        journalDeductions: _monthDeductions,
+        appCost: _appSasCost,
+      );
+      if (gap != null) row('صُرف من خارج التطبيق', gap);
+      if (_ftthConfigured) row('رصيد محفظة FTTH', _ftthBalance ?? 'غير متاح');
+      row('');
+      row('المبيعات حسب الباقة');
+      sheet.appendRow([
+        for (final title in const [
+          'الباقة',
+          'العدد',
+          'كلفة الشركة',
+          'سعر البيع',
+          'الربح',
+        ])
+          xls.TextCellValue(title),
+      ]);
+      for (final r in packageSalesRows(
+        activations,
+        isFtth: isFtthActivation,
+      )) {
+        sheet.appendRow([
+          xls.TextCellValue(r.ftth ? '${r.package} (FTTH)' : r.package),
+          xls.IntCellValue(r.count),
+          xls.DoubleCellValue(r.cost),
+          xls.DoubleCellValue(r.sale),
+          xls.DoubleCellValue(r.profit),
+        ]);
+      }
+      sheet.appendRow([
+        xls.TextCellValue('المجموع'),
+        xls.IntCellValue(sales.activationCount),
+        xls.DoubleCellValue(sales.sasDeductions),
+        xls.DoubleCellValue(sales.subscriberSales),
+        xls.DoubleCellValue(sales.profit),
+      ]);
+      row('');
+      final split = splitProfit(
+        activations,
+        settlements,
+        remainingOf: _remainingOf,
+      );
+      row('الربح');
+      row('مقبوض فعلاً', split.collected);
+      row('في ذمة المشتركين', split.unpaid);
+      row('مجموع الربح', split.total);
       row('');
       row('النقد المستلم');
       row('واصل عند التفعيل', cash.activationCollected);
@@ -398,20 +498,16 @@ class _AccountingReportsScreenState extends State<AccountingReportsScreen> {
       }
       row('المتبقي الآن على المشتركين', _currentOutstandingDebt);
       row('');
-      row('الأرصدة');
-      row('إيداعات الساس هذا الشهر', _monthDeposits ?? 'غير متاح');
-      row('استقطاعات الساس هذا الشهر', _monthDeductions ?? 'غير متاح');
-      row('رصيد الساس الحالي', _currentSasBalance ?? 'غير متاح');
       if (_sasAccounts.length > 1) {
+        row('أرصدة الساسات الآن');
         for (final account in _sasAccounts) {
           row(
             'رصيد ${account.displayName}',
             _balanceOf(account.accountId) ?? 'غير متاح',
           );
         }
+        row('');
       }
-      if (_ftthConfigured) row('رصيد محفظة FTTH', _ftthBalance ?? 'غير متاح');
-      row('');
       row('تفاصيل التفعيلات');
       sheet.appendRow([
         for (final title in const [
@@ -434,7 +530,11 @@ class _AccountingReportsScreenState extends State<AccountingReportsScreen> {
           xls.TextCellValue(_dateTime(record.at)),
           xls.TextCellValue(record.subscriberName),
           xls.TextCellValue(record.subscriberUser),
-          xls.TextCellValue(record.packageName),
+          xls.TextCellValue(
+            isFtthActivation(record)
+                ? '${record.packageName} (FTTH)'
+                : record.packageName,
+          ),
           xls.DoubleCellValue(record.saleAmount),
           xls.DoubleCellValue(record.sasDeduction),
           xls.DoubleCellValue(record.profit),
@@ -487,6 +587,24 @@ class _AccountingReportsScreenState extends State<AccountingReportsScreen> {
     final activationPage = _activationPage.clamp(1, activationPages);
     final refreshing =
         _loadingSasBalance || _loadingJournalMonth || _loadingFtthBalance;
+    final packageRows = packageSalesRows(
+      activations,
+      isFtth: isFtthActivation,
+    );
+    final split = splitProfit(
+      activations,
+      settlements,
+      remainingOf: _remainingOf,
+    );
+    final unrecorded = _loadingJournalMonth || _journalErrors.isNotEmpty
+        ? null
+        : unrecordedSasSpend(
+            journalDeductions: _monthDeductions,
+            appCost: _appSasCost,
+          );
+    String balanceText(double? value) => value != null
+        ? _money(value)
+        : (_loadingJournalMonth || _loadingSasBalance ? '…' : '—');
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
@@ -525,28 +643,81 @@ class _AccountingReportsScreenState extends State<AccountingReportsScreen> {
                   onNext: () => _changeMonth(1),
                 ),
                 const SizedBox(height: 12),
-                _Section(
-                  title: 'مبيعات الساس والربح',
+                if (_sasAccounts.isNotEmpty) ...[
+                  _Section(
+                    title: 'رصيد الشركة (الساس)',
+                    icon: Icons.account_balance_wallet_rounded,
+                    children: [
+                      _Figure(
+                        'أول الشهر',
+                        balanceText(_openingSasBalance),
+                        const Color(0xFF546E7A),
+                      ),
+                      _Figure(
+                        'شحنت',
+                        balanceText(_monthDeposits),
+                        const Color(0xFF1B7F5C),
+                      ),
+                      _Figure(
+                        'صُرف',
+                        balanceText(_monthDeductions),
+                        const Color(0xFFC04A35),
+                        hint: 'تفعيلات وعمليات أخرى في الساس',
+                      ),
+                      _Figure(
+                        _isCurrentMonth ? 'المتبقي الآن' : 'آخر الشهر',
+                        balanceText(_closingSasBalance),
+                        const Color(0xFF2468A2),
+                        emphasized: true,
+                      ),
+                    ],
+                  ),
+                  if (unrecorded != null)
+                    _NoteBand(
+                      key: const ValueKey('unrecorded-spend'),
+                      text:
+                          'صرف الساس ${_money(unrecorded)} أكثر من كلفة '
+                          'التفعيلات المسجلة في التطبيق: تفعيلات من موقع '
+                          'الساس مباشرة أو تحويل رصيد لوكيل، وربحها غير '
+                          'محسوب هنا.',
+                    ),
+                ],
+                _SectionTitle(
                   icon: Icons.point_of_sale_rounded,
+                  title: 'المبيعات حسب الباقة',
+                  trailing: '${sales.activationCount}',
+                ),
+                const SizedBox(height: 10),
+                _PackageTable(
+                  rows: packageRows,
+                  total: sales,
+                  money: _money,
+                ),
+                const SizedBox(height: 20),
+                _Section(
+                  title: 'الربح',
+                  icon: Icons.trending_up_rounded,
                   children: [
                     _Figure(
-                      'عدد التفعيلات',
-                      '${sales.activationCount}',
-                      const Color(0xFF75538F),
-                    ),
-                    _Figure(
-                      'المبيعات',
-                      _money(sales.subscriberSales),
-                      const Color(0xFF2468A2),
-                    ),
-                    _Figure(
-                      'الربح',
-                      _money(sales.profit),
+                      'مقبوض فعلاً',
+                      _money(split.collected),
                       AppColors.emerald,
-                      hint:
-                          'المبيعات − كلفة الساس '
-                          '(${_money(sales.sasDeductions)})',
+                      key: const ValueKey('profit-collected'),
+                    ),
+                    _Figure(
+                      'في ذمة المشتركين',
+                      _money(split.unpaid),
+                      const Color(0xFFC04A35),
+                      hint: 'يُقبض حين يسددون ديونهم',
+                      key: const ValueKey('profit-unpaid'),
+                    ),
+                    _Figure(
+                      'مجموع الربح',
+                      _money(split.total),
+                      AppColors.emerald,
+                      hint: 'سعر البيع − كلفة الشركة',
                       emphasized: true,
+                      key: const ValueKey('profit-total'),
                     ),
                   ],
                 ),
@@ -799,6 +970,7 @@ class _Figure extends StatelessWidget {
     this.label,
     this.value,
     this.color, {
+    super.key,
     this.hint,
     this.emphasized = false,
   });
@@ -862,6 +1034,181 @@ class _Figure extends StatelessWidget {
       ],
     ),
   );
+}
+
+/// ملاحظة تحت قسم، بلون تنبيه هادئ.
+class _NoteBand extends StatelessWidget {
+  const _NoteBand({super.key, required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: double.infinity,
+    margin: const EdgeInsets.only(bottom: 20),
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(
+      color: const Color(0xFFE65100).withValues(alpha: 0.08),
+      borderRadius: BorderRadius.circular(12),
+      border: Border.all(
+        color: const Color(0xFFE65100).withValues(alpha: 0.35),
+      ),
+    ),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Icon(
+          Icons.info_outline_rounded,
+          size: 18,
+          color: Color(0xFFE65100),
+        ),
+        const SizedBox(width: 8),
+        Expanded(child: Text(text, style: const TextStyle(fontSize: 13))),
+      ],
+    ),
+  );
+}
+
+/// جدول المبيعات حسب الباقة: سطر لكل باقة ثم سطر المجموع.
+class _PackageTable extends StatelessWidget {
+  const _PackageTable({
+    required this.rows,
+    required this.total,
+    required this.money,
+  });
+
+  final List<PackageSalesRow> rows;
+  final AccountingMonthlySummary total;
+  final String Function(double) money;
+
+  @override
+  Widget build(BuildContext context) {
+    if (rows.isEmpty) {
+      return const _EmptyBox('لا توجد مبيعات مسجلة لهذا الشهر');
+    }
+    return _ListCard(
+      children: [
+        for (final row in rows)
+          _PackageLine(
+            key: ValueKey(
+              'package-row-${row.ftth ? 'ftth' : 'sas'}|${row.package}',
+            ),
+            title: row.package,
+            ftth: row.ftth,
+            count: row.count,
+            cost: row.cost,
+            sale: row.sale,
+            profit: row.profit,
+            money: money,
+          ),
+        if (rows.length > 1)
+          _PackageLine(
+            key: const ValueKey('package-total'),
+            title: 'المجموع',
+            count: total.activationCount,
+            cost: total.sasDeductions,
+            sale: total.subscriberSales,
+            profit: total.profit,
+            money: money,
+            isTotal: true,
+          ),
+      ],
+    );
+  }
+}
+
+class _PackageLine extends StatelessWidget {
+  const _PackageLine({
+    super.key,
+    required this.title,
+    required this.count,
+    required this.cost,
+    required this.sale,
+    required this.profit,
+    required this.money,
+    this.ftth = false,
+    this.isTotal = false,
+  });
+
+  final String title;
+  final int count;
+  final double cost;
+  final double sale;
+  final double profit;
+  final String Function(double) money;
+  final bool ftth;
+  final bool isTotal;
+
+  @override
+  Widget build(BuildContext context) {
+    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+    Widget cell(String label, double value, Color? color) => Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: TextStyle(fontSize: 12, color: muted)),
+          const SizedBox(height: 2),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: AlignmentDirectional.centerStart,
+            child: Text(
+              money(value),
+              style: TextStyle(
+                fontWeight: isTotal ? FontWeight.w900 : FontWeight.w800,
+                fontSize: isTotal ? 15 : 14,
+                color: color,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    return Container(
+      color: isTotal ? AppColors.emerald.withValues(alpha: 0.06) : null,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Flexible(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontWeight: isTotal ? FontWeight.w900 : FontWeight.w800,
+                    fontSize: 15,
+                  ),
+                ),
+              ),
+              if (ftth) ...[
+                const SizedBox(width: 6),
+                const _StatusChip('FTTH', Color(0xFF6A1B9A)),
+              ],
+              const Spacer(),
+              Text(
+                '$count تفعيل',
+                style: TextStyle(color: muted, fontWeight: FontWeight.w700),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              cell('كلفة الشركة', cost, null),
+              cell('سعر البيع', sale, const Color(0xFF2468A2)),
+              cell(
+                'الربح',
+                profit,
+                profit < 0 ? const Color(0xFFC62828) : AppColors.emerald,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _ListCard extends StatelessWidget {
@@ -969,6 +1316,8 @@ class _ActivationTile extends StatelessWidget {
                       ),
                       if (status != ActivationPaymentStatus.unknown)
                         _StatusChip(status.label, statusColor),
+                      if (isFtthActivation(record))
+                        const _StatusChip('FTTH', Color(0xFF6A1B9A)),
                     ],
                   ),
                   const SizedBox(height: 3),
@@ -1002,6 +1351,13 @@ class _ActivationTile extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 3),
+                Text(
+                  'كلفة ${money(record.sasDeduction)}',
+                  style: const TextStyle(
+                    color: Color(0xFF64748B),
+                    fontSize: 12.5,
+                  ),
+                ),
                 Text(
                   'ربح ${money(record.profit)}',
                   style: TextStyle(

@@ -718,6 +718,18 @@ class SasManagerJournalMonth {
     }
     return latest?.balanceAfter;
   }
+
+  /// رصيد أول الشهر: الرصيد بعد أول حركة، قبل أن تقع.
+  double? get openingBalance {
+    SasManagerJournalEntry? first;
+    for (final entry in entries.where((entry) => entry.balanceAfter != null)) {
+      if (first == null || entry.at.isBefore(first.at)) first = entry;
+    }
+    if (first == null) return null;
+    if (first.isDeposit) return first.balanceAfter! - first.amount;
+    if (first.isDeduction) return first.balanceAfter! + first.amount;
+    return null;
+  }
 }
 
 class SasApiService implements VoucherApi {

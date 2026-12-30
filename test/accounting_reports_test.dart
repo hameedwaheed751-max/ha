@@ -209,6 +209,31 @@ void main() {
     expect(month.deposits, 100000);
     expect(month.deductions, 22000);
     expect(month.latestBalance, 278000);
+    // قبل الإيداع الأول كان الرصيد 200,000.
+    expect(month.openingBalance, 200000);
+  });
+
+  test('SAS journal opening balance undoes the first purchase', () {
+    final month = SasManagerJournalMonth(
+      entries: [
+        SasManagerJournalEntry.fromJson({
+          'id': 9,
+          'created_at': '2026-09-05 08:00:00',
+          'amount': '24000',
+          'operation': 'purchase',
+          'balance': '476000',
+        }),
+        SasManagerJournalEntry.fromJson({
+          'id': 8,
+          'created_at': '2026-09-02 08:00:00',
+          'amount': '22000',
+          'operation': 'purchase',
+          'balance': '500000',
+        }),
+      ],
+    );
+    expect(month.openingBalance, 522000);
+    expect(const SasManagerJournalMonth(entries: []).openingBalance, isNull);
   });
 
   test('SAS financial pages read nested pagination metadata', () {
