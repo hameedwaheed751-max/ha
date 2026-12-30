@@ -62,6 +62,14 @@ class _LoginScreenState extends State<LoginScreen> {
   Timer? _emailProbeDebounce;
   bool _pendingScreenOpening = false;
 
+  /// أثناء فحص الجلسة المحفوظة تظهر شاشة انتظار بدل نموذج الدخول، فلا يظهر
+  /// النموذج لحظة ثم يختفي عند الدخول التلقائي.
+  bool _resuming = true;
+
+  void _stopResuming() {
+    if (mounted && _resuming) setState(() => _resuming = false);
+  }
+
   static const String _rememberMeKey = LoginPrefs.rememberMe;
   static const String _savedEmailKey = LoginPrefs.savedEmail;
   static const String _lastSignedInEmailKey = LoginPrefs.lastSignedInEmail;
@@ -114,6 +122,15 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _checkRememberMe() async {
+    try {
+      await _checkSavedSession();
+    } catch (e) {
+      debugPrint('saved session check failed: $e');
+      _stopResuming();
+    }
+  }
+
+  Future<void> _checkSavedSession() async {
     final prefs = await SharedPreferences.getInstance();
     await AppStartup.ready;
     final rememberMe = prefs.getBool(_rememberMeKey) ?? false;
@@ -131,12 +148,20 @@ class _LoginScreenState extends State<LoginScreen> {
     if (savedPassword != null) _passwordController.text = savedPassword;
     if (mounted) setState(() {});
 
-    if (rememberMe && FirebaseAuth.instance.currentUser != null && mounted) {
+    final withinGrace = LoginGrace.isFresh(prefs);
+    if ((rememberMe || withinGrace) &&
+        FirebaseAuth.instance.currentUser != null &&
+        mounted) {
       await _loadAgentData();
       if (!mounted) return;
       await _openHomeForCurrentUser();
+      // لم يُفتح شيء (حساب منتهٍ مثلاً): يظهر نموذج الدخول.
+      if (mounted && (ModalRoute.of(context)?.isCurrent ?? true)) {
+        _stopResuming();
+      }
       return;
     }
+    _stopResuming();
 
     if (preferredEmail.isNotEmpty && mounted) {
       final account = await _findExpiredAccountByEmail(preferredEmail);
@@ -539,6 +564,13 @@ class _LoginScreenState extends State<LoginScreen> {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
+
+    if (_resuming) {
+      return const Scaffold(
+        key: ValueKey('login-resuming'),
+        body: Center(child: CircularProgressIndicator()),
+      );
+    }
 
     return Directionality(
       textDirection: TextDirection.rtl,

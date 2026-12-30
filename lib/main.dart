@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'models.dart';
 import 'screens/login_screen.dart';
 import 'services/app_startup.dart';
+import 'services/login_help.dart';
 import 'services/sas_auto_sync.dart';
 import 'theme/app_theme.dart';
 
@@ -42,6 +43,7 @@ void main() {
     );
   }
 
+  WidgetsBinding.instance.addObserver(LoginGraceObserver());
   runApp(const MyApp());
 }
 
