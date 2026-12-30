@@ -154,6 +154,21 @@ void main() {
       expect(wallets.withoutExtraSas.items, [sas1, el]);
     });
 
+    test('the strip shows FTTH balances beside the SAS ones', () {
+      const ftth = ProviderWallet(
+        provider: WalletProvider.ftth,
+        company: 'FTTH',
+        balance: 750000,
+      );
+      expect(const ProviderWallets([sas1, el, ftth]).stripItems, [sas1, ftth]);
+      // وكيل FTTH فقط: الشريط يعرض رصيده بدل «—».
+      expect(const ProviderWallets([ftth]).stripItems, [ftth]);
+    });
+
+    test('with no SAS or FTTH the strip shows the other companies', () {
+      expect(const ProviderWallets([el]).stripItems, [el]);
+    });
+
     test('a short strip label drops the company prefix', () {
       expect(sas1.shortTitle, 'الأساسي');
       expect(sas2.shortTitle, 'ساس 2');

@@ -26,6 +26,7 @@ class ManagerGroup {
     required this.subscribers,
     required this.isOwn,
     this.manager,
+    this.label,
     required DateTime now,
   }) : active = subscribers.where((s) => s.isActive).length,
        expiringSoon = subscribers
@@ -36,6 +37,9 @@ class ManagerGroup {
   final String username;
   final SasSubManager? manager;
 
+  /// عنوان صريح (اسم الساس) بدل العنوان المحسوب.
+  final String? label;
+
   /// مشتركو الحساب نفسه، لا وكيل فرعي.
   final bool isOwn;
   final List<Subscriber> subscribers;
@@ -44,6 +48,7 @@ class ManagerGroup {
   final int expired;
 
   String get title {
+    if (label != null) return label!;
     if (isOwn) return 'مشتركو حسابي';
     final name = manager?.name ?? '';
     return name.isNotEmpty ? name : username;
@@ -93,3 +98,88 @@ List<ManagerGroup> buildManagerGroups(
 }
 
 int _byName(Subscriber a, Subscriber b) => a.name.compareTo(b.name);
+
+enum SasKind { radius, ftth }
+
+/// ساس مربوط بالتطبيق: RADIUS (أساسي أو إضافي) أو حساب FTTH.
+class SasAccountRef {
+  const SasAccountRef({
+    required this.kind,
+    required this.id,
+    required this.title,
+  });
+
+  final SasKind kind;
+
+  /// فارغ للحساب الأساسي من نوعه.
+  final String id;
+  final String title;
+
+  String get key => '${kind.name}:$id';
+
+  bool owns(Subscriber s) => switch (kind) {
+    SasKind.radius => s.source == 'sas' && s.sasAccount == id,
+    SasKind.ftth =>
+      s.source == 'ftth' && '${s.sasData['ftth_account'] ?? ''}'.trim() == id,
+  };
+}
+
+/// قسم ساس واحد في شاشة «مدراء»: كل مشتركيه ورصيده، ووكلاؤه الفرعيون إن وُجدوا.
+class SasSection {
+  SasSection({
+    required this.account,
+    required this.all,
+    required this.groups,
+    this.balance,
+    this.error,
+  });
+
+  final SasAccountRef account;
+
+  /// كل مشتركي هذا الساس.
+  final ManagerGroup all;
+
+  /// «مشتركو حسابي» ثم الوكلاء الفرعيون؛ فارغ إن لم يكن له وكلاء.
+  final List<ManagerGroup> groups;
+  final double? balance;
+
+  /// تعذّرت قراءة الوكلاء من هذا الساس.
+  final String? error;
+}
+
+List<SasSection> buildSasSections({
+  required List<SasAccountRef> accounts,
+  required List<Subscriber> subscribers,
+  Map<String, List<SasSubManager>> managers = const {},
+  Map<String, double?> balances = const {},
+  Map<String, String> errors = const {},
+  DateTime? now,
+}) {
+  final at = now ?? DateTime.now();
+  return [
+    for (final account in accounts)
+      () {
+        final own =
+            subscribers.where((s) => !s.isFormer && account.owns(s)).toList()
+              ..sort(_byName);
+        final subs = account.kind == SasKind.radius
+            ? (managers[account.id] ?? const <SasSubManager>[])
+            : const <SasSubManager>[];
+        return SasSection(
+          account: account,
+          all: ManagerGroup(
+            username: '',
+            label: account.title,
+            subscribers: own,
+            isOwn: true,
+            now: at,
+          ),
+          groups: subs.isEmpty
+              ? const []
+              : buildManagerGroups(own, subs, now: at),
+          balance: balances[account.key],
+          error: errors[account.key],
+        );
+      }(),
+  ];
+}

@@ -1,54 +1,120 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../models.dart';
 import '../sas_api_service.dart';
+import '../sas_project_national_service.dart';
 import '../services/managers_overview.dart';
 import '../services/sas_wallets.dart';
 import '../theme/app_design.dart';
 import 'subscriber_details_screen.dart';
 
-/// الوكلاء (المدراء الفرعيون) تحت حساب الساس، وعند الضغط على وكيل تظهر
-/// قائمة مشتركيه. العدّ من بيانات المزامنة، والرصيد يُقرأ من الساس.
-class ManagersScreen extends StatefulWidget {
-  const ManagersScreen({
-    super.key,
-    this.loadManagers,
-    this.loadOwnBalance,
-    this.subscribers,
+/// ما تحتاجه شاشة «مدراء» من الساسات المربوطة.
+class ManagersData {
+  const ManagersData({
+    required this.accounts,
+    this.managers = const {},
+    this.balances = const {},
+    this.errors = const {},
   });
 
-  /// للاختبار: بدل طلب index/manager من كل ساس مربوط.
-  final Future<List<SasSubManager>> Function()? loadManagers;
+  final List<SasAccountRef> accounts;
 
-  /// للاختبار: بدل رصيد الحساب نفسه من الساس.
-  final Future<double?> Function()? loadOwnBalance;
+  /// الوكلاء الفرعيون لكل ساس RADIUS برقم حسابه.
+  final Map<String, List<SasSubManager>> managers;
+
+  /// الرصيد بمفتاح [SasAccountRef.key].
+  final Map<String, double?> balances;
+  final Map<String, String> errors;
+}
+
+/// قسم لكل ساس مربوط (RADIUS وFTTH) برصيده ومشتركيه، وتحت ساس RADIUS
+/// وكلاؤه الفرعيون. الضغط على أي بطاقة يعرض قائمة مشتركيها.
+class ManagersScreen extends StatefulWidget {
+  const ManagersScreen({super.key, this.loadData, this.subscribers});
+
+  /// للاختبار: بدل قراءة الساسات المربوطة.
+  final Future<ManagersData> Function()? loadData;
 
   /// للاختبار: بدل مشتركي التطبيق.
   final List<Subscriber> Function()? subscribers;
 
-  /// رصيد الحساب نفسه (مجموع الساسات المربوطة) كما في لوحة التطبيق.
-  static Future<double?> fetchOwnBalance() async =>
-      (await SasWallets.load()).totalBalance;
+  static Future<ManagersData> loadFromApp() async {
+    final radius = (await SasSettings.loadAll())
+        .where((a) => a.serverUrl.trim().isNotEmpty)
+        .toList();
+    final ftth = (await SasProjectNationalSettings.loadAll())
+        .where((a) => a.isComplete)
+        .toList();
+    String radiusTitle(SasSettings a) {
+      final company = a.company.trim();
+      return company.isEmpty ? a.displayName : '$company — ${a.displayName}';
+    }
 
-  static Future<List<SasSubManager>> fetchFromSas() async {
-    final result = <SasSubManager>[];
-    Object? lastError;
-    var read = 0;
-    for (final settings in await SasSettings.loadAll()) {
-      if (settings.serverUrl.trim().isEmpty) continue;
+    final accounts = [
+      for (final a in radius)
+        SasAccountRef(
+          kind: SasKind.radius,
+          id: a.accountId,
+          title: radiusTitle(a),
+        ),
+      for (final a in ftth)
+        SasAccountRef(
+          kind: SasKind.ftth,
+          id: a.accountId,
+          title: ftth.length > 1 ? 'FTTH — ${a.displayName}' : 'FTTH',
+        ),
+    ];
+    final managers = <String, List<SasSubManager>>{};
+    final balances = <String, double?>{};
+    final errors = <String, String>{};
+
+    Future<void> readManagers(SasSettings a) async {
+      final api = SasApiService(a);
       try {
-        result.addAll(
-          await SasApiService(
-            settings,
-          ).fetchSubManagers().timeout(const Duration(seconds: 25)),
+        managers[a.accountId] = await api.fetchSubManagers().timeout(
+          const Duration(seconds: 25),
         );
-        read++;
       } catch (e) {
-        lastError = e;
+        errors['radius:${a.accountId}'] = '$e';
+      } finally {
+        api.dispose();
       }
     }
-    if (read == 0 && lastError != null) throw lastError;
-    return result;
+
+    Future<void> readRadiusBalances() async {
+      try {
+        for (final w in (await SasWallets.load()).items) {
+          balances['radius:${w.account.accountId}'] = w.balance;
+        }
+      } catch (_) {}
+    }
+
+    Future<void> readFtthBalance(SasProjectNationalSettings a) async {
+      // المتصفح يمنع الاتصال بموقع FTTH؛ يُقرأ من تطبيق الهاتف أو ويندوز.
+      if (kIsWeb) return;
+      final service = SasProjectNationalService(a);
+      try {
+        balances['ftth:${a.accountId}'] = await service
+            .fetchOwnPartnerBalance()
+            .timeout(const Duration(seconds: 25));
+      } catch (_) {
+      } finally {
+        service.dispose();
+      }
+    }
+
+    await Future.wait([
+      for (final a in radius) readManagers(a),
+      readRadiusBalances(),
+      for (final a in ftth) readFtthBalance(a),
+    ]);
+    return ManagersData(
+      accounts: accounts,
+      managers: managers,
+      balances: balances,
+      errors: errors,
+    );
   }
 
   @override
@@ -56,25 +122,10 @@ class ManagersScreen extends StatefulWidget {
 }
 
 class _ManagersScreenState extends State<ManagersScreen> {
-  late Future<List<SasSubManager>> _future = _load();
-  double? _ownBalance;
+  late Future<ManagersData> _future = _load();
 
-  @override
-  void initState() {
-    super.initState();
-    _loadBalance();
-  }
-
-  Future<void> _loadBalance() async {
-    try {
-      final balance =
-          await (widget.loadOwnBalance ?? ManagersScreen.fetchOwnBalance)();
-      if (mounted) setState(() => _ownBalance = balance);
-    } catch (_) {}
-  }
-
-  Future<List<SasSubManager>> _load() =>
-      (widget.loadManagers ?? ManagersScreen.fetchFromSas)()..ignore();
+  Future<ManagersData> _load() =>
+      (widget.loadData ?? ManagersScreen.loadFromApp)()..ignore();
 
   List<Subscriber> get _subscribers =>
       (widget.subscribers ?? () => AppStore.subscribers)();
@@ -84,7 +135,6 @@ class _ManagersScreenState extends State<ManagersScreen> {
     setState(() {
       _future = next;
     });
-    _loadBalance();
   }
 
   Widget _empty(IconData icon, String text, {bool retry = false}) => Center(
@@ -113,12 +163,52 @@ class _ManagersScreenState extends State<ManagersScreen> {
     MaterialPageRoute(builder: (_) => ManagerSubscribersScreen(group: group)),
   );
 
+  List<Widget> _section(SasSection section) {
+    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+    return [
+      Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: _ManagerCard(
+          group: section.all,
+          balance: section.balance,
+          icon: section.account.kind == SasKind.ftth
+              ? Icons.cable_rounded
+              : Icons.dns_rounded,
+          color: section.account.kind == SasKind.ftth
+              ? const Color(0xFF159447)
+              : const Color(0xFF00796B),
+          onTap: () => _open(section.all),
+        ),
+      ),
+      if (section.error != null)
+        Padding(
+          padding: const EdgeInsetsDirectional.only(start: 18, bottom: 10),
+          child: Text(
+            'تعذّر قراءة الوكلاء من هذا الساس',
+            style: TextStyle(fontSize: 12.5, color: muted),
+          ),
+        ),
+      for (final (i, group) in section.groups.indexed)
+        Padding(
+          padding: const EdgeInsetsDirectional.only(start: 18, bottom: 10),
+          child: _ManagerCard(
+            group: group,
+            balance: group.isOwn
+                ? (i == 0 ? section.balance : null)
+                : group.manager?.balance,
+            onTap: () => _open(group),
+          ),
+        ),
+      const SizedBox(height: 8),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) => Directionality(
     textDirection: TextDirection.rtl,
     child: Scaffold(
       appBar: const AppGradientAppBar(title: Text('مدراء')),
-      body: FutureBuilder<List<SasSubManager>>(
+      body: FutureBuilder<ManagersData>(
         future: _future,
         builder: (context, snapshot) {
           if (snapshot.connectionState != ConnectionState.done) {
@@ -127,38 +217,29 @@ class _ManagersScreenState extends State<ManagersScreen> {
           if (snapshot.hasError) {
             return _empty(
               Icons.cloud_off_rounded,
-              'تعذّر قراءة الوكلاء من الساس. تأكد من الإنترنت وربط الساس.',
+              'تعذّر قراءة الساسات المربوطة. تأكد من الإنترنت ثم أعد المحاولة.',
               retry: true,
             );
           }
-          final managers = snapshot.data ?? const [];
-          final groups = buildManagerGroups(_subscribers, managers);
-          if (managers.isEmpty) {
-            return _empty(
-              Icons.supervisor_account_rounded,
-              'لا يوجد وكلاء تحت حسابك في الساس.',
-            );
+          final data = snapshot.data!;
+          if (data.accounts.isEmpty) {
+            return _empty(Icons.dns_rounded, 'لا توجد ساسات مربوطة بعد.');
           }
+          final sections = buildSasSections(
+            accounts: data.accounts,
+            subscribers: _subscribers,
+            managers: data.managers,
+            balances: data.balances,
+            errors: data.errors,
+          );
           return RefreshIndicator(
             onRefresh: () async {
               _retry();
-              await _future.catchError((_) => <SasSubManager>[]);
+              await _future.catchError((_) => const ManagersData(accounts: []));
             },
             child: ListView(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
-              children: [
-                for (final (i, group) in groups.indexed)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: _ManagerCard(
-                      group: group,
-                      balance: group.isOwn
-                          ? (i == 0 ? _ownBalance : null)
-                          : group.manager?.balance,
-                      onTap: () => _open(group),
-                    ),
-                  ),
-              ],
+              children: [for (final s in sections) ..._section(s)],
             ),
           );
         },
@@ -182,10 +263,14 @@ class _ManagerCard extends StatelessWidget {
     required this.group,
     required this.balance,
     required this.onTap,
+    this.icon,
+    this.color,
   });
 
   final ManagerGroup group;
   final double? balance;
+  final IconData? icon;
+  final Color? color;
   final VoidCallback onTap;
 
   Widget _count(BuildContext context, String label, int value, Color color) =>
@@ -224,10 +309,13 @@ class _ManagerCard extends StatelessWidget {
           Row(
             children: [
               AppIconChip(
-                icon: group.isOwn
-                    ? Icons.person_rounded
-                    : Icons.supervisor_account_rounded,
-                color: group.isOwn ? AppColors.blue : AppColors.emerald,
+                icon:
+                    icon ??
+                    (group.isOwn
+                        ? Icons.person_rounded
+                        : Icons.supervisor_account_rounded),
+                color:
+                    color ?? (group.isOwn ? AppColors.blue : AppColors.emerald),
                 size: 42,
               ),
               const SizedBox(width: 12),

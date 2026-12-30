@@ -476,8 +476,8 @@ extension _DashboardHome on _DashboardScreenState {
   /// أكثر من ساس) ونقاط الرئيسي؛ الضغط يفتح تفصيل بقية الشركات.
   Widget _walletStrip() {
     final wallets = providerWallets ?? const ProviderWallets([]);
-    final sas = wallets.sasItems;
-    final main = sas.firstOrNull;
+    final sas = wallets.stripItems;
+    final main = wallets.sasItems.firstOrNull;
     String valueOf(ProviderWallet w) =>
         w.balance == null ? (sasWalletLoading ? '…' : '—') : _money(w.balance!);
     final balanceText = sas.isEmpty

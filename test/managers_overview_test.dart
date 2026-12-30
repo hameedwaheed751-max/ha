@@ -28,6 +28,7 @@ Subscriber _sub(
 );
 
 void main() {
+  sectionsMain();
   test('يقرأ الوكلاء من رد index/manager كما يرسله الساس', () {
     final managers = SasSubManager.parseList({
       'current_page': 1,
@@ -100,5 +101,59 @@ void main() {
       now: _now,
     );
     expect(groups.where((g) => !g.isOwn), isEmpty);
+  });
+}
+
+Subscriber _acct(
+  String user, {
+  String source = 'sas',
+  String account = '',
+  String parent = '',
+}) {
+  final s = _sub(user, parent: parent);
+  s.source = source;
+  if (source == 'sas') s.sasAccount = account;
+  if (source == 'ftth') s.sasData['ftth_account'] = account;
+  return s;
+}
+
+void sectionsMain() {
+  test('قسم لكل ساس مربوط ولكل حساب FTTH، بمشتركيه ورصيده', () {
+    final sections = buildSasSections(
+      accounts: const [
+        SasAccountRef(kind: SasKind.radius, id: '', title: 'الساس الأساسي'),
+        SasAccountRef(kind: SasKind.radius, id: 'x2', title: 'ساس 2'),
+        SasAccountRef(kind: SasKind.ftth, id: '', title: 'FTTH'),
+      ],
+      subscribers: [
+        _acct('a', parent: 'admin@me'),
+        _acct('b', parent: 'admin@hameed'),
+        _acct('c', account: 'x2'),
+        _acct('f1', source: 'ftth'),
+        _acct('f2', source: 'ftth'),
+        _acct('e', source: 'earthlink'),
+      ],
+      managers: const {
+        '': [SasSubManager(id: 1, username: 'admin@hameed', name: 'حميد')],
+      },
+      balances: const {'radius:': 504000, 'ftth:': 750000},
+      now: _now,
+    );
+
+    expect(sections.map((s) => s.account.title), [
+      'الساس الأساسي',
+      'ساس 2',
+      'FTTH',
+    ]);
+    final main = sections[0];
+    expect(main.all.subscribers.map((s) => s.user), ['a', 'b']);
+    expect(main.balance, 504000);
+    // الوكيل الفرعي ومشتركو الحساب نفسه تحت الساس الأساسي فقط.
+    expect(main.groups.map((g) => g.title), ['مشتركو حسابي', 'حميد']);
+    expect(sections[1].all.subscribers.map((s) => s.user), ['c']);
+    expect(sections[1].groups, isEmpty);
+    expect(sections[2].all.subscribers, hasLength(2));
+    expect(sections[2].balance, 750000);
+    expect(sections[2].all.title, 'FTTH');
   });
 }

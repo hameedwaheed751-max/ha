@@ -61,6 +61,19 @@ class ProviderWallets {
   List<ProviderWallet> get sasItems =>
       items.where((w) => w.provider == WalletProvider.radius).toList();
 
+  /// شريط الرصيد في الرئيسية: ساسات RADIUS وحسابات FTTH بترتيبها، فوكيل
+  /// FTTH وحده يرى رصيده لا «—». بلا أيٍّ منهما تظهر بقية الشركات.
+  List<ProviderWallet> get stripItems {
+    final main = items
+        .where(
+          (w) =>
+              w.provider == WalletProvider.radius ||
+              w.provider == WalletProvider.ftth,
+        )
+        .toList();
+    return main.isEmpty ? items : main;
+  }
+
   /// للنافذة التفصيلية: الساس الرئيسي (أول ساس) وبقية الشركات، بلا تكرار
   /// الساسات الأخرى الظاهرة في الشريط.
   ProviderWallets get withoutExtraSas {
