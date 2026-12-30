@@ -4,190 +4,144 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:untitled/models.dart';
 import 'package:untitled/screens/accounting_reports_screen.dart';
 
+Finder _inside(String key, String text) => find.descendant(
+  of: find.byKey(ValueKey(key)),
+  matching: find.text(text),
+);
+
 void main() {
+  void reset() {
+    AppStore.accountingActivations.clear();
+    AppStore.dailyTaskEvents.clear();
+    AppStore.expenses.clear();
+    AppStore.itemSales.clear();
+    AppStore.packages.clear();
+  }
+
   setUp(() {
     SharedPreferences.setMockInitialValues({});
-    AppStore.accountingActivations.clear();
-    AppStore.dailyTaskEvents.clear();
+    reset();
   });
 
-  tearDown(() {
-    AppStore.accountingActivations.clear();
-    AppStore.dailyTaskEvents.clear();
-  });
+  tearDown(reset);
 
-  testWidgets('report fits a phone and shows the payment status', (
+  Future<void> pumpReport(WidgetTester tester, {bool dark = false}) async {
+    tester.view.physicalSize = const Size(390, 3000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: dark ? ThemeData.dark() : null,
+        home: const AccountingReportsScreen(),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+
+  AccountingActivationRecord activation(
+    String user,
+    String package,
+    double sale,
+    double cost, {
+    String source = 'sas',
+  }) {
+    final now = DateTime.now();
+    return AccountingActivationRecord(
+      subscriberUser: user,
+      subscriberName: 'name $user',
+      packageName: package,
+      saleAmount: sale,
+      sasDeduction: cost,
+      at: DateTime(now.year, now.month, 1, 10),
+      source: source,
+    );
+  }
+
+  testWidgets('subscriptions, items and expenses add up to the net profit', (
     tester,
   ) async {
-    tester.view.physicalSize = const Size(390, 844);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-
     final now = DateTime.now();
-    final at = DateTime(now.year, now.month, 1, 10);
-    AppStore.accountingActivations.add(
-      AccountingActivationRecord(
-        subscriberUser: 'ali.fiber',
-        subscriberName: 'علي حسن عبد الأمير',
-        packageName: 'Fiber 35',
-        saleAmount: 35000,
-        sasDeduction: 29000,
-        at: at,
+    AppStore.accountingActivations.addAll([
+      activation('a', 'الأولى', 35000, 22000),
+      activation('b', 'الأولى', 35000, 22000),
+      activation('c', 'الثانية', 40000, 24000),
+    ]);
+    AppStore.itemSales.add(
+      ItemSaleRecord(
+        id: 's1',
+        item: 'راوتر',
+        cost: 30000,
+        price: 40000,
+        at: DateTime(now.year, now.month, 2),
       ),
     );
-    AppStore.dailyTaskEvents.addAll(
-      DailyTaskEvent.activationSettlement(
-        subscriberUser: 'ali.fiber',
-        subscriberName: 'علي حسن عبد الأمير',
-        at: at,
-        collected: 10000,
-        remaining: 25000,
-        note: 'تفعيل',
+    AppStore.expenses.addAll([
+      ExpenseRecord(
+        id: 'e1',
+        category: ExpenseCategory.electricity,
+        amount: 5000,
+        at: DateTime(now.year, now.month, 3),
       ),
-    );
+      ExpenseRecord(
+        id: 'e2',
+        category: ExpenseCategory.rent,
+        amount: 10000,
+        at: DateTime(now.year, now.month, 4),
+      ),
+    ]);
 
-    await tester.pumpWidget(const MaterialApp(home: AccountingReportsScreen()));
-    await tester.pump(const Duration(milliseconds: 100));
+    await pumpReport(tester);
 
-    expect(find.text('المبيعات حسب الباقة'), findsOneWidget);
-    expect(find.text('Fiber 35'), findsWidgets);
-    expect(find.byKey(const ValueKey('package-row-sas|Fiber 35')), findsOneWidget);
-    expect(find.text('الربح'), findsWidgets);
-    // دين 25,000 أكبر من ربح 6,000: الربح كله في ذمة المشترك.
-    expect(find.text('مقبوض فعلاً'), findsOneWidget);
-    expect(find.text('في ذمة المشتركين'), findsOneWidget);
-    expect(
-      find.descendant(
-        of: find.byKey(const ValueKey('profit-unpaid')),
-        matching: find.text('6,000 د.ع'),
-      ),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(
-        of: find.byKey(const ValueKey('profit-collected')),
-        matching: find.text('0 د.ع'),
-      ),
-      findsOneWidget,
-    );
-    await tester.scrollUntilVisible(
-      find.text('واصل عند التفعيل'),
-      300,
-      scrollable: find.byType(Scrollable).first,
-    );
-    expect(find.text('واصل عند التفعيل'), findsOneWidget);
-
-    await tester.scrollUntilVisible(
-      find.text('تسديد جزء'),
-      300,
-      scrollable: find.byType(Scrollable).first,
-    );
-    expect(find.text('تسديد جزء'), findsOneWidget);
-    expect(find.text('واصل 10,000 د.ع · دين 25,000 د.ع'), findsOneWidget);
-    // المبالغ القديمة المحيرة لم تعد ظاهرة.
-    expect(find.text('فرق الفواتير عن صافي الدفعات'), findsNothing);
-    expect(find.text('الدفعات الموجبة المسجلة'), findsNothing);
+    expect(find.text('الاشتراكات'), findsOneWidget);
+    expect(find.byKey(const ValueKey('package-row-sas|الأولى')), findsOneWidget);
+    expect(_inside('package-row-sas|الأولى', '26,000 د.ع'), findsOneWidget);
+    expect(_inside('package-row-total', '42,000 د.ع'), findsOneWidget);
+    expect(_inside('item-row-total', '10,000 د.ع'), findsOneWidget);
+    expect(_inside('expenses-total', '15,000 د.ع'), findsOneWidget);
+    // 42,000 + 10,000 − 15,000
+    expect(_inside('summary-net', '37,000 د.ع'), findsOneWidget);
+    expect(find.byKey(const ValueKey('summary-debt')), findsOneWidget);
+    // النقد المستلم وتفاصيل التفعيلات لم تعد في التقرير.
+    expect(find.text('النقد المستلم'), findsNothing);
+    expect(find.text('تفاصيل عمليات التفعيل'), findsNothing);
+    expect(find.byKey(const ValueKey('missing-cost')), findsNothing);
 
     final exception = tester.takeException();
-    expect(
-      exception,
-      isNull,
-      reason: exception is FlutterError
-          ? exception.toStringDeep()
-          : '$exception',
-    );
+    expect(exception, isNull, reason: '$exception');
   });
 
-  testWidgets('activations are shown ten per page', (tester) async {
-    tester.view.physicalSize = const Size(390, 6000);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+  testWidgets('a package without a purchase cost is flagged', (tester) async {
+    AppStore.accountingActivations.add(activation('a', 'Fiber 35', 35000, 0));
+    await pumpReport(tester);
+    expect(find.byKey(const ValueKey('missing-cost')), findsOneWidget);
+    expect(find.textContaining('Fiber 35'), findsWidgets);
+  });
 
-    final now = DateTime.now();
-    for (var i = 1; i <= 12; i++) {
-      AppStore.accountingActivations.add(
-        AccountingActivationRecord(
-          subscriberUser: 'user$i',
-          subscriberName: 'مشترك $i',
-          packageName: 'Fiber 35',
-          saleAmount: 35000,
-          sasDeduction: 29000,
-          at: DateTime(now.year, now.month, 1, 8, i),
-        ),
-      );
-    }
-
-    await tester.pumpWidget(const MaterialApp(home: AccountingReportsScreen()));
-    await tester.pump(const Duration(milliseconds: 100));
-
-    // الأحدث أولاً: الصفحة الأولى من 12 إلى 3.
-    expect(find.text('مشترك 12', skipOffstage: false), findsOneWidget);
-    expect(find.text('مشترك 3', skipOffstage: false), findsOneWidget);
-    expect(find.text('مشترك 2', skipOffstage: false), findsNothing);
-
-    expect(find.byKey(const ValueKey('page-1')), findsOneWidget);
-    expect(find.byKey(const ValueKey('page-3')), findsNothing);
-    await tester.tap(find.byKey(const ValueKey('page-2')));
-    await tester.pump();
-
-    expect(find.text('مشترك 2', skipOffstage: false), findsOneWidget);
-    expect(find.text('مشترك 1', skipOffstage: false), findsOneWidget);
-    expect(find.text('مشترك 12', skipOffstage: false), findsNothing);
+  testWidgets('tapping a package lists who bought it', (tester) async {
+    AppStore.accountingActivations.addAll([
+      activation('a', 'الأولى', 35000, 22000),
+      activation('b', 'الأولى', 35000, 22000),
+    ]);
+    await pumpReport(tester);
+    await tester.tap(find.byKey(const ValueKey('package-row-sas|الأولى')));
+    await tester.pumpAndSettle();
+    expect(find.text('name a'), findsOneWidget);
+    expect(find.text('name b'), findsOneWidget);
   });
 
   testWidgets('dark mode renders and FTTH sales get their own row', (
     tester,
   ) async {
-    tester.view.physicalSize = const Size(390, 6000);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-
-    final now = DateTime.now();
-    for (final (user, source) in [('sas.user', 'sas'), ('ftth.user', 'ftth')]) {
-      AppStore.accountingActivations.add(
-        AccountingActivationRecord(
-          subscriberUser: user,
-          subscriberName: 'name $user',
-          packageName: 'p',
-          saleAmount: 35000,
-          sasDeduction: 29000,
-          at: DateTime(now.year, now.month, 1, 9),
-          source: source,
-        ),
-      );
-    }
-
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: ThemeData.dark(),
-        home: const AccountingReportsScreen(),
-      ),
-    );
-    await tester.pump(const Duration(milliseconds: 100));
-
-    expect(find.text('المبيعات حسب الباقة'), findsOneWidget);
-    expect(find.text('name sas.user'), findsOneWidget);
-    expect(find.text('name ftth.user'), findsOneWidget);
+    AppStore.accountingActivations.addAll([
+      activation('sas.user', 'p', 35000, 29000),
+      activation('ftth.user', 'p', 35000, 29000, source: 'ftth'),
+    ]);
+    await pumpReport(tester, dark: true);
     expect(find.byKey(const ValueKey('package-row-sas|p')), findsOneWidget);
     expect(find.byKey(const ValueKey('package-row-ftth|p')), findsOneWidget);
-    // سطر المجموع: تفعيلان، بيع 70,000 وربح 12,000.
-    expect(
-      find.descendant(
-        of: find.byKey(const ValueKey('package-total')),
-        matching: find.text('70,000 د.ع'),
-      ),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(
-        of: find.byKey(const ValueKey('package-total')),
-        matching: find.text('12,000 د.ع'),
-      ),
-      findsOneWidget,
-    );
+    expect(_inside('package-row-total', '70,000 د.ع'), findsOneWidget);
+    expect(_inside('package-row-total', '12,000 د.ع'), findsOneWidget);
     final exception = tester.takeException();
     expect(exception, isNull, reason: '$exception');
   });

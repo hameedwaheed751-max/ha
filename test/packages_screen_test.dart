@@ -70,16 +70,28 @@ void main() {
     expect(find.byType(FloatingActionButton), findsNothing);
     expect(find.byIcon(Icons.add), findsNothing);
 
-    await tester.enterText(find.byType(TextField), '٢٥٠٠٠');
+    await tester.enterText(
+      find.byKey(const ValueKey('price-Fiber 50')),
+      '٢٥٠٠٠',
+    );
+    // يختفي سطر «باقة بدون سعر» فترتفع الخانات.
+    await tester.pump();
+    await tester.enterText(
+      find.byKey(const ValueKey('cost-Fiber 50')),
+      '١٨٠٠٠',
+    );
     await tester.pump();
     expect(find.text('25000'), findsOneWidget);
     expect(AppStore.packages.single.price, 25000);
+    expect(AppStore.packages.single.cost, 18000);
+    expect(find.textContaining('من الساس — الربح'), findsOneWidget);
 
     await tester.pump(const Duration(seconds: 2));
     await tester.pumpAndSettle();
     expect(find.text('حفظ الأسعار'), findsNothing);
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getString('packages'), contains('25000'));
+    expect(prefs.getString('packages'), contains('18000'));
   });
 
   testWidgets('an old non-SAS package can still be deleted', (tester) async {
@@ -87,7 +99,10 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: PackagesScreen()));
     await tester.pumpAndSettle();
 
-    expect(find.text('غير موجودة في الساس'), findsOneWidget);
+    expect(
+      find.text('غير موجودة في الساس — أدخل كلفة الشراء'),
+      findsOneWidget,
+    );
     await tester.tap(find.byIcon(Icons.delete_rounded));
     await tester.pumpAndSettle();
     expect(AppStore.packages, isEmpty);
@@ -101,7 +116,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Fiber 50'), findsOneWidget);
-    expect(find.text('من الساس — أدخل السعر'), findsOneWidget);
+    expect(
+      find.text('من الساس — أدخل سعر البيع — أدخل كلفة الشراء'),
+      findsOneWidget,
+    );
     expect(find.text('1 باقة بدون سعر'), findsOneWidget);
     expect(find.byIcon(Icons.delete_rounded), findsNothing);
   });

@@ -94,6 +94,12 @@ extension _DashboardMore on _DashboardScreenState {
           onTap: () => push(const AccountingReportsScreen()),
         ),
         MoreItem(
+          title: 'المصروفات',
+          icon: Icons.receipt_rounded,
+          color: AppColors.red,
+          onTap: () => push(const ExpensesScreen()),
+        ),
+        MoreItem(
           title: 'تقارير سريعة',
           icon: Icons.insights_rounded,
           color: AppColors.violet,

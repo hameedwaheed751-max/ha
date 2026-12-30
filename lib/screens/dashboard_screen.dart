@@ -50,6 +50,7 @@ import 'partial_payment_flow.dart';
 import 'speed_test_screen.dart';
 import 'ping_screen.dart';
 import 'accounting_reports_screen.dart';
+import 'expenses_screen.dart';
 import 'subscriber_portal_requests_screen.dart';
 import '../services/agent_push_service.dart';
 import '../services/subscriber_portal_service.dart';
@@ -2397,6 +2398,12 @@ class _DashboardScreenState extends State<DashboardScreen>
         Icons.bar_chart_rounded,
         const Color(0xFF6D45E8),
         () => _pushDashboard(const AccountingReportsScreen()),
+      ),
+      (
+        'المصروفات',
+        Icons.receipt_rounded,
+        const Color(0xFFE0364B),
+        () => _pushDashboard(const ExpensesScreen()),
       ),
       (
         'فحص الاتصال',

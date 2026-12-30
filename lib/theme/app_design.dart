@@ -148,20 +148,27 @@ class AppGradientAppBar extends StatelessWidget implements PreferredSizeWidget {
     required this.title,
     this.actions,
     this.centerTitle,
+    this.bottom,
   });
 
   final Widget title;
   final List<Widget>? actions;
   final bool? centerTitle;
 
+  /// تبويبات تحت العنوان، مثل TabBar.
+  final PreferredSizeWidget? bottom;
+
   @override
-  Size get preferredSize => const Size.fromHeight(kToolbarHeight);
+  Size get preferredSize => Size.fromHeight(
+    kToolbarHeight + (bottom?.preferredSize.height ?? 0),
+  );
 
   @override
   Widget build(BuildContext context) => AppBar(
     title: title,
     centerTitle: centerTitle,
     actions: actions,
+    bottom: bottom,
     foregroundColor: Colors.white,
     backgroundColor: AppColors.emeraldDeep,
     surfaceTintColor: Colors.transparent,
