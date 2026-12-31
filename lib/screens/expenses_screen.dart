@@ -50,6 +50,18 @@ class _ExpensesScreenState extends State<ExpensesScreen>
   late DateTime _month = widget.month ?? DateTime.now();
 
   @override
+  void initState() {
+    super.initState();
+    _fillRecurring();
+  }
+
+  Future<void> _fillRecurring() async {
+    if (await AppStore.ensureRecurringExpenses() > 0 && mounted) {
+      setState(() {});
+    }
+  }
+
+  @override
   void dispose() {
     _tabs.dispose();
     super.dispose();
@@ -83,9 +95,53 @@ class _ExpensesScreenState extends State<ExpensesScreen>
     if (result.delete) {
       existing!.deleted = true;
       await _run(() => AppStore.saveExpense(existing), 'حُذف المصروف');
-    } else {
-      await _run(() => AppStore.saveExpense(result.record!), 'حُفظ المصروف');
+      return;
     }
+    final template = recurringTemplateOf(existing);
+    if (result.stop && template != null) {
+      template.end = DateTime(existing!.at.year, existing.at.month);
+      await _run(
+        () => AppStore.saveRecurringExpense(template),
+        'أُوقف التكرار من الشهر القادم',
+      );
+      return;
+    }
+    var record = result.record!;
+    if (result.repeat) {
+      final created = RecurringExpense(
+        id: newBookId(),
+        category: record.category,
+        amount: record.amount,
+        note: record.note,
+        day: record.at.day,
+        start: record.at,
+      );
+      record = ExpenseRecord(
+        id: created.recordIdFor(record.at),
+        category: record.category,
+        amount: record.amount,
+        at: record.at,
+        note: record.note,
+        recurringId: created.id,
+      );
+      await _run(() async {
+        await AppStore.saveRecurringExpense(created);
+        await AppStore.saveExpense(record);
+      }, 'حُفظ المصروف، ويتكرر كل شهر');
+      return;
+    }
+    if (result.applyComing && template != null) {
+      template
+        ..category = record.category
+        ..amount = record.amount
+        ..note = record.note;
+      await _run(() async {
+        await AppStore.saveRecurringExpense(template);
+        await AppStore.saveExpense(record);
+      }, 'حُفظ المصروف وللأشهر القادمة');
+      return;
+    }
+    await _run(() => AppStore.saveExpense(record), 'حُفظ المصروف');
   }
 
   Future<void> _editSale([ItemSaleRecord? existing]) async {
@@ -200,7 +256,24 @@ class _ExpensesScreenState extends State<ExpensesScreen>
                               color: AppColors.red,
                             ),
                           ),
-                          title: Text(e.category.label),
+                          title: Row(
+                            children: [
+                              Flexible(child: Text(e.category.label)),
+                              if (e.recurringId.isNotEmpty) ...[
+                                const SizedBox(width: 6),
+                                Tooltip(
+                                  message: 'مصروف ثابت شهرياً',
+                                  child: Icon(
+                                    Icons.repeat_rounded,
+                                    size: 16,
+                                    color: AppColors.red.withValues(
+                                      alpha: 0.8,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
                           subtitle: Text(
                             [
                               _day(e.at),
@@ -340,11 +413,45 @@ class _EntryList extends StatelessWidget {
 }
 
 class _DialogResult<T> {
-  const _DialogResult.save(T this.record) : delete = false;
-  const _DialogResult.delete() : record = null, delete = true;
+  const _DialogResult.save(
+    T this.record, {
+    this.repeat = false,
+    this.applyComing = false,
+  }) : delete = false,
+       stop = false;
+  const _DialogResult.delete()
+    : record = null,
+      delete = true,
+      repeat = false,
+      applyComing = false,
+      stop = false;
+  const _DialogResult.stop()
+    : record = null,
+      delete = false,
+      repeat = false,
+      applyComing = false,
+      stop = true;
 
   final T? record;
   final bool delete;
+
+  /// مصروف جديد يتكرر كل شهر.
+  final bool repeat;
+
+  /// تعديل شهر من مصروف ثابت يُطبَّق على الأشهر القادمة أيضاً.
+  final bool applyComing;
+
+  /// إيقاف المصروف الثابت بعد هذا الشهر.
+  final bool stop;
+}
+
+/// المصروف الثابت المستمر الذي أضاف هذا السطر، إن وُجد.
+RecurringExpense? recurringTemplateOf(ExpenseRecord? record) {
+  if (record == null || record.recurringId.isEmpty) return null;
+  for (final t in AppStore.recurringExpenses) {
+    if (t.id == record.recurringId && !t.deleted) return t;
+  }
+  return null;
 }
 
 /// يوم مقترح لسطر جديد: اليوم إن كان في الشهر المعروض، وإلا أوله.
@@ -384,6 +491,16 @@ class _ExpenseDialogState extends State<ExpenseDialog> {
   );
   late final _note = TextEditingController(text: widget.existing?.note ?? '');
   late DateTime _at = widget.existing?.at ?? _defaultDay(widget.month);
+  late final RecurringExpense? _template = recurringTemplateOf(widget.existing);
+  bool _repeat = false;
+  bool _applyComing = false;
+
+  bool get _templateRunning {
+    final t = _template;
+    final at = widget.existing?.at;
+    if (t == null || at == null) return false;
+    return t.end == null || t.end!.isAfter(DateTime(at.year, at.month));
+  }
 
   @override
   void dispose() {
@@ -400,8 +517,16 @@ class _ExpenseDialogState extends State<ExpenseDialog> {
       amount: _parseAmount(_amount.text)!,
       at: _at,
       note: _note.text.trim(),
+      recurringId: widget.existing?.recurringId ?? '',
     );
-    Navigator.pop(context, _DialogResult.save(record));
+    Navigator.pop(
+      context,
+      _DialogResult.save(
+        record,
+        repeat: widget.existing == null && _repeat,
+        applyComing: _templateRunning && _applyComing,
+      ),
+    );
   }
 
   @override
@@ -467,6 +592,43 @@ class _ExpenseDialogState extends State<ExpenseDialog> {
               icon: const Icon(Icons.event_rounded),
               label: Text('التاريخ: ${_day(_at)}'),
             ),
+            if (widget.existing == null)
+              SwitchListTile(
+                key: const ValueKey('expense-recurring'),
+                contentPadding: EdgeInsets.zero,
+                value: _repeat,
+                onChanged: (v) => setState(() => _repeat = v),
+                title: const Text('يتكرر كل شهر'),
+                subtitle: const Text(
+                  'مثل الإيجار والرواتب: يُضاف وحده في كل شهر بالمبلغ نفسه',
+                ),
+              ),
+            if (_templateRunning) ...[
+              CheckboxListTile(
+                key: const ValueKey('expense-apply-coming'),
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                value: _applyComing,
+                onChanged: (v) => setState(() => _applyComing = v ?? false),
+                title: const Text('تطبيق التعديل على الأشهر القادمة'),
+              ),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: TextButton.icon(
+                  key: const ValueKey('expense-stop-recurring'),
+                  onPressed: () => Navigator.pop(
+                    context,
+                    const _DialogResult<ExpenseRecord>.stop(),
+                  ),
+                  icon: const Icon(Icons.stop_circle_outlined),
+                  label: const Text('إيقاف التكرار من الشهر القادم'),
+                ),
+              ),
+            ] else if (widget.existing?.recurringId.isNotEmpty ?? false)
+              const Padding(
+                padding: EdgeInsets.only(top: 6),
+                child: Text('مصروف ثابت موقوف: لا يُضاف للأشهر القادمة'),
+              ),
           ],
         ),
       ),

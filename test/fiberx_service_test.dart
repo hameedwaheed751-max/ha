@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:untitled/fiberx_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:untitled/models.dart';
 
 void main() {
   group('PKCE', () {
@@ -92,9 +94,28 @@ void main() {
 
   test('parses billing profiles and drops inactive/deleted', () {
     final json = [
-      {'id': 11, 'name': 'لايت', 'price': 35000, 'radiusProfileId': 11, 'isActive': true},
-      {'id': 12, 'name': 'محذوفة', 'price': 1, 'radiusProfileId': 12, 'isActive': true, 'isDeleted': true},
-      {'id': 13, 'name': 'معطّلة', 'price': 1, 'radiusProfileId': 13, 'isActive': false},
+      {
+        'id': 11,
+        'name': 'لايت',
+        'price': 35000,
+        'radiusProfileId': 11,
+        'isActive': true,
+      },
+      {
+        'id': 12,
+        'name': 'محذوفة',
+        'price': 1,
+        'radiusProfileId': 12,
+        'isActive': true,
+        'isDeleted': true,
+      },
+      {
+        'id': 13,
+        'name': 'معطّلة',
+        'price': 1,
+        'radiusProfileId': 13,
+        'isActive': false,
+      },
     ];
     final plans = parseFiberXPlans(json);
     expect(plans.map((p) => p.name), ['لايت', 'محذوفة', 'معطّلة']);
@@ -203,10 +224,13 @@ void main() {
           }, 200);
         }
         // API: requires Bearer token.
-        final authed = (request.headers['Authorization'] ?? '').contains('tok-abc');
+        final authed = (request.headers['Authorization'] ?? '').contains(
+          'tok-abc',
+        );
         if (path.endsWith('/api/radius/users')) {
           if (!authed) return json('unauthorized', 401);
-          final page = int.tryParse(request.url.queryParameters['page'] ?? '1') ?? 1;
+          final page =
+              int.tryParse(request.url.queryParameters['page'] ?? '1') ?? 1;
           final data = [
             {
               'id': 1000 + page,
@@ -227,6 +251,14 @@ void main() {
             'pagination': {'currentPage': page, 'totalPages': 2},
           }, 200);
         }
+        if (path.endsWith('/api/billingprofile/my')) {
+          if (!authed) return json('unauthorized', 401);
+          return json([
+            {'id': 11, 'radiusProfileId': 3, 'name': 'لايت', 'price': 22000},
+            {'id': 12, 'radiusProfileId': 4, 'name': 'برو', 'price': 28000},
+            {'id': 13, 'name': 'قديمة', 'price': 15000, 'isActive': false},
+          ], 200);
+        }
         if (path.endsWith('/api/RadiusActivation')) {
           if (!authed) return json('unauthorized', 401);
           return json({
@@ -238,6 +270,38 @@ void main() {
         return json('not found', 404);
       });
     }
+
+    test(
+      'FiberX plans join the price table with their company price',
+      () async {
+        TestWidgetsFlutterBinding.ensureInitialized();
+        SharedPreferences.setMockInitialValues({});
+        AppStore.packages
+          ..clear()
+          ..add(PackagePlan(name: 'برو', price: 40000, cost: 26000));
+        final svc = FiberXService(
+          username: user,
+          password: pass,
+          client: buildClient(),
+        );
+        await svc.login();
+        expect(await svc.syncPackages(), 1);
+        svc.dispose();
+
+        final lite = AppStore.packages.firstWhere((p) => p.name == 'لايت');
+        expect(lite.fromFiberx, isTrue);
+        expect(lite.fromSas, isFalse);
+        expect(lite.cost, 22000); // كلفة الشركة مقترحة
+        expect(lite.hasCost, isTrue);
+        expect(lite.hasPrice, isFalse); // سعر البيع يكتبه الوكيل
+        final pro = AppStore.packages.firstWhere((p) => p.name == 'برو');
+        expect(pro.fromFiberx, isTrue);
+        expect(pro.cost, 26000); // ما كتبه الوكيل يبقى
+        expect(pro.price, 40000);
+        expect(AppStore.packages.any((p) => p.name == 'قديمة'), isFalse);
+        AppStore.packages.clear();
+      },
+    );
 
     test('logs in via password grant and pages all subscribers', () async {
       final svc = FiberXService(

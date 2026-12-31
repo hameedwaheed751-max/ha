@@ -1,7 +1,9 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../fiberx_service.dart';
 import '../models.dart';
 import '../services/amount_input.dart';
 import '../sas_api_service.dart';
@@ -91,31 +93,54 @@ class _PackagesScreenState extends State<PackagesScreen> {
 
   Future<void> _syncFromSas() async {
     final accounts = await SasSettings.loadAll();
-    if (accounts.isEmpty) {
+    final fiberx = kIsWeb ? null : await FiberXSettings.load();
+    final hasFiberx = fiberx?.isComplete ?? false;
+    if (accounts.isEmpty && !hasFiberx) {
       _snack('أكمل إعدادات ربط SAS أولاً');
       return;
     }
     if (_dirty) await _save(quiet: true);
     setState(() => _syncing = true);
     try {
-      final before = AppStore.packages.where((p) => p.fromSas).length;
-      var added = 0;
-      for (final settings in accounts) {
-        added += await SasSyncService.syncPackages(
-          SasApiService(settings),
-          // قائمة ساس واحد لا تمثل كل الباقات حين يوجد أكثر من ساس.
-          complete: accounts.length == 1,
+      final messages = <String>[];
+      if (accounts.isNotEmpty) {
+        final before = AppStore.packages.where((p) => p.fromSas).length;
+        var added = 0;
+        for (final settings in accounts) {
+          added += await SasSyncService.syncPackages(
+            SasApiService(settings),
+            // قائمة ساس واحد لا تمثل كل الباقات حين يوجد أكثر من ساس.
+            complete: accounts.length == 1,
+          );
+        }
+        final now = AppStore.packages.where((p) => p.fromSas).length;
+        messages.add(
+          now == 0 && before == 0
+              ? 'تعذرت قراءة باقات الساس'
+              : added == 0
+              ? 'باقات الساس محدّثة ($now باقة)'
+              : 'أُضيفت $added باقة جديدة من الساس، أدخل أسعارها',
         );
       }
-      final now = AppStore.packages.where((p) => p.fromSas).length;
+      if (hasFiberx) {
+        final service = FiberXService.fromSettings(fiberx!);
+        try {
+          await service.login();
+          final added = await service.syncPackages();
+          final now = AppStore.packages.where((p) => p.fromFiberx).length;
+          messages.add(
+            added == 0
+                ? 'باقات فايبر اكس محدّثة ($now باقة)'
+                : 'أُضيفت $added باقة من فايبر اكس، أدخل سعر بيعها',
+          );
+        } catch (error) {
+          messages.add('تعذرت قراءة باقات فايبر اكس');
+        } finally {
+          service.dispose();
+        }
+      }
       if (!mounted) return;
-      _snack(
-        now == 0 && before == 0
-            ? 'تعذرت قراءة باقات الساس'
-            : added == 0
-            ? 'باقات الساس محدّثة ($now باقة)'
-            : 'أُضيفت $added باقة جديدة من الساس، أدخل أسعارها',
-      );
+      _snack(messages.join('\n'));
     } finally {
       if (mounted) setState(() => _syncing = false);
     }
@@ -167,7 +192,11 @@ class _PackagesScreenState extends State<PackagesScreen> {
     final missingCost = !package.hasCost;
     final profit = package.price - package.cost;
     final status = [
-      package.fromSas ? 'من الساس' : 'غير موجودة في الساس',
+      package.fromSas
+          ? 'من الساس'
+          : package.fromFiberx
+          ? 'من فايبر اكس'
+          : 'غير موجودة في الساس',
       if (missingPrice) 'أدخل سعر البيع',
       if (missingCost) 'أدخل كلفة الشراء',
       if (!missingPrice && !missingCost) 'الربح ${moneyText(profit)}',
@@ -203,7 +232,7 @@ class _PackagesScreenState extends State<PackagesScreen> {
                     ],
                   ),
                 ),
-                if (!package.fromSas)
+                if (!package.fromSas && !package.fromFiberx)
                   IconButton(
                     tooltip: 'حذف',
                     icon: const Icon(Icons.delete_rounded, color: Colors.red),
@@ -255,8 +284,15 @@ class _PackagesScreenState extends State<PackagesScreen> {
     final colors = Theme.of(context).colorScheme;
     final sas = AppStore.packages.where((p) => p.fromSas).toList()
       ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
-    final others = AppStore.packages.where((p) => !p.fromSas).toList();
-    final unpriced = sas.where((p) => !p.hasPrice).length;
+    final fiberx =
+        AppStore.packages.where((p) => !p.fromSas && p.fromFiberx).toList()
+          ..sort(
+            (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
+          );
+    final others = AppStore.packages
+        .where((p) => !p.fromSas && !p.fromFiberx)
+        .toList();
+    final unpriced = [...sas, ...fiberx].where((p) => !p.hasPrice).length;
     final uncosted = AppStore.packages.where((p) => !p.hasCost).length;
 
     return PopScope(
@@ -274,7 +310,7 @@ class _PackagesScreenState extends State<PackagesScreen> {
             centerTitle: true,
             actions: [
               IconButton(
-                tooltip: 'جلب الباقات من الساس',
+                tooltip: 'جلب الباقات من الساس وفايبر اكس',
                 onPressed: _syncing ? null : _syncFromSas,
                 icon: _syncing
                     ? const SizedBox(
@@ -308,7 +344,7 @@ class _PackagesScreenState extends State<PackagesScreen> {
                   padding: const EdgeInsets.fromLTRB(12, 12, 12, 88),
                   children: [
                     Text(
-                      'تُضاف باقات الساس تلقائياً عند كل مزامنة. اكتب لكل '
+                      'تُضاف باقات الساس وفايبر اكس تلقائياً عند كل مزامنة. اكتب لكل '
                       'باقة كلفة شرائها من الشركة وسعر بيعها للمشترك: سعر '
                       'البيع يُقترح عند التفعيل، والفرق بينهما هو الربح في '
                       'التقرير الحسابي. يُحفظ تلقائياً.',
@@ -338,6 +374,15 @@ class _PackagesScreenState extends State<PackagesScreen> {
                       ),
                       const SizedBox(height: 4),
                       for (final package in sas) _tile(package, colors),
+                    ],
+                    if (fiberx.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        'باقات فايبر اكس (${fiberx.length})',
+                        style: Theme.of(context).textTheme.titleSmall,
+                      ),
+                      const SizedBox(height: 4),
+                      for (final package in fiberx) _tile(package, colors),
                     ],
                     if (others.isNotEmpty) ...[
                       const SizedBox(height: 12),

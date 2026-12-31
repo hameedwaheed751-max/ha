@@ -40,6 +40,7 @@ class ExpenseRecord {
     required this.at,
     this.note = '',
     this.deleted = false,
+    this.recurringId = '',
   });
 
   final String id;
@@ -49,6 +50,9 @@ class ExpenseRecord {
   String note;
   bool deleted;
 
+  /// المصروف الثابت الذي أضاف هذا الشهر، أو فارغ لمصروف عادي.
+  final String recurringId;
+
   Map<String, dynamic> toJson() => {
     'id': id,
     'category': category.value,
@@ -56,6 +60,7 @@ class ExpenseRecord {
     'at': at.toIso8601String(),
     if (note.isNotEmpty) 'note': note,
     if (deleted) 'deleted': true,
+    if (recurringId.isNotEmpty) 'rec': recurringId,
   };
 
   factory ExpenseRecord.fromJson(Map<String, dynamic> json) => ExpenseRecord(
@@ -65,7 +70,94 @@ class ExpenseRecord {
     at: _date(json['at']),
     note: '${json['note'] ?? ''}',
     deleted: json['deleted'] == true,
+    recurringId: '${json['rec'] ?? ''}',
   );
+}
+
+/// مصروف ثابت (إيجار، راتب...) يُضاف وحده في كل شهر من بدايته حتى إيقافه.
+class RecurringExpense {
+  RecurringExpense({
+    required this.id,
+    required this.category,
+    required this.amount,
+    required this.day,
+    required DateTime start,
+    DateTime? end,
+    this.note = '',
+    this.deleted = false,
+  }) : start = DateTime(start.year, start.month),
+       end = end == null ? null : DateTime(end.year, end.month);
+
+  final String id;
+  ExpenseCategory category;
+  double amount;
+  String note;
+
+  /// يوم الشهر الذي يُسجَّل فيه؛ يُقصَّر في الأشهر الأقصر.
+  int day;
+
+  /// أول شهر، وآخر شهر عند الإيقاف (null: مستمر).
+  DateTime start;
+  DateTime? end;
+  bool deleted;
+
+  /// معرّف ثابت لكل شهر حتى لا يتكرر المصروف بين الأجهزة.
+  String recordIdFor(DateTime month) =>
+      'rec_${id}_${month.year}${month.month.toString().padLeft(2, '0')}';
+
+  ExpenseRecord recordFor(DateTime month) {
+    final lastDay = DateTime(month.year, month.month + 1, 0).day;
+    return ExpenseRecord(
+      id: recordIdFor(month),
+      category: category,
+      amount: amount,
+      at: DateTime(month.year, month.month, day.clamp(1, lastDay), 12),
+      note: note,
+      recurringId: id,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'category': category.value,
+    'amount': amount,
+    'day': day,
+    'start': start.toIso8601String(),
+    if (end != null) 'end': end!.toIso8601String(),
+    if (note.isNotEmpty) 'note': note,
+    if (deleted) 'deleted': true,
+  };
+
+  factory RecurringExpense.fromJson(Map<String, dynamic> json) =>
+      RecurringExpense(
+        id: '${json['id'] ?? ''}',
+        category: ExpenseCategory.fromValue(json['category']?.toString()),
+        amount: _number(json['amount']),
+        day: _number(json['day']).round().clamp(1, 31),
+        start: _date(json['start']),
+        end: json['end'] == null ? null : _date(json['end']),
+        note: '${json['note'] ?? ''}',
+        deleted: json['deleted'] == true,
+      );
+}
+
+/// مصروفات الأشهر المستحقة التي لم تُسجَّل بعد، من بداية كل قالب حتى [now].
+/// [existingIds] يشمل المحذوف أيضاً، فالشهر المحذوف لا يعود.
+List<ExpenseRecord> dueRecurringRecords(
+  Iterable<RecurringExpense> templates,
+  Set<String> existingIds,
+  DateTime now,
+) {
+  final due = <ExpenseRecord>[];
+  final current = DateTime(now.year, now.month);
+  for (final t in templates) {
+    if (t.deleted || t.id.isEmpty) continue;
+    final last = t.end != null && t.end!.isBefore(current) ? t.end! : current;
+    for (var m = t.start; !m.isAfter(last); m = DateTime(m.year, m.month + 1)) {
+      if (!existingIds.contains(t.recordIdFor(m))) due.add(t.recordFor(m));
+    }
+  }
+  return due;
 }
 
 /// بيع جهاز أو مادة: لمشترك على حسابه، أو بيع مباشر لأي زبون.

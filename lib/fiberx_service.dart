@@ -672,8 +672,9 @@ class FiberXService {
   Uri _api(String path, [Map<String, dynamic>? query]) {
     final clean = path.startsWith('/') ? path : '/$path';
     final q = query?.map((k, v) => MapEntry(k, '$v'));
-    return Uri.parse('${FiberXEndpoints.apiBase}$clean')
-        .replace(queryParameters: q);
+    return Uri.parse(
+      '${FiberXEndpoints.apiBase}$clean',
+    ).replace(queryParameters: q);
   }
 
   /// صفحة واحدة من مشتركي الوكيل (مع بحث اختياري).
@@ -765,7 +766,9 @@ class FiberXService {
         statusCode: response.statusCode,
       );
     }
-    return parseFiberXPlans(_decode(response.body)).where((p) => p.isActive).toList();
+    return parseFiberXPlans(
+      _decode(response.body),
+    ).where((p) => p.isActive).toList();
   }
 
   /// تفعيل/تجديد/تغيير باقة. durationDays يُحسب افتراضياً 30 يوماً، و
@@ -780,7 +783,8 @@ class FiberXService {
     _guardWeb();
     await _ensureToken();
     final now = DateTime.now();
-    final base = (subscriber.expiration != null && subscriber.expiration!.isAfter(now))
+    final base =
+        (subscriber.expiration != null && subscriber.expiration!.isAfter(now))
         ? subscriber.expiration!
         : now;
     final nextExpire = base.add(Duration(days: durationDays));
@@ -813,6 +817,16 @@ class FiberXService {
     return parseActivationResult(_decode(response.body));
   }
 
+  /// يجلب باقات فايبر اكس إلى جدول الأسعار ويرجع عدد الجديدة منها.
+  Future<int> syncPackages({bool save = true}) async {
+    final plans = await fetchPlans();
+    final added = AppStore.mergeFiberxPackages([
+      for (final plan in plans) (name: plan.name, price: plan.price),
+    ]);
+    if (save && plans.isNotEmpty) await AppStore.save();
+    return added;
+  }
+
   /// مزامنة مشتركي فايبر اكس المحفوظين إلى قائمة التطبيق (نمط FTTH/إيرثلنك).
   static Future<int?> syncSaved() async {
     final settings = await FiberXSettings.load();
@@ -821,7 +835,13 @@ class FiberXService {
     try {
       await service.login();
       final users = await service.fetchSubscribers();
-      return await service.syncSubscribers(users);
+      final changed = await service.syncSubscribers(users);
+      try {
+        await service.syncPackages();
+      } catch (error) {
+        debugPrint('[FiberX] packages sync failed: $error');
+      }
+      return changed;
     } finally {
       service.dispose();
     }

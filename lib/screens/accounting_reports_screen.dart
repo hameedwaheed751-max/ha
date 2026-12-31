@@ -110,6 +110,18 @@ class _AccountingReportsScreenState extends State<AccountingReportsScreen> {
     return '${d.year}/${two(d.month)}/${two(d.day)}';
   }
 
+  @override
+  void initState() {
+    super.initState();
+    _fillRecurring();
+  }
+
+  Future<void> _fillRecurring() async {
+    if (await AppStore.ensureRecurringExpenses() > 0 && mounted) {
+      setState(() {});
+    }
+  }
+
   void _changeMonth(int offset) =>
       setState(() => _month = DateTime(_month.year, _month.month + offset));
 
