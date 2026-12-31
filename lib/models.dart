@@ -1671,6 +1671,7 @@ class AppStore {
   static const String accountingActivationsKey = 'accountingActivations';
   static const String expensesKey = 'expenses';
   static const String itemSalesKey = 'itemSales';
+  static const String recurringExpensesKey = 'recurringExpenses';
   static String? _loadedUid;
   static const String localDataOwnerKey = 'localDataOwnerUid';
   static bool _remoteLoadConfirmed = false;
@@ -1687,6 +1688,7 @@ class AppStore {
   static final List<DailyTaskEvent> dailyTaskEvents = [];
   static final List<AccountingActivationRecord> accountingActivations = [];
   static final List<ExpenseRecord> expenses = [];
+  static final List<RecurringExpense> recurringExpenses = [];
   static final List<ItemSaleRecord> itemSales = [];
   static String agentFirstName = '';
   static String agentLastName = '';
@@ -2284,6 +2286,7 @@ class AppStore {
       await _persistAccountingLocally(p);
       applyExpensesPayload(agentData[expensesKey]);
       applyItemSalesPayload(agentData[itemSalesKey]);
+      applyRecurringExpensesPayload(agentData[recurringExpensesKey]);
       await _persistBookLocally(p);
       _remoteLoadConfirmed = true;
     } catch (e) {
@@ -2424,6 +2427,7 @@ class AppStore {
     accountingActivations.clear();
     expenses.clear();
     itemSales.clear();
+    recurringExpenses.clear();
 
     messageTemplates.clear();
     messageTemplates['activation'] = activationTemplate;
@@ -2553,6 +2557,7 @@ class AppStore {
     await p.remove(_localAccountingKey(accountingActivationsKey));
     await p.remove(_localAccountingKey(expensesKey));
     await p.remove(_localAccountingKey(itemSalesKey));
+    await p.remove(_localAccountingKey(recurringExpensesKey));
     await p.remove(_localAccountingKey('accountingBalanceAdditions'));
     const secureStorage = FlutterSecureStorage();
     for (final key in [
@@ -3444,6 +3449,8 @@ class AppStore {
           '$expensesKey/${record.id}': record.toJson(),
         for (final record in itemSales)
           '$itemSalesKey/${record.id}': record.toJson(),
+        for (final template in recurringExpenses)
+          '$recurringExpensesKey/${template.id}': template.toJson(),
       };
       if (lastSasSync != null) {
         storePatch['settings/lastSasSync'] = lastSasSync!.toIso8601String();
@@ -3648,6 +3655,7 @@ class AppStore {
           await _persistAccountingLocally(p);
           applyExpensesPayload(agentData[expensesKey]);
           applyItemSalesPayload(agentData[itemSalesKey]);
+          applyRecurringExpensesPayload(agentData[recurringExpensesKey]);
           await _persistBookLocally(p);
           _remoteLoadConfirmed = true;
           debugPrint('Realtime agent data updated');
@@ -4194,9 +4202,22 @@ class AppStore {
     (record) => record.at,
   );
 
+  static void applyRecurringExpensesPayload(dynamic payload) => _mergeById(
+    recurringExpenses,
+    payload,
+    RecurringExpense.fromJson,
+    (template) => template.id,
+    (template) => template.start,
+  );
+
+  @visibleForTesting
+  static Future<void> loadBookForTest() async =>
+      _loadBookLocally(await SharedPreferences.getInstance());
+
   static void _loadBookLocally(SharedPreferences preferences) {
     expenses.clear();
     itemSales.clear();
+    recurringExpenses.clear();
     Map<String, dynamic> read(String key) {
       try {
         final decoded = jsonDecode(
@@ -4210,6 +4231,7 @@ class AppStore {
 
     applyExpensesPayload(read(expensesKey));
     applyItemSalesPayload(read(itemSalesKey));
+    applyRecurringExpensesPayload(read(recurringExpensesKey));
   }
 
   static Future<void> _persistBookLocally(SharedPreferences preferences) async {
@@ -4221,6 +4243,52 @@ class AppStore {
       _localAccountingKey(itemSalesKey),
       jsonEncode({for (final r in itemSales) r.id: r.toJson()}),
     );
+    await preferences.setString(
+      _localAccountingKey(recurringExpensesKey),
+      jsonEncode({for (final r in recurringExpenses) r.id: r.toJson()}),
+    );
+  }
+
+  /// يحفظ مصروفاً ثابتاً (جديداً أو معدلاً أو موقوفاً).
+  static Future<void> saveRecurringExpense(RecurringExpense template) async {
+    recurringExpenses
+      ..removeWhere((existing) => existing.id == template.id)
+      ..add(template);
+    await _persistBookLocally(await SharedPreferences.getInstance());
+    if (_isLoggedIn) {
+      await _agentRef
+          .child('$recurringExpensesKey/${template.id}')
+          .set(template.toJson())
+          .timeout(const Duration(seconds: 10));
+    }
+  }
+
+  /// يضيف مصروفات الأشهر المستحقة من المصروفات الثابتة ويعيد عددها.
+  /// لا يعمل قبل وصول بيانات السحابة، حتى لا يعيد شهراً حُذف من جهاز آخر.
+  static Future<int> ensureRecurringExpenses({DateTime? now}) async {
+    if (_isLoggedIn && !_remoteLoadConfirmed) return 0;
+    final due = dueRecurringRecords(
+      recurringExpenses,
+      {for (final e in expenses) e.id},
+      now ?? DateTime.now(),
+    );
+    if (due.isEmpty) return 0;
+    expenses
+      ..addAll(due)
+      ..sort((a, b) => b.at.compareTo(a.at));
+    await _persistBookLocally(await SharedPreferences.getInstance());
+    if (_isLoggedIn) {
+      try {
+        await _agentRef
+            .update({
+              for (final r in due) '$expensesKey/${r.id}': r.toJson(),
+            })
+            .timeout(const Duration(seconds: 10));
+      } catch (e) {
+        debugPrint('Recurring expenses sync failed: $e');
+      }
+    }
+    return due.length;
   }
 
   /// يحفظ مصروفاً جديداً أو معدلاً أو محذوفاً، محلياً ثم في السحابة.

@@ -28,7 +28,9 @@ class ManagerGroup {
     this.manager,
     this.label,
     required DateTime now,
-  }) : active = subscribers.where((s) => s.isActive).length,
+  }) : active = subscribers
+           .where((s) => s.active && !s.disabled && !s.endDate.isBefore(now))
+           .length,
        expiringSoon = subscribers
            .where((s) => !s.disabled && s.endsWithinDays(3, now))
            .length,
