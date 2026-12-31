@@ -61,10 +61,10 @@ extension _DashboardHome on _DashboardScreenState {
   String _initialOf(String name) =>
       name.trim().isEmpty ? 'م' : name.trim().characters.first;
 
-  /// ربح تفعيلات الساس (دون FTTH) في يوم أو شهر، كما في التقارير الحسابية.
+  /// ربح كل التفعيلات ومنها FTTH في يوم أو شهر، كما في التقارير الحسابية.
   double _profitWhere(bool Function(DateTime at) inRange) => AppStore
       .accountingActivations
-      .where((r) => inRange(r.at.toLocal()) && !isFtthActivation(r))
+      .where((r) => inRange(r.at.toLocal()))
       .fold<double>(0, (sum, r) => sum + r.profit);
 
   // ───────────────────────── الرأس ─────────────────────────

@@ -334,14 +334,16 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
     );
   }
 
-  /// يسجل بيع الاشتراك والواصل بعد نجاح التفعيل في SAS.
+  /// يسجل بيع الاشتراك والواصل بعد نجاح التفعيل. الكلفة من جدول الأسعار
+  /// الذي يكتبه الوكيل، وصفر حين يدفع المشترك للشركة من رصيده.
   Future<({double collected, InvoiceRecord? invoice})> _recordActivationSale(
     Subscriber s, {
     required ActivationPayment payment,
-    required double sasDeduction,
+    bool chargedToAgent = true,
     required DateTime at,
     required String note,
   }) async {
+    final cost = chargedToAgent ? AppStore.packageCostFor(s.packageDisplay) : 0.0;
     if (payment.alreadyRecorded) {
       final merged = AppStore.mergeRecordedSaleIntoActivation(s);
       await AppStore.addAccountingActivation(
@@ -350,7 +352,7 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
           subscriberName: s.name,
           packageName: s.packageDisplay,
           saleAmount: merged,
-          sasDeduction: sasDeduction,
+          sasDeduction: cost,
           at: at,
           source: s.source,
         ),
@@ -395,7 +397,7 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
         subscriberName: s.name,
         packageName: s.packageDisplay,
         saleAmount: payment.saleAmount,
-        sasDeduction: sasDeduction,
+        sasDeduction: cost,
         at: at,
         source: s.source,
       ),
@@ -484,45 +486,6 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
         note: note,
       ),
     );
-  }
-
-  double _toNum(dynamic value) {
-    if (value is num) return value.toDouble();
-    return double.tryParse(
-          (value ?? '').toString().replaceAll(',', '').trim(),
-        ) ??
-        0;
-  }
-
-  double _activationReceivedAmount(dynamic response) {
-    if (response is Map) {
-      for (final key in const [
-        '_sas_deduction_amount',
-        'required_amount',
-        'amount',
-        'user_price',
-        'price',
-        'total',
-      ]) {
-        final v = _toNum(response[key]);
-        if (v > 0) return v;
-      }
-      final data = response['data'];
-      if (data is Map) {
-        for (final key in const [
-          '_sas_deduction_amount',
-          'required_amount',
-          'amount',
-          'user_price',
-          'price',
-          'total',
-        ]) {
-          final v = _toNum(data[key]);
-          if (v > 0) return v;
-        }
-      }
-    }
-    return 0;
   }
 
   Future<void> whatsapp(Subscriber s, {String? message}) async {
@@ -840,7 +803,6 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
     final sale = await _recordActivationSale(
       s,
       payment: payment,
-      sasDeduction: 0,
       at: at,
       note: 'تفعيل إيرثلنك',
     );
@@ -1072,7 +1034,6 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
     final sale = await _recordActivationSale(
       s,
       payment: payment,
-      sasDeduction: (result.totalCharged ?? 0).toDouble(),
       at: at,
       note: 'تفعيل فايبر اكس',
     );
@@ -1360,9 +1321,7 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
       s,
       payment: payment,
       // رصيد المشترك لا يُخصم من الوكيل.
-      sasDeduction: pending.method == FtthPaymentMethod.customerWallet
-          ? 0
-          : pending.price,
+      chargedToAgent: pending.method != FtthPaymentMethod.customerWallet,
       at: at,
       note: 'تفعيل FTTH — ${pending.method.label}',
     );
@@ -1556,7 +1515,6 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
       s.disabled = false;
       s.points++;
 
-      final activationAmount = _activationReceivedAmount(activationResponse);
       final activatedAt =
           SasSyncService.activationDateFromSas(userData) ??
           SasSyncService.activationDateFromSas(activationResponse) ??
@@ -1568,7 +1526,6 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
       final sale = await _recordActivationSale(
         s,
         payment: activationPayment,
-        sasDeduction: activationAmount,
         at: recordedAt,
         note: 'تفعيل من قائمة المشتركين',
       );
@@ -2651,14 +2608,10 @@ class _SubscribersScreenState extends State<SubscribersScreen> {
 
           SasSyncService.applyUserSnapshot(s, userData);
 
-          final activationAmount = _activationReceivedAmount(
-            activationResponse,
-          );
           final sale = await _recordActivationSale(
             s,
             payment: activationPayment,
-            sasDeduction: activationAmount,
-            at: recordedAt,
+                at: recordedAt,
             note: 'تفعيل بعد تغيير الباقة',
           );
           await AppStore.save();

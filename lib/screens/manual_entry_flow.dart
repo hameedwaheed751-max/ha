@@ -9,6 +9,7 @@ typedef ManualEntryResult = ({
   String category,
   double amount,
   double paid,
+  double cost,
   String description,
 });
 
@@ -27,6 +28,7 @@ class _ManualEntryDialogState extends State<ManualEntryDialog> {
   final _descriptionController = TextEditingController();
   final _amountController = TextEditingController();
   final _paidController = TextEditingController(text: '0');
+  final _costController = TextEditingController();
   String _category = DailyTaskEvent.manualDebtCategory;
 
   bool get _isPurchase => _category == DailyTaskEvent.purchaseCategory;
@@ -36,6 +38,7 @@ class _ManualEntryDialogState extends State<ManualEntryDialog> {
     _descriptionController.dispose();
     _amountController.dispose();
     _paidController.dispose();
+    _costController.dispose();
     super.dispose();
   }
 
@@ -54,6 +57,7 @@ class _ManualEntryDialogState extends State<ManualEntryDialog> {
       category: _category,
       amount: _parseAmount(_amountController.text)!,
       paid: _isPurchase ? _parseAmount(_paidController.text)! : 0.0,
+      cost: _isPurchase ? (_parseAmount(_costController.text) ?? 0) : 0.0,
       description: _descriptionController.text.trim(),
     );
     Navigator.pop(context, result);
@@ -108,8 +112,8 @@ class _ManualEntryDialogState extends State<ManualEntryDialog> {
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),
-                decoration: const InputDecoration(
-                  labelText: 'المبلغ',
+                decoration: InputDecoration(
+                  labelText: _isPurchase ? 'سعر البيع' : 'المبلغ',
                   border: OutlineInputBorder(),
                 ),
                 validator: (value) {
@@ -121,6 +125,27 @@ class _ManualEntryDialogState extends State<ManualEntryDialog> {
                 },
               ),
               if (_isPurchase) ...[
+                const SizedBox(height: 10),
+                TextFormField(
+                  key: const ValueKey('purchase-cost'),
+                  controller: _costController,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  decoration: const InputDecoration(
+                    labelText: 'كلفة الشراء',
+                    helperText: 'بكم اشتريته؛ منها يُحسب الربح في التقرير',
+                    border: OutlineInputBorder(),
+                  ),
+                  validator: (value) {
+                    if ((value ?? '').trim().isEmpty) return null;
+                    final cost = _parseAmount(value!);
+                    if (cost == null || !cost.isFinite || cost < 0) {
+                      return 'أدخل كلفة صحيحة أو اتركها فارغة';
+                    }
+                    return null;
+                  },
+                ),
                 const SizedBox(height: 10),
                 TextFormField(
                   controller: _paidController,
@@ -218,6 +243,24 @@ Future<void> recordManualEntry(BuildContext context, Subscriber s) async {
       ),
       persist: false,
     );
+  }
+  if (entry.category == DailyTaskEvent.purchaseCategory) {
+    // يدخل في «الأجهزة والمواد» بالتقرير؛ يُحفظ مع save التالي إن تعذر الآن.
+    try {
+      await AppStore.saveItemSale(
+        ItemSaleRecord(
+          id: newBookId(),
+          item: entry.description,
+          cost: entry.cost,
+          price: entry.amount,
+          at: now,
+          buyer: s.name,
+          subscriberUser: s.user,
+        ),
+      );
+    } catch (error) {
+      debugPrint('Item sale sync failed: $error');
+    }
   }
   await AppStore.save();
 

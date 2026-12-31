@@ -211,6 +211,7 @@ void main() {
     expect(month.latestBalance, 278000);
   });
 
+
   test('SAS financial pages read nested pagination metadata', () {
     final page = SasApiService.parseFinancialReportResponse(
       {

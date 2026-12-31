@@ -1,13 +1,14 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../models.dart';
+import '../services/amount_input.dart';
 import '../sas_api_service.dart';
 import '../sas_sync_service.dart';
 
-/// باقات الساس تُضاف تلقائياً عند المزامنة، والوكيل يُدخل سعر كل باقة يدوياً.
+/// باقات الساس تُضاف تلقائياً عند المزامنة، والوكيل يُدخل كلفة شراء كل باقة
+/// وسعر بيعها يدوياً؛ منهما يُحسب الربح في التقرير الحسابي.
 class PackagesScreen extends StatefulWidget {
   const PackagesScreen({super.key});
 
@@ -17,6 +18,7 @@ class PackagesScreen extends StatefulWidget {
 
 class _PackagesScreenState extends State<PackagesScreen> {
   final _priceControllers = <PackagePlan, TextEditingController>{};
+  final _costControllers = <PackagePlan, TextEditingController>{};
   bool _dirty = false;
   bool _saving = false;
   bool _syncing = false;
@@ -26,7 +28,10 @@ class _PackagesScreenState extends State<PackagesScreen> {
   void dispose() {
     _autoSave?.cancel();
     if (_dirty) unawaited(AppStore.save());
-    for (final controller in _priceControllers.values) {
+    for (final controller in [
+      ..._priceControllers.values,
+      ..._costControllers.values,
+    ]) {
       controller.dispose();
     }
     super.dispose();
@@ -36,7 +41,16 @@ class _PackagesScreenState extends State<PackagesScreen> {
     return _priceControllers.putIfAbsent(
       package,
       () => TextEditingController(
-        text: package.price > 0 ? package.price.toStringAsFixed(0) : '',
+        text: package.hasPrice ? formatGroupedAmount(package.price) : '',
+      ),
+    );
+  }
+
+  TextEditingController _costController(PackagePlan package) {
+    return _costControllers.putIfAbsent(
+      package,
+      () => TextEditingController(
+        text: package.hasCost ? formatGroupedAmount(package.cost) : '',
       ),
     );
   }
@@ -110,78 +124,126 @@ class _PackagesScreenState extends State<PackagesScreen> {
   Future<void> _delete(PackagePlan package) async {
     AppStore.removePackage(package);
     _priceControllers.remove(package)?.dispose();
+    _costControllers.remove(package)?.dispose();
     await _save(quiet: true);
   }
 
+  Widget _amountField({
+    required Key key,
+    required TextEditingController controller,
+    required String label,
+    required bool missing,
+    required ColorScheme colors,
+    required void Function(double? value) onChanged,
+  }) {
+    return TextField(
+      key: key,
+      controller: controller,
+      keyboardType: TextInputType.number,
+      inputFormatters: const [GroupedAmountFormatter()],
+      textAlign: TextAlign.center,
+      decoration: InputDecoration(
+        isDense: true,
+        labelText: label,
+        suffixText: 'د.ع',
+        border: const OutlineInputBorder(),
+        enabledBorder: missing
+            ? OutlineInputBorder(borderSide: BorderSide(color: colors.error))
+            : null,
+      ),
+      onChanged: (value) {
+        setState(() {
+          onChanged(parseGroupedAmount(value));
+          _dirty = true;
+        });
+        _scheduleSave();
+      },
+      onSubmitted: (_) => _save(quiet: true),
+    );
+  }
+
   Widget _tile(PackagePlan package, ColorScheme colors) {
-    final missingPrice = package.price <= 0;
+    final missingPrice = !package.hasPrice;
+    final missingCost = !package.hasCost;
+    final profit = package.price - package.cost;
+    final status = [
+      package.fromSas ? 'من الساس' : 'غير موجودة في الساس',
+      if (missingPrice) 'أدخل سعر البيع',
+      if (missingCost) 'أدخل كلفة الشراء',
+      if (!missingPrice && !missingCost) 'الربح ${moneyText(profit)}',
+    ].join(' — ');
     return Card(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
-        child: Row(
+        padding: const EdgeInsets.fromLTRB(12, 8, 4, 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    package.name,
-                    style: const TextStyle(fontWeight: FontWeight.bold),
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        package.name,
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        status,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: missingPrice || missingCost
+                              ? colors.error
+                              : profit < 0
+                              ? colors.error
+                              : colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    package.fromSas
-                        ? (missingPrice ? 'من الساس — أدخل السعر' : 'من الساس')
-                        : 'غير موجودة في الساس',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: package.fromSas && missingPrice
-                          ? colors.error
-                          : colors.onSurfaceVariant,
+                ),
+                if (!package.fromSas)
+                  IconButton(
+                    tooltip: 'حذف',
+                    icon: const Icon(Icons.delete_rounded, color: Colors.red),
+                    onPressed: () => _delete(package),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Padding(
+              padding: const EdgeInsetsDirectional.only(end: 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: _amountField(
+                      key: ValueKey('cost-${package.name}'),
+                      controller: _costController(package),
+                      label: 'كلفة الشراء',
+                      missing: missingCost,
+                      colors: colors,
+                      onChanged: (value) => package
+                        ..cost = value ?? 0
+                        ..hasCost = value != null,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _amountField(
+                      key: ValueKey('price-${package.name}'),
+                      controller: _priceController(package),
+                      label: 'سعر البيع',
+                      missing: missingPrice,
+                      colors: colors,
+                      onChanged: (value) => package
+                        ..price = value ?? 0
+                        ..hasPrice = value != null,
                     ),
                   ),
                 ],
               ),
             ),
-            SizedBox(
-              width: 130,
-              child: TextField(
-                controller: _priceController(package),
-                keyboardType: TextInputType.number,
-                inputFormatters: [
-                  const _WesternDigitsFormatter(),
-                  FilteringTextInputFormatter.digitsOnly,
-                ],
-                textAlign: TextAlign.center,
-                decoration: InputDecoration(
-                  isDense: true,
-                  hintText: 'السعر',
-                  suffixText: 'د.ع',
-                  border: const OutlineInputBorder(),
-                  enabledBorder: missingPrice
-                      ? OutlineInputBorder(
-                          borderSide: BorderSide(color: colors.error),
-                        )
-                      : null,
-                ),
-                onChanged: (value) {
-                  setState(() {
-                    package.price = double.tryParse(value) ?? 0;
-                    _dirty = true;
-                  });
-                  _scheduleSave();
-                },
-                onSubmitted: (_) => _save(quiet: true),
-              ),
-            ),
-            if (!package.fromSas)
-              IconButton(
-                tooltip: 'حذف',
-                icon: const Icon(Icons.delete_rounded, color: Colors.red),
-                onPressed: () => _delete(package),
-              )
-            else
-              const SizedBox(width: 8),
           ],
         ),
       ),
@@ -194,7 +256,8 @@ class _PackagesScreenState extends State<PackagesScreen> {
     final sas = AppStore.packages.where((p) => p.fromSas).toList()
       ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
     final others = AppStore.packages.where((p) => !p.fromSas).toList();
-    final unpriced = sas.where((p) => p.price <= 0).length;
+    final unpriced = sas.where((p) => !p.hasPrice).length;
+    final uncosted = AppStore.packages.where((p) => !p.hasCost).length;
 
     return PopScope(
       canPop: !_dirty,
@@ -245,9 +308,10 @@ class _PackagesScreenState extends State<PackagesScreen> {
                   padding: const EdgeInsets.fromLTRB(12, 12, 12, 88),
                   children: [
                     Text(
-                      'تُضاف باقات الساس تلقائياً عند كل مزامنة. السعر الذي '
-                      'تُدخله هو سعر البيع للمشترك ويُقترح عند التفعيل، '
-                      'ويُحفظ تلقائياً.',
+                      'تُضاف باقات الساس تلقائياً عند كل مزامنة. اكتب لكل '
+                      'باقة كلفة شرائها من الشركة وسعر بيعها للمشترك: سعر '
+                      'البيع يُقترح عند التفعيل، والفرق بينهما هو الربح في '
+                      'التقرير الحسابي. يُحفظ تلقائياً.',
                       style: TextStyle(color: colors.onSurfaceVariant),
                     ),
                     if (unpriced > 0)
@@ -255,6 +319,14 @@ class _PackagesScreenState extends State<PackagesScreen> {
                         padding: const EdgeInsets.only(top: 6),
                         child: Text(
                           '$unpriced باقة بدون سعر',
+                          style: TextStyle(color: colors.error),
+                        ),
+                      ),
+                    if (uncosted > 0)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Text(
+                          '$uncosted باقة بدون كلفة شراء: ربحها لا يُحسب صحيحاً',
                           style: TextStyle(color: colors.error),
                         ),
                       ),
@@ -285,27 +357,3 @@ class _PackagesScreenState extends State<PackagesScreen> {
 }
 
 /// يحوّل الأرقام العربية والفارسية إلى إنجليزية حتى لا يمسحها فلتر الأرقام.
-class _WesternDigitsFormatter extends TextInputFormatter {
-  const _WesternDigitsFormatter();
-
-  @override
-  TextEditingValue formatEditUpdate(
-    TextEditingValue oldValue,
-    TextEditingValue newValue,
-  ) {
-    const arabic = '٠١٢٣٤٥٦٧٨٩';
-    const persian = '۰۱۲۳۴۵۶۷۸۹';
-    final buffer = StringBuffer();
-    for (final char in newValue.text.split('')) {
-      final a = arabic.indexOf(char);
-      final f = persian.indexOf(char);
-      buffer.write(a >= 0 ? '$a' : (f >= 0 ? '$f' : char));
-    }
-    final text = buffer.toString();
-    if (text == newValue.text) return newValue;
-    return TextEditingValue(
-      text: text,
-      selection: TextSelection.collapsed(offset: text.length),
-    );
-  }
-}

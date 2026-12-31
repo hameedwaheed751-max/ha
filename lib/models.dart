@@ -1,3 +1,5 @@
+export 'services/bookkeeping.dart';
+
 import 'dart:convert';
 import 'dart:math';
 import 'package:flutter/foundation.dart';
@@ -6,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:image_picker/image_picker.dart';
+import 'services/bookkeeping.dart';
 import 'services/login_help.dart' show authErrorMessage;
 import 'services/user_role_service.dart';
 import 'services/product_service.dart'
@@ -1528,22 +1531,43 @@ class Subscriber {
 }
 
 class PackagePlan {
-  PackagePlan({required this.name, required this.price, this.fromSas = false});
+  PackagePlan({
+    required this.name,
+    required this.price,
+    this.cost = 0,
+    this.fromSas = false,
+    bool? hasPrice,
+    bool? hasCost,
+  }) : hasPrice = hasPrice ?? price > 0,
+       hasCost = hasCost ?? cost > 0;
   String name;
   double price;
+
+  /// كلفة شراء الباقة من الشركة كما يكتبها الوكيل؛ منها يُحسب الربح.
+  double cost;
 
   /// الباقة موجودة في الساس حسب آخر مزامنة: اسمها من الساس وسعرها يدوي.
   bool fromSas;
 
+  /// كتب الوكيل سعر البيع أو الكلفة ولو كان صفراً؛ الخانة الفارغة تعني «بلا سعر».
+  bool hasPrice;
+  bool hasCost;
+
   Map<String, dynamic> toJson() => {
     'name': name,
     'price': price,
+    if (hasPrice && price <= 0) 'priceSet': true,
+    if (hasCost) 'cost': cost,
     if (fromSas) 'sas': true,
   };
   factory PackagePlan.fromJson(Map<String, dynamic> j) => PackagePlan(
     name: (j['name'] ?? '').toString(),
     price: (j['price'] is num ? j['price'] as num : 0).toDouble(),
+    cost: (j['cost'] is num ? j['cost'] as num : 0).toDouble(),
     fromSas: j['sas'] == true,
+    hasPrice:
+        j['priceSet'] == true || (j['price'] is num && (j['price'] as num) > 0),
+    hasCost: j['cost'] is num,
   );
 }
 
@@ -1645,6 +1669,8 @@ class AppStore {
   static const int dailyTaskRetentionDays = 400;
   static const int maxDailyTaskEvents = 12000;
   static const String accountingActivationsKey = 'accountingActivations';
+  static const String expensesKey = 'expenses';
+  static const String itemSalesKey = 'itemSales';
   static String? _loadedUid;
   static const String localDataOwnerKey = 'localDataOwnerUid';
   static bool _remoteLoadConfirmed = false;
@@ -1660,6 +1686,8 @@ class AppStore {
   static final List<Subscriber> subscribers = [];
   static final List<DailyTaskEvent> dailyTaskEvents = [];
   static final List<AccountingActivationRecord> accountingActivations = [];
+  static final List<ExpenseRecord> expenses = [];
+  static final List<ItemSaleRecord> itemSales = [];
   static String agentFirstName = '';
   static String agentLastName = '';
   static String agentName = '';
@@ -1790,10 +1818,33 @@ class AppStore {
       (item) => item.name.trim().toLowerCase() == normalizedName.toLowerCase(),
     );
     if (existing >= 0) {
-      packages[existing].price = package.price;
+      packages[existing]
+        ..price = package.price
+        ..hasPrice = package.hasPrice;
+      if (package.hasCost) {
+        packages[existing]
+          ..cost = package.cost
+          ..hasCost = true;
+      }
       return;
     }
-    packages.add(PackagePlan(name: normalizedName, price: package.price));
+    packages.add(
+      PackagePlan(
+        name: normalizedName,
+        price: package.price,
+        cost: package.cost,
+        hasPrice: package.hasPrice,
+        hasCost: package.hasCost,
+      ),
+    );
+  }
+
+  /// كتب الوكيل كلفة شراء هذه الباقة في جدول الأسعار (ولو صفراً).
+  static bool packageCostSet(String packageName) {
+    final name = packageName.trim().toLowerCase();
+    return packages.any(
+      (p) => p.name.trim().toLowerCase() == name && p.hasCost,
+    );
   }
 
   /// يضيف باقات الساس الجديدة بسعر صفر ويُبقي الأسعار التي أدخلها الوكيل.
@@ -2231,6 +2282,9 @@ class AppStore {
       await _persistDailyTaskEventsLocally(p);
       applyAccountingActivationsPayload(agentData[accountingActivationsKey]);
       await _persistAccountingLocally(p);
+      applyExpensesPayload(agentData[expensesKey]);
+      applyItemSalesPayload(agentData[itemSalesKey]);
+      await _persistBookLocally(p);
       _remoteLoadConfirmed = true;
     } catch (e) {
       debugPrint('Firebase pull failed: $e');
@@ -2368,6 +2422,8 @@ class AppStore {
     packages.clear();
     dailyTaskEvents.clear();
     accountingActivations.clear();
+    expenses.clear();
+    itemSales.clear();
 
     messageTemplates.clear();
     messageTemplates['activation'] = activationTemplate;
@@ -2495,6 +2551,8 @@ class AppStore {
       await p.remove(key);
     }
     await p.remove(_localAccountingKey(accountingActivationsKey));
+    await p.remove(_localAccountingKey(expensesKey));
+    await p.remove(_localAccountingKey(itemSalesKey));
     await p.remove(_localAccountingKey('accountingBalanceAdditions'));
     const secureStorage = FlutterSecureStorage();
     for (final key in [
@@ -2612,6 +2670,7 @@ class AppStore {
     }
     _trimDailyTaskEvents();
     _loadAccountingLocally(p);
+    _loadBookLocally(p);
     try {
       await _pullFromFirebase().timeout(const Duration(seconds: 8));
     } catch (e) {
@@ -3381,6 +3440,10 @@ class AppStore {
           '$dailyTaskEventsKey/${entry.key}': entry.value,
         for (final entry in accountingActivationsPayload.entries)
           '$accountingActivationsKey/${entry.key}': entry.value,
+        for (final record in expenses)
+          '$expensesKey/${record.id}': record.toJson(),
+        for (final record in itemSales)
+          '$itemSalesKey/${record.id}': record.toJson(),
       };
       if (lastSasSync != null) {
         storePatch['settings/lastSasSync'] = lastSasSync!.toIso8601String();
@@ -3583,6 +3646,9 @@ class AppStore {
             agentData[accountingActivationsKey],
           );
           await _persistAccountingLocally(p);
+          applyExpensesPayload(agentData[expensesKey]);
+          applyItemSalesPayload(agentData[itemSalesKey]);
+          await _persistBookLocally(p);
           _remoteLoadConfirmed = true;
           debugPrint('Realtime agent data updated');
         } catch (e) {
@@ -4071,6 +4137,117 @@ class AppStore {
       await _agentRef
           .child('$dailyTaskEventsKey/${_dailyTaskEventKey(event)}')
           .set(event.toJson())
+          .timeout(const Duration(seconds: 10));
+    }
+  }
+
+  /// كلفة الباقة كما كتبها الوكيل في جدول الأسعار، أو صفر إن لم تُكتب.
+  static double packageCostFor(String packageName) {
+    final name = packageName.trim().toLowerCase();
+    if (name.isEmpty) return 0;
+    for (final plan in packages) {
+      if (plan.name.trim().toLowerCase() == name) return plan.cost;
+    }
+    return 0;
+  }
+
+  static List<ExpenseRecord> get activeExpenses =>
+      expenses.where((record) => !record.deleted).toList();
+
+  static List<ItemSaleRecord> get activeItemSales =>
+      itemSales.where((record) => !record.deleted).toList();
+
+  static void _mergeById<T>(
+    List<T> list,
+    dynamic payload,
+    T Function(Map<String, dynamic>) parse,
+    String Function(T) idOf,
+    DateTime Function(T) atOf,
+  ) {
+    if (payload is! Map) return;
+    final byId = {for (final item in list) idOf(item): item};
+    for (final raw in payload.values) {
+      if (raw is! Map) continue;
+      final item = parse(Map<String, dynamic>.from(raw));
+      if (idOf(item).isEmpty) continue;
+      byId[idOf(item)] = item;
+    }
+    list
+      ..clear()
+      ..addAll(byId.values)
+      ..sort((a, b) => atOf(b).compareTo(atOf(a)));
+  }
+
+  static void applyExpensesPayload(dynamic payload) => _mergeById(
+    expenses,
+    payload,
+    ExpenseRecord.fromJson,
+    (record) => record.id,
+    (record) => record.at,
+  );
+
+  static void applyItemSalesPayload(dynamic payload) => _mergeById(
+    itemSales,
+    payload,
+    ItemSaleRecord.fromJson,
+    (record) => record.id,
+    (record) => record.at,
+  );
+
+  static void _loadBookLocally(SharedPreferences preferences) {
+    expenses.clear();
+    itemSales.clear();
+    Map<String, dynamic> read(String key) {
+      try {
+        final decoded = jsonDecode(
+          preferences.getString(_localAccountingKey(key)) ?? '{}',
+        );
+        return decoded is Map ? Map<String, dynamic>.from(decoded) : {};
+      } catch (_) {
+        return {};
+      }
+    }
+
+    applyExpensesPayload(read(expensesKey));
+    applyItemSalesPayload(read(itemSalesKey));
+  }
+
+  static Future<void> _persistBookLocally(SharedPreferences preferences) async {
+    await preferences.setString(
+      _localAccountingKey(expensesKey),
+      jsonEncode({for (final r in expenses) r.id: r.toJson()}),
+    );
+    await preferences.setString(
+      _localAccountingKey(itemSalesKey),
+      jsonEncode({for (final r in itemSales) r.id: r.toJson()}),
+    );
+  }
+
+  /// يحفظ مصروفاً جديداً أو معدلاً أو محذوفاً، محلياً ثم في السحابة.
+  static Future<void> saveExpense(ExpenseRecord record) async {
+    expenses.removeWhere((existing) => existing.id == record.id);
+    expenses
+      ..add(record)
+      ..sort((a, b) => b.at.compareTo(a.at));
+    await _persistBookLocally(await SharedPreferences.getInstance());
+    if (_isLoggedIn) {
+      await _agentRef
+          .child('$expensesKey/${record.id}')
+          .set(record.toJson())
+          .timeout(const Duration(seconds: 10));
+    }
+  }
+
+  static Future<void> saveItemSale(ItemSaleRecord record) async {
+    itemSales.removeWhere((existing) => existing.id == record.id);
+    itemSales
+      ..add(record)
+      ..sort((a, b) => b.at.compareTo(a.at));
+    await _persistBookLocally(await SharedPreferences.getInstance());
+    if (_isLoggedIn) {
+      await _agentRef
+          .child('$itemSalesKey/${record.id}')
+          .set(record.toJson())
           .timeout(const Duration(seconds: 10));
     }
   }
