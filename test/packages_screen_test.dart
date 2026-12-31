@@ -62,7 +62,6 @@ void main() {
     AppStore.packagesRevision = 0;
   });
 
-
   test('an explicit zero price or cost survives save and reload', () {
     final plan = PackagePlan(name: 'مجانية', price: 0, cost: 0)
       ..hasPrice = true
@@ -73,10 +72,16 @@ void main() {
     expect(back.price, 0);
     expect(back.cost, 0);
 
-    final unset = PackagePlan.fromJson(PackagePlan(name: 'x', price: 0).toJson());
+    final unset = PackagePlan.fromJson(
+      PackagePlan(name: 'x', price: 0).toJson(),
+    );
     expect(unset.hasPrice, isFalse);
     expect(unset.hasCost, isFalse);
-    final old = PackagePlan.fromJson({'name': 'y', 'price': 30000, 'cost': 22000});
+    final old = PackagePlan.fromJson({
+      'name': 'y',
+      'price': 30000,
+      'cost': 22000,
+    });
     expect(old.hasPrice, isTrue);
     expect(old.hasCost, isTrue);
   });
@@ -111,6 +116,39 @@ void main() {
     await tester.enterText(find.byKey(const ValueKey('price-Free')), '');
     await tester.pump();
     expect(AppStore.packages.single.hasPrice, isFalse);
+  });
+
+  test('FiberX packages keep their flag and lose it when gone', () {
+    AppStore.mergeFiberxPackages([(name: 'لايت', price: 22000)]);
+    final back = PackagePlan.fromJson(AppStore.packages.single.toJson());
+    expect(back.fromFiberx, isTrue);
+    expect(back.cost, 22000);
+
+    AppStore.mergeFiberxPackages([(name: 'برو', price: 28000)]);
+    expect(
+      AppStore.packages.firstWhere((p) => p.name == 'لايت').fromFiberx,
+      isFalse,
+    );
+    // قائمة فارغة تعني فشل القراءة فلا يتغير شيء.
+    expect(AppStore.mergeFiberxPackages(const []), 0);
+    expect(
+      AppStore.packages.firstWhere((p) => p.name == 'برو').fromFiberx,
+      isTrue,
+    );
+  });
+
+  testWidgets('FiberX packages get their own section and cannot be deleted', (
+    tester,
+  ) async {
+    AppStore.mergeSasPackages(['Fiber 50']);
+    AppStore.mergeFiberxPackages([(name: 'لايت', price: 22000)]);
+    await tester.pumpWidget(const MaterialApp(home: PackagesScreen()));
+    await tester.pumpAndSettle();
+
+    expect(find.text('باقات فايبر اكس (1)'), findsOneWidget);
+    expect(find.textContaining('من فايبر اكس'), findsOneWidget);
+    expect(find.text('22,000'), findsOneWidget);
+    expect(find.byTooltip('حذف'), findsNothing);
   });
 
   testWidgets('no manual add; Arabic digits price saves automatically', (
@@ -153,10 +191,7 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: PackagesScreen()));
     await tester.pumpAndSettle();
 
-    expect(
-      find.text('غير موجودة في الساس — أدخل كلفة الشراء'),
-      findsOneWidget,
-    );
+    expect(find.text('غير موجودة في الساس — أدخل كلفة الشراء'), findsOneWidget);
     await tester.tap(find.byIcon(Icons.delete_rounded));
     await tester.pumpAndSettle();
     expect(AppStore.packages, isEmpty);

@@ -1536,6 +1536,7 @@ class PackagePlan {
     required this.price,
     this.cost = 0,
     this.fromSas = false,
+    this.fromFiberx = false,
     bool? hasPrice,
     bool? hasCost,
   }) : hasPrice = hasPrice ?? price > 0,
@@ -1549,6 +1550,9 @@ class PackagePlan {
   /// الباقة موجودة في الساس حسب آخر مزامنة: اسمها من الساس وسعرها يدوي.
   bool fromSas;
 
+  /// الباقة موجودة في فايبر اكس حسب آخر جلب لباقاته.
+  bool fromFiberx;
+
   /// كتب الوكيل سعر البيع أو الكلفة ولو كان صفراً؛ الخانة الفارغة تعني «بلا سعر».
   bool hasPrice;
   bool hasCost;
@@ -1559,12 +1563,14 @@ class PackagePlan {
     if (hasPrice && price <= 0) 'priceSet': true,
     if (hasCost) 'cost': cost,
     if (fromSas) 'sas': true,
+    if (fromFiberx) 'fx': true,
   };
   factory PackagePlan.fromJson(Map<String, dynamic> j) => PackagePlan(
     name: (j['name'] ?? '').toString(),
     price: (j['price'] is num ? j['price'] as num : 0).toDouble(),
     cost: (j['cost'] is num ? j['cost'] as num : 0).toDouble(),
     fromSas: j['sas'] == true,
+    fromFiberx: j['fx'] == true,
     hasPrice:
         j['priceSet'] == true || (j['price'] is num && (j['price'] as num) > 0),
     hasCost: j['cost'] is num,
@@ -1873,6 +1879,45 @@ class AppStore {
       added++;
     }
     return added;
+  }
+
+  /// يضيف باقات فايبر اكس ويعلّمها، وكلفة الشركة تُقترح كلفة شراء حين لم
+  /// يكتبها الوكيل. قائمة فارغة تعني فشل القراءة فلا يتغير شيء.
+  /// يرجع عدد الباقات المضافة.
+  static int mergeFiberxPackages(
+    Iterable<({String name, double price})> plans,
+  ) {
+    final seen = <String, ({String name, double price})>{};
+    for (final plan in plans) {
+      final name = plan.name.trim();
+      if (name.isEmpty) continue;
+      seen.putIfAbsent(
+        name.toLowerCase(),
+        () => (name: name, price: plan.price),
+      );
+    }
+    if (seen.isEmpty) return 0;
+    for (final package in packages) {
+      final plan = seen.remove(package.name.trim().toLowerCase());
+      package.fromFiberx = plan != null;
+      if (plan != null && !package.hasCost && plan.price > 0) {
+        package
+          ..cost = plan.price
+          ..hasCost = true;
+      }
+    }
+    for (final plan in seen.values) {
+      packages.add(
+        PackagePlan(
+          name: plan.name,
+          price: 0,
+          cost: plan.price,
+          fromFiberx: true,
+          hasCost: plan.price > 0,
+        ),
+      );
+    }
+    return seen.length;
   }
 
   static void removePackage(PackagePlan package) {
@@ -4267,11 +4312,9 @@ class AppStore {
   /// لا يعمل قبل وصول بيانات السحابة، حتى لا يعيد شهراً حُذف من جهاز آخر.
   static Future<int> ensureRecurringExpenses({DateTime? now}) async {
     if (_isLoggedIn && !_remoteLoadConfirmed) return 0;
-    final due = dueRecurringRecords(
-      recurringExpenses,
-      {for (final e in expenses) e.id},
-      now ?? DateTime.now(),
-    );
+    final due = dueRecurringRecords(recurringExpenses, {
+      for (final e in expenses) e.id,
+    }, now ?? DateTime.now());
     if (due.isEmpty) return 0;
     expenses
       ..addAll(due)
@@ -4280,9 +4323,7 @@ class AppStore {
     if (_isLoggedIn) {
       try {
         await _agentRef
-            .update({
-              for (final r in due) '$expensesKey/${r.id}': r.toJson(),
-            })
+            .update({for (final r in due) '$expensesKey/${r.id}': r.toJson()})
             .timeout(const Duration(seconds: 10));
       } catch (e) {
         debugPrint('Recurring expenses sync failed: $e');
