@@ -1,9 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../models.dart';
+import '../services/amount_input.dart';
 import '../sas_api_service.dart';
 import '../sas_sync_service.dart';
 
@@ -41,7 +41,7 @@ class _PackagesScreenState extends State<PackagesScreen> {
     return _priceControllers.putIfAbsent(
       package,
       () => TextEditingController(
-        text: package.price > 0 ? package.price.toStringAsFixed(0) : '',
+        text: package.hasPrice ? formatGroupedAmount(package.price) : '',
       ),
     );
   }
@@ -50,7 +50,7 @@ class _PackagesScreenState extends State<PackagesScreen> {
     return _costControllers.putIfAbsent(
       package,
       () => TextEditingController(
-        text: package.cost > 0 ? package.cost.toStringAsFixed(0) : '',
+        text: package.hasCost ? formatGroupedAmount(package.cost) : '',
       ),
     );
   }
@@ -134,16 +134,13 @@ class _PackagesScreenState extends State<PackagesScreen> {
     required String label,
     required bool missing,
     required ColorScheme colors,
-    required void Function(double value) onChanged,
+    required void Function(double? value) onChanged,
   }) {
     return TextField(
       key: key,
       controller: controller,
       keyboardType: TextInputType.number,
-      inputFormatters: [
-        const _WesternDigitsFormatter(),
-        FilteringTextInputFormatter.digitsOnly,
-      ],
+      inputFormatters: const [GroupedAmountFormatter()],
       textAlign: TextAlign.center,
       decoration: InputDecoration(
         isDense: true,
@@ -156,7 +153,7 @@ class _PackagesScreenState extends State<PackagesScreen> {
       ),
       onChanged: (value) {
         setState(() {
-          onChanged(double.tryParse(value) ?? 0);
+          onChanged(parseGroupedAmount(value));
           _dirty = true;
         });
         _scheduleSave();
@@ -166,8 +163,8 @@ class _PackagesScreenState extends State<PackagesScreen> {
   }
 
   Widget _tile(PackagePlan package, ColorScheme colors) {
-    final missingPrice = package.price <= 0;
-    final missingCost = package.cost <= 0;
+    final missingPrice = !package.hasPrice;
+    final missingCost = !package.hasCost;
     final profit = package.price - package.cost;
     final status = [
       package.fromSas ? 'من الساس' : 'غير موجودة في الساس',
@@ -226,7 +223,9 @@ class _PackagesScreenState extends State<PackagesScreen> {
                       label: 'كلفة الشراء',
                       missing: missingCost,
                       colors: colors,
-                      onChanged: (value) => package.cost = value,
+                      onChanged: (value) => package
+                        ..cost = value ?? 0
+                        ..hasCost = value != null,
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -237,7 +236,9 @@ class _PackagesScreenState extends State<PackagesScreen> {
                       label: 'سعر البيع',
                       missing: missingPrice,
                       colors: colors,
-                      onChanged: (value) => package.price = value,
+                      onChanged: (value) => package
+                        ..price = value ?? 0
+                        ..hasPrice = value != null,
                     ),
                   ),
                 ],
@@ -255,8 +256,8 @@ class _PackagesScreenState extends State<PackagesScreen> {
     final sas = AppStore.packages.where((p) => p.fromSas).toList()
       ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
     final others = AppStore.packages.where((p) => !p.fromSas).toList();
-    final unpriced = sas.where((p) => p.price <= 0).length;
-    final uncosted = AppStore.packages.where((p) => p.cost <= 0).length;
+    final unpriced = sas.where((p) => !p.hasPrice).length;
+    final uncosted = AppStore.packages.where((p) => !p.hasCost).length;
 
     return PopScope(
       canPop: !_dirty,
@@ -356,27 +357,3 @@ class _PackagesScreenState extends State<PackagesScreen> {
 }
 
 /// يحوّل الأرقام العربية والفارسية إلى إنجليزية حتى لا يمسحها فلتر الأرقام.
-class _WesternDigitsFormatter extends TextInputFormatter {
-  const _WesternDigitsFormatter();
-
-  @override
-  TextEditingValue formatEditUpdate(
-    TextEditingValue oldValue,
-    TextEditingValue newValue,
-  ) {
-    const arabic = '٠١٢٣٤٥٦٧٨٩';
-    const persian = '۰۱۲۳۴۵۶۷۸۹';
-    final buffer = StringBuffer();
-    for (final char in newValue.text.split('')) {
-      final a = arabic.indexOf(char);
-      final f = persian.indexOf(char);
-      buffer.write(a >= 0 ? '$a' : (f >= 0 ? '$f' : char));
-    }
-    final text = buffer.toString();
-    if (text == newValue.text) return newValue;
-    return TextEditingValue(
-      text: text,
-      selection: TextSelection.collapsed(offset: text.length),
-    );
-  }
-}

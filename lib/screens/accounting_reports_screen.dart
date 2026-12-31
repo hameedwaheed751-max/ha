@@ -315,7 +315,10 @@ class _AccountingReportsScreenState extends State<AccountingReportsScreen> {
     final book = _book;
     final missingCost = [
       for (final row in book.subscriptions)
-        if (row.cost <= 0 && row.sale > 0) row.package,
+        if (row.cost <= 0 &&
+            row.sale > 0 &&
+            !AppStore.packageCostSet(row.package))
+          row.package,
     ];
     return Directionality(
       textDirection: TextDirection.rtl,

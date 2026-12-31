@@ -1536,7 +1536,10 @@ class PackagePlan {
     required this.price,
     this.cost = 0,
     this.fromSas = false,
-  });
+    bool? hasPrice,
+    bool? hasCost,
+  }) : hasPrice = hasPrice ?? price > 0,
+       hasCost = hasCost ?? cost > 0;
   String name;
   double price;
 
@@ -1546,10 +1549,15 @@ class PackagePlan {
   /// الباقة موجودة في الساس حسب آخر مزامنة: اسمها من الساس وسعرها يدوي.
   bool fromSas;
 
+  /// كتب الوكيل سعر البيع أو الكلفة ولو كان صفراً؛ الخانة الفارغة تعني «بلا سعر».
+  bool hasPrice;
+  bool hasCost;
+
   Map<String, dynamic> toJson() => {
     'name': name,
     'price': price,
-    if (cost > 0) 'cost': cost,
+    if (hasPrice && price <= 0) 'priceSet': true,
+    if (hasCost) 'cost': cost,
     if (fromSas) 'sas': true,
   };
   factory PackagePlan.fromJson(Map<String, dynamic> j) => PackagePlan(
@@ -1557,6 +1565,9 @@ class PackagePlan {
     price: (j['price'] is num ? j['price'] as num : 0).toDouble(),
     cost: (j['cost'] is num ? j['cost'] as num : 0).toDouble(),
     fromSas: j['sas'] == true,
+    hasPrice:
+        j['priceSet'] == true || (j['price'] is num && (j['price'] as num) > 0),
+    hasCost: j['cost'] is num,
   );
 }
 
@@ -1807,8 +1818,14 @@ class AppStore {
       (item) => item.name.trim().toLowerCase() == normalizedName.toLowerCase(),
     );
     if (existing >= 0) {
-      packages[existing].price = package.price;
-      if (package.cost > 0) packages[existing].cost = package.cost;
+      packages[existing]
+        ..price = package.price
+        ..hasPrice = package.hasPrice;
+      if (package.hasCost) {
+        packages[existing]
+          ..cost = package.cost
+          ..hasCost = true;
+      }
       return;
     }
     packages.add(
@@ -1816,7 +1833,17 @@ class AppStore {
         name: normalizedName,
         price: package.price,
         cost: package.cost,
+        hasPrice: package.hasPrice,
+        hasCost: package.hasCost,
       ),
+    );
+  }
+
+  /// كتب الوكيل كلفة شراء هذه الباقة في جدول الأسعار (ولو صفراً).
+  static bool packageCostSet(String packageName) {
+    final name = packageName.trim().toLowerCase();
+    return packages.any(
+      (p) => p.name.trim().toLowerCase() == name && p.hasCost,
     );
   }
 

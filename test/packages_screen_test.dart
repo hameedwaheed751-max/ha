@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -60,6 +62,57 @@ void main() {
     AppStore.packagesRevision = 0;
   });
 
+
+  test('an explicit zero price or cost survives save and reload', () {
+    final plan = PackagePlan(name: 'مجانية', price: 0, cost: 0)
+      ..hasPrice = true
+      ..hasCost = true;
+    final back = PackagePlan.fromJson(plan.toJson());
+    expect(back.hasPrice, isTrue);
+    expect(back.hasCost, isTrue);
+    expect(back.price, 0);
+    expect(back.cost, 0);
+
+    final unset = PackagePlan.fromJson(PackagePlan(name: 'x', price: 0).toJson());
+    expect(unset.hasPrice, isFalse);
+    expect(unset.hasCost, isFalse);
+    final old = PackagePlan.fromJson({'name': 'y', 'price': 30000, 'cost': 22000});
+    expect(old.hasPrice, isTrue);
+    expect(old.hasCost, isTrue);
+  });
+
+  testWidgets('typing 0 keeps the zero and clears the warning', (tester) async {
+    AppStore.mergeSasPackages(['Free']);
+    await tester.pumpWidget(const MaterialApp(home: PackagesScreen()));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byKey(const ValueKey('cost-Free')), '0');
+    await tester.pump();
+    await tester.enterText(find.byKey(const ValueKey('price-Free')), '0');
+    await tester.pump();
+    final plan = AppStore.packages.single;
+    expect(plan.hasCost, isTrue);
+    expect(plan.hasPrice, isTrue);
+    expect(find.textContaining('أدخل'), findsNothing);
+    expect(find.textContaining('من الساس — الربح'), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    final prefs = await SharedPreferences.getInstance();
+    AppStore.packages.clear();
+    AppStore.applyPackagesPayload(jsonDecode(prefs.getString('packages')!));
+    expect(AppStore.packages.single.hasCost, isTrue);
+    expect(AppStore.packages.single.hasPrice, isTrue);
+
+    // مسح الخانة يرجعها «بلا سعر».
+    await tester.pumpWidget(const MaterialApp(home: PackagesScreen()));
+    await tester.pumpAndSettle();
+    expect(find.text('0'), findsNWidgets(2));
+    await tester.enterText(find.byKey(const ValueKey('price-Free')), '');
+    await tester.pump();
+    expect(AppStore.packages.single.hasPrice, isFalse);
+  });
+
   testWidgets('no manual add; Arabic digits price saves automatically', (
     tester,
   ) async {
@@ -81,7 +134,8 @@ void main() {
       '١٨٠٠٠',
     );
     await tester.pump();
-    expect(find.text('25000'), findsOneWidget);
+    expect(find.text('25,000'), findsOneWidget);
+    expect(find.text('18,000'), findsOneWidget);
     expect(AppStore.packages.single.price, 25000);
     expect(AppStore.packages.single.cost, 18000);
     expect(find.textContaining('من الساس — الربح'), findsOneWidget);

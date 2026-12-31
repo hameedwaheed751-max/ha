@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../models.dart';
+import '../services/amount_input.dart';
 import '../theme/app_design.dart';
 
 double? _parseAmount(String raw) {
@@ -379,7 +380,7 @@ class _ExpenseDialogState extends State<ExpenseDialog> {
   late final _amount = TextEditingController(
     text: widget.existing == null
         ? ''
-        : widget.existing!.amount.toStringAsFixed(0),
+        : formatGroupedAmount(widget.existing!.amount),
   );
   late final _note = TextEditingController(text: widget.existing?.note ?? '');
   late DateTime _at = widget.existing?.at ?? _defaultDay(widget.month);
@@ -435,6 +436,7 @@ class _ExpenseDialogState extends State<ExpenseDialog> {
               controller: _amount,
               autofocus: widget.existing == null,
               keyboardType: TextInputType.number,
+              inputFormatters: const [GroupedAmountFormatter()],
               decoration: const InputDecoration(
                 labelText: 'المبلغ',
                 suffixText: 'د.ع',
@@ -501,13 +503,13 @@ class _ItemSaleDialogState extends State<ItemSaleDialog> {
   late final _item = TextEditingController(text: widget.existing?.item ?? '');
   late final _cost = TextEditingController(
     text: (widget.existing?.cost ?? 0) > 0
-        ? widget.existing!.cost.toStringAsFixed(0)
+        ? formatGroupedAmount(widget.existing!.cost)
         : '',
   );
   late final _price = TextEditingController(
     text: widget.existing == null
         ? ''
-        : widget.existing!.price.toStringAsFixed(0),
+        : formatGroupedAmount(widget.existing!.price),
   );
   late final _buyer = TextEditingController(text: widget.existing?.buyer ?? '');
   late DateTime _at = widget.existing?.at ?? _defaultDay(widget.month);
@@ -577,6 +579,7 @@ class _ItemSaleDialogState extends State<ItemSaleDialog> {
               key: const ValueKey('sale-cost'),
               controller: _cost,
               keyboardType: TextInputType.number,
+              inputFormatters: const [GroupedAmountFormatter()],
               decoration: const InputDecoration(
                 labelText: 'كلفة الشراء',
                 suffixText: 'د.ع',
@@ -590,6 +593,7 @@ class _ItemSaleDialogState extends State<ItemSaleDialog> {
               controller: _price,
               enabled: !_fromSubscriber,
               keyboardType: TextInputType.number,
+              inputFormatters: const [GroupedAmountFormatter()],
               decoration: InputDecoration(
                 labelText: 'سعر البيع',
                 suffixText: 'د.ع',
