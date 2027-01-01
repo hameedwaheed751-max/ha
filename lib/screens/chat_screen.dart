@@ -1,13 +1,16 @@
 // ignore_for_file: unnecessary_underscores, use_build_context_synchronously
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:image_picker/image_picker.dart';
 import '../models.dart';
 import '../theme/app_design.dart';
 import '../services/user_role_service.dart';
+import '../services/chat_extras.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({super.key});
@@ -28,6 +31,8 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<bool>? _isAdminFuture;
   Timer? _notificationTimer;
   Timer? _highlightTimer;
+  Timer? _typingIdleTimer;
+  Timer? _typingRefreshTimer;
 
   /// الرسالة التي يُكتب الرد عليها الآن.
   ChatReply? _replyTo;
@@ -108,10 +113,31 @@ class _ChatScreenState extends State<ChatScreen> {
     AppStore.chatMessagesChange.addListener(_handleChatMessagesChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToBottom());
     _isAdminFuture = AppStore.isAdmin;
+    _textController.addListener(_onTextChanged);
+    // من توقف عن الكتابة تختفي حالته ولو لم يصل حذفها.
+    _typingRefreshTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+      if (mounted && AppStore.chatTyping.isNotEmpty) setState(() {});
+    });
+  }
+
+  void _onTextChanged() {
+    final typing = _textController.text.trim().isNotEmpty;
+    AppStore.noteChatTyping(typing);
+    _typingIdleTimer?.cancel();
+    if (typing) {
+      _typingIdleTimer = Timer(
+        const Duration(seconds: 6),
+        () => AppStore.noteChatTyping(false),
+      );
+    }
   }
 
   @override
   void dispose() {
+    _textController.removeListener(_onTextChanged);
+    _typingIdleTimer?.cancel();
+    _typingRefreshTimer?.cancel();
+    AppStore.noteChatTyping(false);
     _textController.dispose();
     _scrollController.dispose();
     _inputFocus.dispose();
@@ -270,6 +296,7 @@ class _ChatScreenState extends State<ChatScreen> {
     if (!mounted) return;
     if (ok) {
       _textController.clear();
+      AppStore.noteChatTyping(false);
       _replyTo = null;
       WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToBottom());
     } else {
@@ -356,9 +383,12 @@ class _ChatScreenState extends State<ChatScreen> {
             if (_pendingNotifications.isNotEmpty)
               _buildIncomingNotification(isDark),
             Expanded(
-              child: ValueListenableBuilder<int>(
-                valueListenable: AppStore.chatMessagesChange,
-                builder: (context, _, __) {
+              child: AnimatedBuilder(
+                animation: Listenable.merge([
+                  AppStore.chatMessagesChange,
+                  AppStore.chatExtrasChange,
+                ]),
+                builder: (context, _) {
                   final messages = AppStore.chatMessages;
                   if (messages.isEmpty) {
                     return Center(
@@ -386,6 +416,24 @@ class _ChatScreenState extends State<ChatScreen> {
                           '${msg.sentAt.hour.toString().padLeft(2, '0')}:${msg.sentAt.minute.toString().padLeft(2, '0')}';
                       final isDeleted = msg.deletedAt != null;
                       final highlighted = _highlightedId == msg.id;
+                      final reactions = isDeleted
+                          ? const <ReactionCount>[]
+                          : reactionSummary(
+                              AppStore.chatReactions[msg.id] ?? const {},
+                            );
+                      final myReaction = AppStore.myChatReaction(msg.id);
+                      final seen = isMe && !isDeleted
+                          ? seenCount(
+                              senderUid: msg.senderUid,
+                              sentAt: msg.sentAt,
+                              seenByUid: AppStore.chatSeenByUid,
+                            )
+                          : 0;
+                      final metaColor = isMe
+                          ? Colors.white70
+                          : (isDark
+                                ? const Color(0xFF94A3B8)
+                                : Colors.grey.shade600);
                       // القائمة معكوسة: الأقدم بعد هذه الرسالة في الفهرس.
                       final older = index + 1 < messages.length
                           ? messages[index + 1]
@@ -485,8 +533,8 @@ class _ChatScreenState extends State<ChatScreen> {
                                     ),
                                   ] else if (msg.text.isNotEmpty) ...[
                                     const SizedBox(height: 4),
-                                    Text(
-                                      msg.text,
+                                    ChatLinkText(
+                                      text: msg.text,
                                       style: TextStyle(
                                         color: isMe
                                             ? Colors.white
@@ -495,6 +543,11 @@ class _ChatScreenState extends State<ChatScreen> {
                                                   : const Color(0xFF1F2937)),
                                         fontSize: 15,
                                       ),
+                                      linkColor: isMe
+                                          ? Colors.white
+                                          : (isDark
+                                                ? const Color(0xFF93C5FD)
+                                                : Colors.blue.shade700),
                                     ),
                                   ],
                                   if (!isDeleted &&
@@ -539,19 +592,51 @@ class _ChatScreenState extends State<ChatScreen> {
                                       ),
                                     ),
                                   ],
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    !isDeleted && msg.editedAt != null
-                                        ? 'معدّلة · $time'
-                                        : time,
-                                    style: TextStyle(
-                                      color: isMe
-                                          ? Colors.white70
-                                          : (isDark
-                                                ? const Color(0xFF94A3B8)
-                                                : Colors.grey.shade600),
-                                      fontSize: 11,
+                                  if (reactions.isNotEmpty) ...[
+                                    const SizedBox(height: 6),
+                                    ChatReactionsBar(
+                                      reactions: reactions,
+                                      mine: myReaction,
+                                      onMine: isMe,
+                                      isDark: isDark,
+                                      onTap: (emoji) => _react(msg, emoji),
                                     ),
+                                  ],
+                                  const SizedBox(height: 4),
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        !isDeleted && msg.editedAt != null
+                                            ? 'معدّلة · $time'
+                                            : time,
+                                        style: TextStyle(
+                                          color: metaColor,
+                                          fontSize: 11,
+                                        ),
+                                      ),
+                                      if (isMe && !isDeleted) ...[
+                                        const SizedBox(width: 6),
+                                        Icon(
+                                          seen > 0
+                                              ? Icons.done_all_rounded
+                                              : Icons.done_rounded,
+                                          size: 14,
+                                          color: metaColor,
+                                        ),
+                                        if (seen > 0) ...[
+                                          const SizedBox(width: 3),
+                                          Text(
+                                            'شاهدها $seen',
+                                            key: ValueKey('seen-${msg.id}'),
+                                            style: TextStyle(
+                                              color: metaColor,
+                                              fontSize: 11,
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    ],
                                   ),
                                 ],
                               ),
@@ -570,6 +655,33 @@ class _ChatScreenState extends State<ChatScreen> {
                   );
                 },
               ),
+            ),
+            AnimatedBuilder(
+              animation: AppStore.chatExtrasChange,
+              builder: (context, _) {
+                final label = typingLabel(
+                  AppStore.chatTyping,
+                  myUid: _myUid,
+                  now: DateTime.now(),
+                );
+                if (label == null) return const SizedBox.shrink();
+                return Container(
+                  key: const ValueKey('typing-indicator'),
+                  width: double.infinity,
+                  color: isDark ? AppColors.darkSurface : Colors.white,
+                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 2),
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      color: isDark
+                          ? const Color(0xFFA5B4FC)
+                          : Colors.blue.shade700,
+                      fontSize: 12.5,
+                      fontStyle: FontStyle.italic,
+                    ),
+                  ),
+                );
+              },
             ),
             if (_replyTo != null)
               Container(
@@ -681,12 +793,56 @@ class _ChatScreenState extends State<ChatScreen> {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (!isDeleted)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: [
+                    for (final emoji in chatReactionEmojis)
+                      InkWell(
+                        key: ValueKey('react-$emoji'),
+                        borderRadius: BorderRadius.circular(24),
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          _react(msg, emoji);
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: AppStore.myChatReaction(msg.id) == emoji
+                                ? Colors.blue.withValues(alpha: 0.18)
+                                : null,
+                          ),
+                          child: Text(
+                            emoji,
+                            style: const TextStyle(fontSize: 26),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            if (!isDeleted)
               ListTile(
                 leading: const Icon(Icons.reply_rounded),
                 title: const Text('رد'),
                 onTap: () {
                   Navigator.pop(ctx);
                   _startReply(msg);
+                },
+              ),
+            if (!isDeleted && msg.text.isNotEmpty)
+              ListTile(
+                leading: const Icon(Icons.copy_rounded),
+                title: const Text('نسخ'),
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  await Clipboard.setData(ClipboardData(text: msg.text));
+                  if (!mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('تم نسخ الرسالة')),
+                  );
                 },
               ),
             if (!isDeleted && (isMe || isAdminUser)) ...[
@@ -718,6 +874,14 @@ class _ChatScreenState extends State<ChatScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _react(ChatMessage msg, String emoji) async {
+    final ok = await AppStore.toggleChatReaction(msg.id, emoji);
+    if (ok || !mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('تعذر حفظ التفاعل')));
   }
 
   Future<void> _editMessage(BuildContext context, ChatMessage msg) async {
@@ -797,6 +961,167 @@ class _ChatScreenState extends State<ChatScreen> {
 }
 
 /// سحب الرسالة أفقياً يبدأ الرد عليها، كتطبيقات المحادثة.
+/// نص الرسالة مع روابط تُفتح بالضغط.
+class ChatLinkText extends StatefulWidget {
+  const ChatLinkText({
+    super.key,
+    required this.text,
+    required this.style,
+    required this.linkColor,
+    this.opener,
+  });
+
+  final String text;
+  final TextStyle style;
+  final Color linkColor;
+
+  /// قابل للاستبدال في الاختبارات.
+  final Future<bool> Function(Uri uri)? opener;
+
+  @override
+  State<ChatLinkText> createState() => _ChatLinkTextState();
+}
+
+class _ChatLinkTextState extends State<ChatLinkText> {
+  final List<TapGestureRecognizer> _recognizers = [];
+
+  void _disposeRecognizers() {
+    for (final r in _recognizers) {
+      r.dispose();
+    }
+    _recognizers.clear();
+  }
+
+  @override
+  void dispose() {
+    _disposeRecognizers();
+    super.dispose();
+  }
+
+  Future<void> _open(String url) async {
+    final uri = Uri.tryParse(url);
+    var ok = false;
+    if (uri != null) {
+      try {
+        ok =
+            await (widget.opener ??
+                (u) => launchUrl(u, mode: LaunchMode.externalApplication))(uri);
+      } catch (_) {
+        ok = false;
+      }
+    }
+    if (ok || !mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('تعذّر فتح الرابط')));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final parts = splitChatLinks(widget.text);
+    if (parts.every((p) => p.url == null)) {
+      return Text(widget.text, style: widget.style);
+    }
+    _disposeRecognizers();
+    final linkStyle = widget.style.copyWith(
+      color: widget.linkColor,
+      decoration: TextDecoration.underline,
+      decorationColor: widget.linkColor,
+      fontWeight: FontWeight.w600,
+    );
+    return Text.rich(
+      TextSpan(
+        style: widget.style,
+        children: [
+          for (final part in parts)
+            if (part.url == null)
+              TextSpan(text: part.text)
+            else
+              TextSpan(
+                text: part.text,
+                style: linkStyle,
+                recognizer:
+                    (TapGestureRecognizer()..onTap = () => _open(part.url!))
+                        .also(_recognizers.add),
+              ),
+        ],
+      ),
+    );
+  }
+}
+
+extension _Also<T> on T {
+  T also(void Function(T) f) {
+    f(this);
+    return this;
+  }
+}
+
+/// التفاعلات تحت الرسالة؛ الضغط على إيموجي يضيف تفاعلك أو يلغيه.
+class ChatReactionsBar extends StatelessWidget {
+  const ChatReactionsBar({
+    super.key,
+    required this.reactions,
+    required this.mine,
+    required this.onMine,
+    required this.isDark,
+    required this.onTap,
+  });
+
+  final List<ReactionCount> reactions;
+  final String? mine;
+  final bool onMine;
+  final bool isDark;
+  final void Function(String emoji) onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(
+      spacing: 4,
+      runSpacing: 4,
+      children: [
+        for (final r in reactions)
+          InkWell(
+            key: ValueKey('reaction-chip-${r.emoji}'),
+            borderRadius: BorderRadius.circular(12),
+            onTap: () => onTap(r.emoji),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(
+                color: onMine
+                    ? Colors.white.withValues(
+                        alpha: r.emoji == mine ? 0.32 : 0.16,
+                      )
+                    : (r.emoji == mine
+                          ? Colors.blue.withValues(alpha: 0.16)
+                          : (isDark
+                                ? Colors.white.withValues(alpha: 0.06)
+                                : Colors.grey.shade100)),
+                borderRadius: BorderRadius.circular(12),
+                border: r.emoji == mine
+                    ? Border.all(
+                        color: onMine ? Colors.white70 : Colors.blue.shade300,
+                      )
+                    : null,
+              ),
+              child: Text(
+                '${r.emoji} ${r.count}',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: onMine
+                      ? Colors.white
+                      : (isDark
+                            ? const Color(0xFFE2E8F0)
+                            : const Color(0xFF1F2937)),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
 class SwipeToReply extends StatefulWidget {
   const SwipeToReply({
     super.key,
