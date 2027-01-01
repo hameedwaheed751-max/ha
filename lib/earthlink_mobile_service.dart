@@ -452,29 +452,52 @@ class EarthlinkMobileService {
     return parseEarthlinkUserList(json);
   }
 
-  /// كل المشتركين عبر الصفحات حتى بلوغ العدد الكلي.
+  /// نتيجة آخر جلب للقائمة، لرسالة التشخيص بعد المزامنة.
+  static ({int fetched, int total, int pages, int skipped})? lastFetch;
+
+  /// «جُلب 200 من أصل 200 حسب إيرثلنك (4 صفحات)».
+  static String fetchReportText() {
+    final r = lastFetch;
+    if (r == null) return 'تمت المزامنة';
+    final pages = r.pages == 1
+        ? 'صفحة واحدة'
+        : (r.pages == 2 ? 'صفحتان' : '${r.pages} ${r.pages <= 10 ? 'صفحات' : 'صفحة'}');
+    final of = r.total > 0 ? ' من أصل ${r.total} حسب إيرثلنك' : '';
+    final skipped = r.skipped > 0 ? '، وتُجوهل ${r.skipped} بلا معرّف' : '';
+    return 'تمت المزامنة: جُلب ${r.fetched}$of ($pages)$skipped';
+  }
+
+  /// كل المشتركين عبر الصفحات حتى بلوغ العدد الكلي. الخادم قد يعيد صفحة
+  /// أصغر من المطلوب، فتبدأ كل صفحة بعد آخر ما وصل، ويُعتمد العدد الكلي.
   Future<List<EarthlinkMobileUser>> fetchAllSubscribers({
     int pageSize = 50,
-    int maxPages = 60,
+    int maxPages = 200,
   }) async {
     final byId = <String, EarthlinkMobileUser>{};
+    var start = 0, total = 0, pages = 0, skipped = 0;
     for (var page = 0; page < maxPages; page++) {
       final result = await fetchSubscriberPage(
-        startIndex: page * pageSize,
+        startIndex: start,
         rowCount: pageSize,
       );
+      pages++;
+      if (result.total > total) total = result.total;
       if (result.users.isEmpty) break;
       final before = byId.length;
       for (final u in result.users) {
+        // بلا معرّف لا يُطابق بأمان، فلا يُكتب فوق مشترك آخر.
+        if (u.userId.trim().isEmpty) {
+          skipped++;
+          continue;
+        }
         byId[u.userId] = u;
       }
-      final reachedTotal = result.total > 0 && byId.length >= result.total;
-      if (byId.length == before ||
-          result.users.length < pageSize ||
-          reachedTotal) {
-        break;
-      }
+      start += result.users.length;
+      // لا جديد = الخادم تجاهل رقم البداية (نتجنّب حلقة لا نهائية).
+      if (byId.length == before) break;
+      if (total > 0 ? start >= total : result.users.length < pageSize) break;
     }
+    lastFetch = (fetched: byId.length, total: total, pages: pages, skipped: skipped);
     return byId.values.toList();
   }
 
@@ -539,6 +562,7 @@ class EarthlinkMobileService {
     await TrialGuardService.ensureEarthlinkAllowed(username);
     var changed = 0;
     for (final u in users) {
+      if (u.userId.trim().isEmpty) continue;
       final sub = u.toSubscriber();
       final index = AppStore.subscribers.indexWhere(
         (item) => item.source == 'earthlink' && item.sasId == u.userId,
