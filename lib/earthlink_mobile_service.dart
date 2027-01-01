@@ -8,6 +8,7 @@ import 'earthlink_reseller_service.dart'
     show EarthlinkException, EarthlinkResellerSettings, parseEarthlinkDate;
 import 'models.dart';
 import 'services/trial_guard_service.dart';
+import 'services/sync_merge.dart';
 
 /// واجهة تطبيق وكلاء إيرثلنك `rapi.earthlink.iq` (REST/JSON، OAuth2 Bearer).
 ///
@@ -468,7 +469,8 @@ class EarthlinkMobileService {
         byId[u.userId] = u;
       }
       final reachedTotal = result.total > 0 && byId.length >= result.total;
-      if (byId.length == before || result.users.length < pageSize ||
+      if (byId.length == before ||
+          result.users.length < pageSize ||
           reachedTotal) {
         break;
       }
@@ -542,11 +544,23 @@ class EarthlinkMobileService {
         (item) => item.source == 'earthlink' && item.sasId == u.userId,
       );
       if (index < 0) {
+        sub.sasData[syncedNameKey] = sub.name;
+        sub.sasData[syncedPhoneKey] = sub.phone.trim();
         AppStore.subscribers.add(sub);
       } else {
-        AppStore.subscribers[index]
-          ..name = sub.name
-          ..phone = sub.phone
+        final existing = AppStore.subscribers[index];
+        // تعديل الاسم والهاتف في التطبيق لا يصل إلى إيرثلنك، فلا تمحوه المزامنة.
+        final contact = mergeSyncedContact(
+          localName: existing.name,
+          localPhone: existing.phone,
+          previousSasData: existing.sasData,
+          remoteName: sub.name,
+          remotePhone: sub.phone,
+          nextSasData: sub.sasData,
+        );
+        existing
+          ..name = contact.name
+          ..phone = contact.phone
           ..type = sub.type
           ..ip = sub.ip
           ..endDate = sub.endDate

@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'models.dart';
 import 'services/trial_guard_service.dart';
+import 'services/sync_merge.dart';
 
 /// خدمة وكيل إيرثلنك عبر لوحة الوكلاء الويب admin.earthlink.iq.
 ///
@@ -368,10 +369,10 @@ List<EarthlinkListUser> parseSubscriberGrid(String html) {
     caseSensitive: false,
   ).allMatches(html);
   for (final row in rows) {
-    final cells = RegExp(
-      r'<td[^>]*>([\s\S]*?)</td>',
-      caseSensitive: false,
-    ).allMatches(row.group(1) ?? '').map((m) => _stripTags(m.group(1)!)).toList();
+    final cells = RegExp(r'<td[^>]*>([\s\S]*?)</td>', caseSensitive: false)
+        .allMatches(row.group(1) ?? '')
+        .map((m) => _stripTags(m.group(1)!))
+        .toList();
     if (cells.length < 6) continue;
     final uidText = cells.firstWhere(
       (c) => RegExp(r'\S+@\S+').hasMatch(c),
@@ -581,7 +582,8 @@ class EarthlinkResellerService {
         username: username,
         password: password,
         tokens: tokens,
-        scriptManagerTsm: extractHiddenField(page.body, 'RadScriptManager1_TSM') ?? '',
+        scriptManagerTsm:
+            extractHiddenField(page.body, 'RadScriptManager1_TSM') ?? '',
       );
     final streamed = await _client.send(request);
     final response = await http.Response.fromStream(streamed);
@@ -662,11 +664,14 @@ class EarthlinkResellerService {
       final index = AppStore.subscribers.indexWhere(
         (item) => item.source == 'earthlink' && item.sasId == u.userId,
       );
+      final remoteName = u.name.isNotEmpty ? u.name : u.userId;
       if (index < 0) {
+        sasData[syncedNameKey] = remoteName;
+        sasData[syncedPhoneKey] = u.mobile.trim();
         AppStore.subscribers.add(
           Subscriber(
             user: u.userId,
-            name: u.name.isNotEmpty ? u.name : u.userId,
+            name: remoteName,
             phone: u.mobile,
             address: '',
             ip: '',
@@ -683,9 +688,19 @@ class EarthlinkResellerService {
         );
         changed++;
       } else {
-        AppStore.subscribers[index]
-          ..name = u.name.isNotEmpty ? u.name : u.userId
-          ..phone = u.mobile
+        final existing = AppStore.subscribers[index];
+        // تعديل الاسم والهاتف في التطبيق لا يصل إلى إيرثلنك، فلا تمحوه المزامنة.
+        final contact = mergeSyncedContact(
+          localName: existing.name,
+          localPhone: existing.phone,
+          previousSasData: existing.sasData,
+          remoteName: remoteName,
+          remotePhone: u.mobile,
+          nextSasData: sasData,
+        );
+        existing
+          ..name = contact.name
+          ..phone = contact.phone
           ..type = u.planName
           ..endDate = end
           ..active = active
@@ -752,9 +767,7 @@ class EarthlinkResellerService {
     _absorb(page);
     final plans = parsePlans(page.body);
     if (page.statusCode != 200 || plans.isEmpty) {
-      throw const EarthlinkException(
-        'تعذّر جلب الباقات. ربما انتهت الجلسة.',
-      );
+      throw const EarthlinkException('تعذّر جلب الباقات. ربما انتهت الجلسة.');
     }
     return plans;
   }

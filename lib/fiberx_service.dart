@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'models.dart';
 import 'services/trial_guard_service.dart';
+import 'services/sync_merge.dart';
 
 /// خدمة وكيل «فايبر اكس» عبر منصّة OpenRADIUS الحديثة.
 ///
@@ -865,11 +866,14 @@ class FiberXService {
       final index = AppStore.subscribers.indexWhere(
         (item) => item.source == 'fiberx' && item.sasId == u.radiusUserId,
       );
+      final remoteName = u.name.isNotEmpty ? u.name : u.username;
       if (index < 0) {
+        sasData[syncedNameKey] = remoteName;
+        sasData[syncedPhoneKey] = u.phone.trim();
         AppStore.subscribers.add(
           Subscriber(
             user: u.username.isNotEmpty ? u.username : u.radiusUserId,
-            name: u.name.isNotEmpty ? u.name : u.username,
+            name: remoteName,
             phone: u.phone,
             address: '',
             ip: '',
@@ -886,9 +890,19 @@ class FiberXService {
         );
         changed++;
       } else {
-        AppStore.subscribers[index]
-          ..name = u.name.isNotEmpty ? u.name : u.username
-          ..phone = u.phone
+        final existing = AppStore.subscribers[index];
+        // تعديل الاسم والهاتف في التطبيق لا يصل إلى فايبر اكس، فلا تمحوه المزامنة.
+        final contact = mergeSyncedContact(
+          localName: existing.name,
+          localPhone: existing.phone,
+          previousSasData: existing.sasData,
+          remoteName: remoteName,
+          remotePhone: u.phone,
+          nextSasData: sasData,
+        );
+        existing
+          ..name = contact.name
+          ..phone = contact.phone
           ..type = u.planName
           ..endDate = end
           ..active = u.enabled
