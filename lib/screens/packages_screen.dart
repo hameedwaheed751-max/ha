@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../earthlink_mobile_service.dart';
+import '../earthlink_reseller_service.dart' show EarthlinkResellerSettings;
 import '../fiberx_service.dart';
 import '../models.dart';
 import '../services/amount_input.dart';
@@ -95,7 +97,9 @@ class _PackagesScreenState extends State<PackagesScreen> {
     final accounts = await SasSettings.loadAll();
     final fiberx = kIsWeb ? null : await FiberXSettings.load();
     final hasFiberx = fiberx?.isComplete ?? false;
-    if (accounts.isEmpty && !hasFiberx) {
+    final earthlink = kIsWeb ? null : await EarthlinkResellerSettings.load();
+    final hasEarthlink = earthlink?.isComplete ?? false;
+    if (accounts.isEmpty && !hasFiberx && !hasEarthlink) {
       _snack('أكمل إعدادات ربط SAS أولاً');
       return;
     }
@@ -135,6 +139,23 @@ class _PackagesScreenState extends State<PackagesScreen> {
           );
         } catch (error) {
           messages.add('تعذرت قراءة باقات فايبر اكس');
+        } finally {
+          service.dispose();
+        }
+      }
+      if (hasEarthlink) {
+        final service = EarthlinkMobileService.fromSettings(earthlink!);
+        try {
+          await service.login();
+          final added = await service.syncPackages();
+          final now = AppStore.packages.where((p) => p.fromEarthlink).length;
+          messages.add(
+            added == 0
+                ? 'باقات إيرثلنك محدّثة ($now باقة)'
+                : 'أُضيفت $added باقة من إيرثلنك، أدخل سعر بيعها',
+          );
+        } catch (error) {
+          messages.add('تعذرت قراءة باقات إيرثلنك');
         } finally {
           service.dispose();
         }
@@ -196,6 +217,8 @@ class _PackagesScreenState extends State<PackagesScreen> {
           ? 'من الساس'
           : package.fromFiberx
           ? 'من فايبر اكس'
+          : package.fromEarthlink
+          ? 'من إيرثلنك'
           : 'غير موجودة في الساس',
       if (missingPrice) 'أدخل سعر البيع',
       if (missingCost) 'أدخل كلفة الشراء',
@@ -232,7 +255,9 @@ class _PackagesScreenState extends State<PackagesScreen> {
                     ],
                   ),
                 ),
-                if (!package.fromSas && !package.fromFiberx)
+                if (!package.fromSas &&
+                    !package.fromFiberx &&
+                    !package.fromEarthlink)
                   IconButton(
                     tooltip: 'حذف',
                     icon: const Icon(Icons.delete_rounded, color: Colors.red),
@@ -289,10 +314,21 @@ class _PackagesScreenState extends State<PackagesScreen> {
           ..sort(
             (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
           );
+    final earthlink =
+        AppStore.packages
+            .where((p) => !p.fromSas && !p.fromFiberx && p.fromEarthlink)
+            .toList()
+          ..sort(
+            (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
+          );
     final others = AppStore.packages
-        .where((p) => !p.fromSas && !p.fromFiberx)
+        .where((p) => !p.fromSas && !p.fromFiberx && !p.fromEarthlink)
         .toList();
-    final unpriced = [...sas, ...fiberx].where((p) => !p.hasPrice).length;
+    final unpriced = [
+      ...sas,
+      ...fiberx,
+      ...earthlink,
+    ].where((p) => !p.hasPrice).length;
     final uncosted = AppStore.packages.where((p) => !p.hasCost).length;
 
     return PopScope(
@@ -310,7 +346,7 @@ class _PackagesScreenState extends State<PackagesScreen> {
             centerTitle: true,
             actions: [
               IconButton(
-                tooltip: 'جلب الباقات من الساس وفايبر اكس',
+                tooltip: 'جلب الباقات من الساس وفايبر اكس وإيرثلنك',
                 onPressed: _syncing ? null : _syncFromSas,
                 icon: _syncing
                     ? const SizedBox(
@@ -344,7 +380,7 @@ class _PackagesScreenState extends State<PackagesScreen> {
                   padding: const EdgeInsets.fromLTRB(12, 12, 12, 88),
                   children: [
                     Text(
-                      'تُضاف باقات الساس وفايبر اكس تلقائياً عند كل مزامنة. اكتب لكل '
+                      'تُضاف باقات الساس وفايبر اكس وإيرثلنك تلقائياً عند كل مزامنة. اكتب لكل '
                       'باقة كلفة شرائها من الشركة وسعر بيعها للمشترك: سعر '
                       'البيع يُقترح عند التفعيل، والفرق بينهما هو الربح في '
                       'التقرير الحسابي. يُحفظ تلقائياً.',
@@ -383,6 +419,15 @@ class _PackagesScreenState extends State<PackagesScreen> {
                       ),
                       const SizedBox(height: 4),
                       for (final package in fiberx) _tile(package, colors),
+                    ],
+                    if (earthlink.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        'باقات إيرثلنك (${earthlink.length})',
+                        style: Theme.of(context).textTheme.titleSmall,
+                      ),
+                      const SizedBox(height: 4),
+                      for (final package in earthlink) _tile(package, colors),
                     ],
                     if (others.isNotEmpty) ...[
                       const SizedBox(height: 12),

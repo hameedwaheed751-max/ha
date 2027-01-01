@@ -542,6 +542,32 @@ class EarthlinkMobileService {
     }),
   );
 
+  /// باقات إيرثلنك إلى جدول الباقات. الكلفة (ما يُخصم من الوكيل) تُطلب فقط
+  /// للباقة التي لا كلفة لها بعد، كي لا تتكرر الطلبات في كل مزامنة.
+  Future<int> syncPackages({bool save = true}) async {
+    final plans = await fetchPlans();
+    final rows = <({String name, double price})>[];
+    for (final plan in plans) {
+      final name = plan.name.trim();
+      if (name.isEmpty) continue;
+      final existing = AppStore.packages.where(
+        (p) => p.name.trim().toLowerCase() == name.toLowerCase(),
+      );
+      var cost = 0.0;
+      if (existing.isEmpty || !existing.first.hasCost) {
+        try {
+          cost = (await accountCost(plan.accountIndex)).amount;
+        } catch (_) {
+          cost = 0;
+        }
+      }
+      rows.add((name: name, price: cost));
+    }
+    final added = AppStore.mergeEarthlinkPackages(rows);
+    if (save && rows.isNotEmpty) await AppStore.save();
+    return added;
+  }
+
   /// يسجّل الدخول عبر تطبيق إيرثلنك (بلا VPN) ويزامن كل المشتركين. يعيد العدد،
   /// أو null إن لم تكتمل إعدادات الربط.
   static Future<int?> syncSaved() async {
@@ -551,7 +577,13 @@ class EarthlinkMobileService {
     try {
       await service.login();
       final users = await service.fetchAllSubscribers();
-      return await service.syncSubscribers(users);
+      final changed = await service.syncSubscribers(users);
+      try {
+        await service.syncPackages();
+      } catch (error) {
+        debugPrint('[Earthlink] packages sync failed: $error');
+      }
+      return changed;
     } finally {
       service.dispose();
     }

@@ -1538,6 +1538,7 @@ class PackagePlan {
     this.cost = 0,
     this.fromSas = false,
     this.fromFiberx = false,
+    this.fromEarthlink = false,
     bool? hasPrice,
     bool? hasCost,
   }) : hasPrice = hasPrice ?? price > 0,
@@ -1554,6 +1555,9 @@ class PackagePlan {
   /// الباقة موجودة في فايبر اكس حسب آخر جلب لباقاته.
   bool fromFiberx;
 
+  /// الباقة موجودة في إيرثلنك حسب آخر جلب لباقاته.
+  bool fromEarthlink;
+
   /// كتب الوكيل سعر البيع أو الكلفة ولو كان صفراً؛ الخانة الفارغة تعني «بلا سعر».
   bool hasPrice;
   bool hasCost;
@@ -1565,6 +1569,7 @@ class PackagePlan {
     if (hasCost) 'cost': cost,
     if (fromSas) 'sas': true,
     if (fromFiberx) 'fx': true,
+    if (fromEarthlink) 'el': true,
   };
   factory PackagePlan.fromJson(Map<String, dynamic> j) => PackagePlan(
     name: (j['name'] ?? '').toString(),
@@ -1572,6 +1577,7 @@ class PackagePlan {
     cost: (j['cost'] is num ? j['cost'] as num : 0).toDouble(),
     fromSas: j['sas'] == true,
     fromFiberx: j['fx'] == true,
+    fromEarthlink: j['el'] == true,
     hasPrice:
         j['priceSet'] == true || (j['price'] is num && (j['price'] as num) > 0),
     hasCost: j['cost'] is num,
@@ -1905,7 +1911,40 @@ class AppStore {
   /// يرجع عدد الباقات المضافة.
   static int mergeFiberxPackages(
     Iterable<({String name, double price})> plans,
-  ) {
+  ) => _mergeProviderPackages(
+    plans,
+    mark: (p, listed) => p.fromFiberx = listed,
+    create: (name, cost) => PackagePlan(
+      name: name,
+      price: 0,
+      cost: cost,
+      fromFiberx: true,
+      hasCost: cost > 0,
+    ),
+  );
+
+  /// باقات إيرثلنك بكلفتها على الوكيل (accountCost)، بنفس قواعد فايبر اكس.
+  static int mergeEarthlinkPackages(
+    Iterable<({String name, double price})> plans,
+  ) => _mergeProviderPackages(
+    plans,
+    mark: (p, listed) => p.fromEarthlink = listed,
+    create: (name, cost) => PackagePlan(
+      name: name,
+      price: 0,
+      cost: cost,
+      fromEarthlink: true,
+      hasCost: cost > 0,
+    ),
+  );
+
+  /// يعلّم الباقات الموجودة عند المزوّد، ويقترح كلفته كلفةَ شراء لمن لا كلفة
+  /// لها، ويضيف الجديد. قائمة فارغة لا تغيّر شيئاً. يعيد عدد المضاف.
+  static int _mergeProviderPackages(
+    Iterable<({String name, double price})> plans, {
+    required void Function(PackagePlan package, bool listed) mark,
+    required PackagePlan Function(String name, double cost) create,
+  }) {
     final seen = <String, ({String name, double price})>{};
     for (final plan in plans) {
       final name = plan.name.trim();
@@ -1918,7 +1957,7 @@ class AppStore {
     if (seen.isEmpty) return 0;
     for (final package in packages) {
       final plan = seen.remove(package.name.trim().toLowerCase());
-      package.fromFiberx = plan != null;
+      mark(package, plan != null);
       if (plan != null && !package.hasCost && plan.price > 0) {
         package
           ..cost = plan.price
@@ -1926,15 +1965,7 @@ class AppStore {
       }
     }
     for (final plan in seen.values) {
-      packages.add(
-        PackagePlan(
-          name: plan.name,
-          price: 0,
-          cost: plan.price,
-          fromFiberx: true,
-          hasCost: plan.price > 0,
-        ),
-      );
+      packages.add(create(plan.name, plan.price));
     }
     return seen.length;
   }
