@@ -9,6 +9,7 @@ import 'package:firebase_database/firebase_database.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:image_picker/image_picker.dart';
 import 'services/bookkeeping.dart';
+import 'services/chat_extras.dart';
 import 'services/login_help.dart' show authErrorMessage;
 import 'services/user_role_service.dart';
 import 'services/product_service.dart'
@@ -1712,6 +1713,24 @@ class AppStore {
   static StreamSubscription<DatabaseEvent>? _chatChangedListener;
   static StreamSubscription<DatabaseEvent>? _chatRemovedListener;
   static const String _chatSeenKey = 'chat_last_seen';
+
+  /// تفاعلات الرسائل: معرّف الرسالة ← (معرّف الشخص ← الإيموجي).
+  static final Map<String, Map<String, String>> chatReactions = {};
+
+  /// آخر فتح للدردشة لكل شخص، لعدّ من شاهد الرسالة.
+  static final Map<String, DateTime> chatSeenByUid = {};
+
+  /// من يكتب الآن.
+  static final Map<String, ChatTyping> chatTyping = {};
+  static final Map<String, Object?> _chatTypingStamps = {};
+
+  /// يُخطر الشاشة عند تغيّر التفاعلات أو المشاهدات أو الكتابة.
+  static final ValueNotifier<int> chatExtrasChange = ValueNotifier<int>(0);
+  static StreamSubscription<DatabaseEvent>? _chatReactionsListener;
+  static StreamSubscription<DatabaseEvent>? _chatSeenListener;
+  static StreamSubscription<DatabaseEvent>? _chatTypingListener;
+  static DateTime? _lastTypingWrite;
+  static bool _typingActive = false;
   static bool isDarkMode = false;
 
   static String get effectiveAgentName {
@@ -1943,6 +1962,14 @@ class AppStore {
 
   static DatabaseReference get _chatRef =>
       FirebaseDatabase.instance.ref('global_chat/chat');
+
+  // بجانب الرسائل لا داخلها: كل شخص يكتب تحت معرّفه فقط.
+  static DatabaseReference get _chatReactionsRef =>
+      FirebaseDatabase.instance.ref('global_chat/reactions');
+  static DatabaseReference get _chatSeenRef =>
+      FirebaseDatabase.instance.ref('global_chat/seen');
+  static DatabaseReference get _chatTypingRef =>
+      FirebaseDatabase.instance.ref('global_chat/typing');
 
   static void _migrateNearExpiryTemplate() {
     // Always normalize activation and near-expiry to the canonical wording.
@@ -2490,7 +2517,12 @@ class AppStore {
     agentEmail = '';
     agentKey = '';
     chatMessages.clear();
+    noteChatTyping(false);
     stopChatSync();
+    chatReactions.clear();
+    chatSeenByUid.clear();
+    chatTyping.clear();
+    _chatTypingStamps.clear();
     officeName = '';
     officePhone = '';
     officeAddress = '';
@@ -4461,6 +4493,8 @@ class AppStore {
         final key = event.snapshot.key;
         if (key != null) applyChatRemoval(key);
       });
+      _startChatExtrasSync();
+      _writeChatSeen();
     } catch (e) {
       debugPrint('Chat sync error: $e');
     }
@@ -4504,6 +4538,174 @@ class AppStore {
     SharedPreferences.getInstance()
         .then((p) => p.setString(_chatSeenKey, stamp))
         .catchError((_) => false);
+    _writeChatSeen();
+  }
+
+  static void _writeChatSeen() {
+    final uid = _uid;
+    if (uid == null || uid.isEmpty) return;
+    final stamp = _lastChatOpenedAt.toIso8601String();
+    chatSeenByUid[uid] = _lastChatOpenedAt;
+    try {
+      unawaited(
+        _chatSeenRef.child(uid).set(stamp).catchError((Object e) {
+          debugPrint('Chat seen write error: $e');
+        }),
+      );
+    } catch (e) {
+      debugPrint('Chat seen write error: $e');
+    }
+  }
+
+  static void _startChatExtrasSync() {
+    _chatReactionsListener?.cancel();
+    _chatSeenListener?.cancel();
+    _chatTypingListener?.cancel();
+    void onError(Object e) => debugPrint('Chat extras sync error: $e');
+    _chatReactionsListener = _chatReactionsRef.onValue.listen(
+      (event) => applyChatReactionsPayload(event.snapshot.value),
+      onError: onError,
+    );
+    _chatSeenListener = _chatSeenRef.onValue.listen(
+      (event) => applyChatSeenPayload(event.snapshot.value),
+      onError: onError,
+    );
+    _chatTypingListener = _chatTypingRef.onValue.listen(
+      (event) => applyChatTypingPayload(event.snapshot.value),
+      onError: onError,
+    );
+  }
+
+  static void applyChatReactionsPayload(Object? value) {
+    chatReactions.clear();
+    if (value is Map) {
+      value.forEach((msgId, byUid) {
+        if (byUid is! Map) return;
+        final map = <String, String>{};
+        byUid.forEach((uid, emoji) {
+          if (emoji is String && chatReactionEmojis.contains(emoji)) {
+            map[uid.toString()] = emoji;
+          }
+        });
+        if (map.isNotEmpty) chatReactions[msgId.toString()] = map;
+      });
+    }
+    chatExtrasChange.value++;
+  }
+
+  static void applyChatSeenPayload(Object? value) {
+    chatSeenByUid.clear();
+    if (value is Map) {
+      value.forEach((uid, stamp) {
+        final at = stamp is String ? DateTime.tryParse(stamp) : null;
+        if (at != null) chatSeenByUid[uid.toString()] = at;
+      });
+    }
+    chatExtrasChange.value++;
+  }
+
+  /// الوقت المحفوظ وقت الوصول لهذا الجهاز؛ لا يتغير إلا إذا حدّث الكاتب
+  /// حالته، فتختفي حالة من توقف عن الكتابة ولو بقيت في Firebase.
+  static void applyChatTypingPayload(Object? value, {DateTime? now}) {
+    final at = now ?? DateTime.now();
+    final seen = <String>{};
+    if (value is Map) {
+      value.forEach((uid, entry) {
+        if (entry is! Map) return;
+        final key = uid.toString();
+        seen.add(key);
+        final stamp = entry['at'];
+        final name = entry['name'] is String ? entry['name'] as String : '';
+        final previous = chatTyping[key];
+        if (previous == null || _chatTypingStamps[key] != stamp) {
+          chatTyping[key] = ChatTyping(name: name, receivedAt: at);
+          _chatTypingStamps[key] = stamp;
+        }
+      });
+    }
+    chatTyping.removeWhere((uid, _) => !seen.contains(uid));
+    _chatTypingStamps.removeWhere((uid, _) => !seen.contains(uid));
+    chatExtrasChange.value++;
+  }
+
+  /// تفاعل هذا الجهاز على الرسالة، أو null.
+  static String? myChatReaction(String msgId) {
+    final uid = _uid;
+    if (uid == null) return null;
+    return chatReactions[msgId]?[uid];
+  }
+
+  /// الضغط على نفس الإيموجي مرة ثانية يلغيه.
+  static Future<bool> toggleChatReaction(String msgId, String emoji) async {
+    final uid = _uid;
+    if (uid == null || uid.isEmpty) return false;
+    if (!chatReactionEmojis.contains(emoji)) return false;
+    final before = chatReactions[msgId]?[uid];
+    final next = before == emoji ? null : emoji;
+    void apply(String? value) {
+      final map = chatReactions.putIfAbsent(msgId, () => {});
+      if (value == null) {
+        map.remove(uid);
+      } else {
+        map[uid] = value;
+      }
+      if (map.isEmpty) chatReactions.remove(msgId);
+      chatExtrasChange.value++;
+    }
+
+    apply(next);
+    try {
+      final ref = _chatReactionsRef.child(msgId).child(uid);
+      await (next == null ? ref.remove() : ref.set(next)).timeout(
+        const Duration(seconds: 10),
+      );
+      return true;
+    } catch (e) {
+      debugPrint('Chat reaction error: $e');
+      apply(before);
+      return false;
+    }
+  }
+
+  /// تُستدعى مع كل تغيير في خانة الكتابة؛ تكتب كل ٣ ثوانٍ على الأكثر.
+  static void noteChatTyping(bool typing) {
+    final uid = _uid;
+    if (uid == null || uid.isEmpty) return;
+    final DatabaseReference ref;
+    try {
+      ref = _chatTypingRef.child(uid);
+    } catch (_) {
+      return;
+    }
+    if (!typing) {
+      if (!_typingActive) return;
+      _typingActive = false;
+      _lastTypingWrite = null;
+      unawaited(ref.remove().catchError((Object _) {}));
+      return;
+    }
+    final now = DateTime.now();
+    if (_typingActive &&
+        _lastTypingWrite != null &&
+        now.difference(_lastTypingWrite!) < const Duration(seconds: 3)) {
+      return;
+    }
+    _typingActive = true;
+    _lastTypingWrite = now;
+    unawaited(
+      ref
+          .onDisconnect()
+          .remove()
+          .then(
+            (_) => ref.set({
+              'name': _chatSenderName(),
+              'at': ServerValue.timestamp,
+            }),
+          )
+          .catchError((Object e) {
+            debugPrint('Chat typing write error: $e');
+          }),
+    );
   }
 
   static void stopChatSync() {
@@ -4513,6 +4715,12 @@ class AppStore {
     _chatChangedListener = null;
     _chatRemovedListener?.cancel();
     _chatRemovedListener = null;
+    _chatReactionsListener?.cancel();
+    _chatReactionsListener = null;
+    _chatSeenListener?.cancel();
+    _chatSeenListener = null;
+    _chatTypingListener?.cancel();
+    _chatTypingListener = null;
   }
 
   static Future<bool> get isAdmin async {
@@ -4707,6 +4915,9 @@ class AppStore {
       }
       chatMessages.clear();
       chatMessagesChange.value++;
+      await _chatReactionsRef.remove().timeout(const Duration(seconds: 10));
+      chatReactions.clear();
+      chatExtrasChange.value++;
     } catch (e) {
       debugPrint('Delete all chat error: $e');
     }
