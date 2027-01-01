@@ -167,3 +167,23 @@ Future<({bool ok, String? error})> rebootTplink({
     error: 'إعادة تشغيل الجهاز تعمل على تطبيق الأندرويد وأنت على نفس الشبكة.'
   );
 }
+
+/// على الويب لا وصول للأجهزة.
+class UbntLiveSession {
+  UbntLiveSession({
+    required this.host,
+    required this.username,
+    required this.password,
+  });
+
+  final String host;
+  final String username;
+  final String password;
+
+  Future<DeviceLiveResult> poll() async => const DeviceLiveResult(
+        online: false,
+        error: 'القراءة المباشرة تعمل على تطبيق الأندرويد.',
+      );
+
+  void close() {}
+}

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 
 import '../models/network_device.dart';
 import '../services/device_credentials_store.dart';
+import '../widgets/signal_bar.dart';
 import '../services/ubiquiti_live.dart'
     if (dart.library.io) '../services/ubiquiti_live_io.dart';
 
@@ -65,6 +66,29 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
 
   NetworkDevice get _d => widget.device;
 
+  /// إشارة Ubiquiti كل ثانية (دخول مرة واحدة) ما دامت الشاشة مفتوحة.
+  UbntLiveSession? _live;
+  Timer? _liveTimer;
+  bool _livePolling = false;
+  double? _liveSignal;
+
+  void _startLive(String password) {
+    if (_live != null || kIsWeb) return;
+    _live = UbntLiveSession(host: _d.host, username: _d.username, password: password);
+    _liveTimer = Timer.periodic(const Duration(seconds: 1), (_) => _pollLive());
+  }
+
+  Future<void> _pollLive() async {
+    final live = _live;
+    if (live == null || _livePolling || _busy || _wifiBusy) return;
+    _livePolling = true;
+    final r = await live.poll();
+    _livePolling = false;
+    final signal = r.metrics?.signalDbm;
+    if (!mounted || signal == null) return;
+    setState(() => _liveSignal = signal);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -78,6 +102,8 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
   @override
   void dispose() {
     _timer?.cancel();
+    _liveTimer?.cancel();
+    _live?.close();
     super.dispose();
   }
 
@@ -110,6 +136,7 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
         username: _d.username,
         password: password,
       );
+      if (result.metrics?.signalDbm != null) _startLive(password);
     } else if (_d.vendor == NetworkDeviceVendor.mikrotik && hasCreds) {
       result = await fetchMikrotikLive(
         host: _d.host,
@@ -156,6 +183,7 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
     if (!mounted) return;
     setState(() {
       _result = result;
+      _liveSignal = null;
       _hint = hint;
       _needsCreds = needsCreds;
       _loading = false;
@@ -812,9 +840,6 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
       if (m.ccqPercent != null)
         _metricTile('CCQ', '${m.ccqPercent!.toStringAsFixed(0)}%',
             Icons.speed_rounded, const Color(0xFF22A447)),
-      if (m.signalDbm != null)
-        _metricTile('الإشارة', '${m.signalDbm!.toStringAsFixed(0)} dBm',
-            Icons.network_cell_rounded, _signalColor(context, m.signalDbm!)),
       if (m.noiseDbm != null)
         _metricTile('النويز', '${m.noiseDbm!.toStringAsFixed(0)} dBm',
             Icons.graphic_eq_rounded, const Color(0xFFF57C00)),
@@ -873,6 +898,10 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
           if (router.wanType != null) _kv('نوع WAN', router.wanType!),
           if (router.wanIp != null) _kv('IP العام (WAN)', router.wanIp!),
           const SizedBox(height: 8),
+        ],
+        if (m.signalDbm != null) ...[
+          SignalBar(dbm: _liveSignal ?? m.signalDbm!),
+          const SizedBox(height: 12),
         ],
         if (tiles.isNotEmpty) Wrap(spacing: 8, runSpacing: 8, children: tiles),
         if (router != null)

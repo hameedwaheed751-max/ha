@@ -147,13 +147,14 @@ class _SasSettingsScreenState extends State<SasSettingsScreen> {
   /// مزامنة مزوّد خاص (FTTH/إيرثلنك) من بطاقته، مع إظهار النتيجة.
   Future<void> _syncProvider(
     String busyId,
-    Future<Object?> Function() sync,
-  ) async {
+    Future<Object?> Function() sync, {
+    String Function()? report,
+  }) async {
     setState(() => _busyId = busyId);
     try {
       await sync().timeout(const Duration(minutes: 3));
       if (mounted) {
-        _snack('تمت المزامنة');
+        _snack(report?.call() ?? 'تمت المزامنة');
         setState(() {});
       }
     } catch (e) {
@@ -659,6 +660,7 @@ class _SasSettingsScreenState extends State<SasSettingsScreen> {
                           onSync: () => _syncProvider(
                             _earthlinkBusyId,
                             EarthlinkMobileService.syncSaved,
+                            report: EarthlinkMobileService.fetchReportText,
                           ),
                           onEdit: () => _editProvider('earthlink'),
                           onUnlink: () => _unlinkProvider(

@@ -381,6 +381,109 @@ Future<DeviceLiveResult> fetchUbiquitiLive({
   );
 }
 
+/// جلسة قراءة متتابعة لأنتينا airMAX (وضع التوجيه): دخول مرة واحدة ثم
+/// status.cgi فقط كل مرة، ودخول جديد إذا انتهت الجلسة.
+class UbntLiveSession {
+  UbntLiveSession({
+    required this.host,
+    required this.username,
+    required this.password,
+  });
+
+  final String host;
+  final String username;
+  final String password;
+
+  HttpClient? _client;
+  String? _base;
+  List<Cookie> _cookies = [];
+
+  Future<Object?> _status() async {
+    final r = await _get(_client!, '$_base/status.cgi', _cookies);
+    final body = await r.transform(utf8.decoder).join();
+    try {
+      return jsonDecode(body);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<bool> _login() async {
+    close();
+    final h = _host(host);
+    for (final scheme in const ['https', 'http']) {
+      final client = HttpClient()..connectionTimeout = _timeout;
+      client.badCertificateCallback = (cert, hh, p) => true;
+      final base = '$scheme://$h';
+      try {
+        final r1 = await _get(client, '$base/');
+        final cookies = <Cookie>[...r1.cookies];
+        await r1.drain<void>();
+        final boundary = '----netagent${DateTime.now().millisecondsSinceEpoch}';
+        final bodyBytes = utf8.encode(_multipartBody(boundary, {
+          'username': username,
+          'password': password,
+          'uri': '/',
+        }));
+        final req = await client.postUrl(Uri.parse('$base/login.cgi'));
+        req.cookies.addAll(cookies);
+        req.headers.set(HttpHeaders.contentTypeHeader,
+            'multipart/form-data; boundary=$boundary');
+        req.headers.set(HttpHeaders.refererHeader, '$base/');
+        req.headers.contentLength = bodyBytes.length;
+        req.add(bodyBytes);
+        final r2 = await req.close().timeout(_timeout);
+        cookies.addAll(r2.cookies);
+        await r2.drain<void>();
+        _client = client;
+        _base = base;
+        _cookies = cookies;
+        return true;
+      } catch (_) {
+        client.close(force: true);
+      }
+    }
+    return false;
+  }
+
+  /// قراءة واحدة. لا ترمي استثناءً.
+  Future<DeviceLiveResult> poll() async {
+    try {
+      if (_client == null && !await _login()) {
+        return const DeviceLiveResult(
+          online: false,
+          error: 'تعذّر الوصول للجهاز. تأكد أنك على شبكة الشركة أو VPN وأن العنوان صحيح.',
+        );
+      }
+      var json = await _status();
+      if (json is! Map) {
+        // الجلسة انتهت: دخول جديد مرة واحدة.
+        if (!await _login()) {
+          return const DeviceLiveResult(online: false, error: 'تعذّر الوصول للجهاز.');
+        }
+        json = await _status();
+      }
+      if (json is! Map) {
+        return const DeviceLiveResult(
+          online: true,
+          error: 'فشل تسجيل الدخول. تأكد من اسم المستخدم وكلمة المرور.',
+        );
+      }
+      return DeviceLiveResult(online: true, metrics: parseAirMaxStatus(json));
+    } catch (_) {
+      close();
+      return const DeviceLiveResult(online: false, error: 'انقطع الاتصال بالجهاز.');
+    }
+  }
+
+  void close() {
+    _client?.close(force: true);
+    _client = null;
+    _base = null;
+    _cookies = [];
+  }
+}
+
 /// GET يرجع نصّ الجسم، أو null عند غير-200/خطأ.
 Future<String?> _getTextSafe(
   HttpClient c,
